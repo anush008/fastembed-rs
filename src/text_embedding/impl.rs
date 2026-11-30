@@ -1,9 +1,7 @@
 //! The definition of the main struct for text embeddings - [`TextEmbedding`].
 
 #[cfg(feature = "hf-hub")]
-use crate::common::HubRepo;
-#[cfg(feature = "hf-hub")]
-use crate::common::{init_session_builder, load_tokenizer_hf_hub};
+use crate::common::{load_tokenizer_hf_hub, pull_from_hf};
 use crate::{
     common::{encode_batch, load_tokenizer, Error, Result},
     models::{text_embedding::models_list, ModelTrait},
@@ -12,8 +10,6 @@ use crate::{
     SingleBatchOutput,
 };
 use ort::session::Session;
-#[cfg(feature = "hf-hub")]
-use std::path::PathBuf;
 use tokenizers::Tokenizer;
 
 #[cfg(feature = "hf-hub")]
@@ -29,58 +25,23 @@ impl TextEmbedding {
     ///
     /// Uses the total number of CPUs available as the number of intra-threads
     #[cfg(feature = "hf-hub")]
-    pub fn try_new(options: TextInitOptions) -> Result<Self> {
-        let TextInitOptions {
-            max_length,
-            model_name,
-            environment,
-            execution_providers,
-            cache_dir,
-            show_download_progress,
-            intra_threads,
-            session_config,
-            auto_device,
-        } = options;
-
-        let model_repo = TextEmbedding::retrieve_model(
-            model_name.clone(),
-            cache_dir.clone(),
-            show_download_progress,
-        )?;
-
+    pub fn try_new(mut options: TextInitOptions) -> Result<Self> {
+        let model_name = options.model_name.clone();
         let model_info = TextEmbedding::get_model_info(&model_name)?;
-        let model_file_name = &model_info.model_file;
-        let model_file_reference =
-            model_repo
-                .get(model_file_name)
-                .map_err(|e| Error::ModelRetrieval {
-                    file: model_file_name.clone(),
-                    source: Box::new(e),
-                })?;
+        let model_repo = pull_from_hf(
+            model_info.model_code.clone(),
+            options.cache_dir.clone(),
+            options.show_download_progress,
+        )?;
+        let model_file =
+            model_repo.model_file(&model_info.model_file, &model_info.additional_files)?;
+        let session = options.session_builder()?.commit_from_file(model_file)?;
 
-        for file in &model_info.additional_files {
-            model_repo.get(file).map_err(|e| Error::ModelRetrieval {
-                file: file.clone(),
-                source: Box::new(e),
-            })?;
-        }
-
-        let post_processing = TextEmbedding::get_default_pooling_method(&model_name);
-
-        let session = init_session_builder(
-            environment,
-            execution_providers,
-            intra_threads,
-            session_config,
-            auto_device,
-        )?
-        .commit_from_file(model_file_reference)?;
-
-        let tokenizer = load_tokenizer_hf_hub(model_repo, max_length)?;
+        let tokenizer = load_tokenizer_hf_hub(model_repo, options.max_length)?;
         Ok(Self::new(
             tokenizer,
             session,
-            post_processing,
+            TextEmbedding::get_default_pooling_method(&model_name),
             TextEmbedding::get_quantization_mode(&model_name),
             model_info.output_key.clone(),
         ))
@@ -136,79 +97,9 @@ impl TextEmbedding {
             output_key,
         }
     }
-    /// Return the TextEmbedding model's directory from cache or remote retrieval
-    #[cfg(feature = "hf-hub")]
-    fn retrieve_model(
-        model: EmbeddingModel,
-        cache_dir: PathBuf,
-        show_download_progress: bool,
-    ) -> Result<HubRepo> {
-        use crate::common::pull_from_hf;
-
-        let model_code = TextEmbedding::get_model_info(&model)?.model_code.clone();
-        pull_from_hf(model_code, cache_dir, show_download_progress)
-    }
 
     pub fn get_default_pooling_method(model_name: &EmbeddingModel) -> Option<Pooling> {
-        match model_name {
-            EmbeddingModel::AllMiniLML6V2 => Some(Pooling::Mean),
-            EmbeddingModel::AllMiniLML6V2Q => Some(Pooling::Mean),
-            EmbeddingModel::AllMiniLML12V2 => Some(Pooling::Mean),
-            EmbeddingModel::AllMiniLML12V2Q => Some(Pooling::Mean),
-
-            EmbeddingModel::BGEBaseENV15 => Some(Pooling::Cls),
-            EmbeddingModel::BGEBaseENV15Q => Some(Pooling::Cls),
-            EmbeddingModel::BGELargeENV15 => Some(Pooling::Cls),
-            EmbeddingModel::BGELargeENV15Q => Some(Pooling::Cls),
-            EmbeddingModel::BGESmallENV15 => Some(Pooling::Cls),
-            EmbeddingModel::BGESmallENV15Q => Some(Pooling::Cls),
-            EmbeddingModel::BGESmallZHV15 => Some(Pooling::Cls),
-            EmbeddingModel::BGELargeZHV15 => Some(Pooling::Cls),
-            EmbeddingModel::BGEM3 => Some(Pooling::Cls),
-
-            EmbeddingModel::NomicEmbedTextV1 => Some(Pooling::Mean),
-            EmbeddingModel::NomicEmbedTextV15 => Some(Pooling::Mean),
-            EmbeddingModel::NomicEmbedTextV15Q => Some(Pooling::Mean),
-
-            EmbeddingModel::ParaphraseMLMiniLML12V2 => Some(Pooling::Mean),
-            EmbeddingModel::ParaphraseMLMiniLML12V2Q => Some(Pooling::Mean),
-            EmbeddingModel::ParaphraseMLMpnetBaseV2 => Some(Pooling::Mean),
-            EmbeddingModel::AllMpnetBaseV2 => Some(Pooling::Mean),
-
-            EmbeddingModel::ModernBertEmbedLarge => Some(Pooling::Mean),
-
-            EmbeddingModel::MultilingualE5Base => Some(Pooling::Mean),
-            EmbeddingModel::MultilingualE5Small => Some(Pooling::Mean),
-            EmbeddingModel::MultilingualE5Large => Some(Pooling::Mean),
-
-            EmbeddingModel::MxbaiEmbedLargeV1 => Some(Pooling::Cls),
-            EmbeddingModel::MxbaiEmbedLargeV1Q => Some(Pooling::Cls),
-
-            EmbeddingModel::GTEBaseENV15 => Some(Pooling::Cls),
-            EmbeddingModel::GTEBaseENV15Q => Some(Pooling::Cls),
-            EmbeddingModel::GTELargeENV15 => Some(Pooling::Cls),
-            EmbeddingModel::GTELargeENV15Q => Some(Pooling::Cls),
-
-            EmbeddingModel::ClipVitB32 => Some(Pooling::Mean),
-
-            EmbeddingModel::JinaEmbeddingsV2BaseCode => Some(Pooling::Mean),
-            EmbeddingModel::JinaEmbeddingsV2BaseEN => Some(Pooling::Mean),
-
-            EmbeddingModel::EmbeddingGemma300M => Some(Pooling::Mean),
-            EmbeddingModel::EmbeddingGemma300MQ4 => Some(Pooling::Mean),
-            EmbeddingModel::EmbeddingGemma300MQ => Some(Pooling::Mean),
-
-            EmbeddingModel::SnowflakeArcticEmbedXS => Some(Pooling::Cls),
-            EmbeddingModel::SnowflakeArcticEmbedXSQ => Some(Pooling::Cls),
-            EmbeddingModel::SnowflakeArcticEmbedS => Some(Pooling::Cls),
-            EmbeddingModel::SnowflakeArcticEmbedSQ => Some(Pooling::Cls),
-            EmbeddingModel::SnowflakeArcticEmbedM => Some(Pooling::Cls),
-            EmbeddingModel::SnowflakeArcticEmbedMQ => Some(Pooling::Cls),
-            EmbeddingModel::SnowflakeArcticEmbedMLong => Some(Pooling::Cls),
-            EmbeddingModel::SnowflakeArcticEmbedMLongQ => Some(Pooling::Cls),
-            EmbeddingModel::SnowflakeArcticEmbedL => Some(Pooling::Cls),
-            EmbeddingModel::SnowflakeArcticEmbedLQ => Some(Pooling::Cls),
-        }
+        model_name.spec().pooling
     }
 
     /// Get the quantization mode of the model.
@@ -226,56 +117,7 @@ impl TextEmbedding {
     ///
     // TODO: Update this list when more models are added
     pub fn get_quantization_mode(model_name: &EmbeddingModel) -> QuantizationMode {
-        match model_name {
-            EmbeddingModel::AllMiniLML6V2Q => QuantizationMode::Dynamic,
-            EmbeddingModel::AllMiniLML12V2Q => QuantizationMode::Dynamic,
-            EmbeddingModel::BGEBaseENV15Q => QuantizationMode::Static,
-            EmbeddingModel::BGELargeENV15Q => QuantizationMode::Static,
-            EmbeddingModel::BGESmallENV15Q => QuantizationMode::Static,
-            EmbeddingModel::NomicEmbedTextV15Q => QuantizationMode::Dynamic,
-            EmbeddingModel::ParaphraseMLMiniLML12V2Q => QuantizationMode::Static,
-            EmbeddingModel::MxbaiEmbedLargeV1Q => QuantizationMode::Dynamic,
-            EmbeddingModel::GTEBaseENV15Q => QuantizationMode::Dynamic,
-            EmbeddingModel::GTELargeENV15Q => QuantizationMode::Dynamic,
-            EmbeddingModel::SnowflakeArcticEmbedXSQ => QuantizationMode::Dynamic,
-            EmbeddingModel::SnowflakeArcticEmbedSQ => QuantizationMode::Dynamic,
-            EmbeddingModel::SnowflakeArcticEmbedMQ => QuantizationMode::Dynamic,
-            EmbeddingModel::SnowflakeArcticEmbedMLongQ => QuantizationMode::Dynamic,
-            EmbeddingModel::SnowflakeArcticEmbedLQ => QuantizationMode::Dynamic,
-            // Int8 weights with float activations: batching-safe, so not Dynamic
-            EmbeddingModel::EmbeddingGemma300MQ => QuantizationMode::Static,
-            // 4-bit static quantization: batching-safe, so not Dynamic
-            EmbeddingModel::EmbeddingGemma300MQ4 => QuantizationMode::None,
-            EmbeddingModel::AllMiniLML6V2
-            | EmbeddingModel::AllMiniLML12V2
-            | EmbeddingModel::AllMpnetBaseV2
-            | EmbeddingModel::BGEBaseENV15
-            | EmbeddingModel::BGELargeENV15
-            | EmbeddingModel::BGESmallENV15
-            | EmbeddingModel::BGESmallZHV15
-            | EmbeddingModel::BGELargeZHV15
-            | EmbeddingModel::BGEM3
-            | EmbeddingModel::NomicEmbedTextV1
-            | EmbeddingModel::NomicEmbedTextV15
-            | EmbeddingModel::ParaphraseMLMiniLML12V2
-            | EmbeddingModel::ParaphraseMLMpnetBaseV2
-            | EmbeddingModel::ModernBertEmbedLarge
-            | EmbeddingModel::MultilingualE5Small
-            | EmbeddingModel::MultilingualE5Base
-            | EmbeddingModel::MultilingualE5Large
-            | EmbeddingModel::MxbaiEmbedLargeV1
-            | EmbeddingModel::GTEBaseENV15
-            | EmbeddingModel::GTELargeENV15
-            | EmbeddingModel::ClipVitB32
-            | EmbeddingModel::JinaEmbeddingsV2BaseCode
-            | EmbeddingModel::JinaEmbeddingsV2BaseEN
-            | EmbeddingModel::EmbeddingGemma300M
-            | EmbeddingModel::SnowflakeArcticEmbedXS
-            | EmbeddingModel::SnowflakeArcticEmbedS
-            | EmbeddingModel::SnowflakeArcticEmbedM
-            | EmbeddingModel::SnowflakeArcticEmbedMLong
-            | EmbeddingModel::SnowflakeArcticEmbedL => QuantizationMode::None,
-        }
+        model_name.spec().quantization
     }
 
     /// Retrieve a list of supported models
@@ -438,12 +280,12 @@ mod tests {
 
     #[test]
     fn quantized_variants_have_explicit_pooling() {
-        for variant in crate::models::text_embedding::all_variants() {
+        for variant in EmbeddingModel::ALL {
             assert!(
-                TextEmbedding::get_default_pooling_method(&variant).is_some(),
+                TextEmbedding::get_default_pooling_method(variant).is_some(),
                 "{variant:?}"
             );
-            let _ = TextEmbedding::get_quantization_mode(&variant);
+            let _ = TextEmbedding::get_quantization_mode(variant);
         }
     }
 

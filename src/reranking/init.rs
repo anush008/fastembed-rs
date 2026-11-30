@@ -1,6 +1,9 @@
 use super::DEFAULT_MAX_LENGTH;
 use crate::{
-    init::{HasMaxLength, InitOptionsWithLength, ProviderNames},
+    init::{
+        field_doc, options_struct, session_setters, user_defined_setters, HasMaxLength,
+        InitOptionsWithLength,
+    },
     RerankerModel, TokenizerFiles,
 };
 use ort::{
@@ -25,37 +28,29 @@ impl HasMaxLength for RerankerModel {
 /// Options for initializing the reranking models
 pub type RerankInitOptions = InitOptionsWithLength<RerankerModel>;
 
-/// Options for initializing a user-defined reranking model.
-///
-/// Model files are held by the [`UserDefinedRerankingModel`] struct.
-#[derive(Clone)]
-#[non_exhaustive]
-pub struct RerankInitOptionsUserDefined {
-    pub environment: Option<Environment>,
-    pub execution_providers: Vec<ExecutionProviderDispatch>,
-    pub max_length: usize,
-    /// Number of intra-op threads for ONNX Runtime. `None` (the default) uses
-    /// every available CPU core via `std::thread::available_parallelism`, or
-    /// ONNX Runtime's own default when the core count cannot be read.
-    /// Set this to cap CPU usage (e.g. on laptops) at the cost of throughput.
-    pub intra_threads: Option<usize>,
-    /// Refuse session creation when any graph node would fall back to ORT's
-    /// default CPU execution provider.
-    pub disable_cpu_fallback: bool,
-    /// Override named free dimensions before ORT optimizes and places the
-    /// user-defined reranker graph.
-    pub dimension_overrides: Vec<(String, i64)>,
-    /// ONNX Runtime session configuration entries, applied with
-    /// `SessionBuilder::with_config_entry`. Use this for settings that have
-    /// no dedicated builder method, such as `mlas.disable_kleidiai`.
-    pub session_config: Vec<(String, String)>,
-    /// Policy for ONNX Runtime's automatic execution provider selection,
-    /// applied with `SessionBuilder::with_auto_device`. `None` (the default)
-    /// keeps ort's default, `AutoDevicePolicy::MaxEfficiency`, which registers
-    /// CoreML on macOS. `Some(AutoDevicePolicy::PreferCPU)` never registers an
-    /// execution provider automatically. Execution providers passed through
-    /// `execution_providers` take precedence over automatic selection.
-    pub auto_device: Option<AutoDevicePolicy>,
+options_struct! {
+    /// Options for initializing a user-defined reranking model.
+    ///
+    /// Model files are held by the [`UserDefinedRerankingModel`] struct.
+    #[derive(Clone)]
+    #[non_exhaustive]
+    pub struct RerankInitOptionsUserDefined {
+        pub environment: Option<Environment>,
+        pub execution_providers: Vec<ExecutionProviderDispatch>,
+        pub max_length: usize,
+        #[doc = field_doc!(intra_threads)]
+        pub intra_threads: Option<usize>,
+        /// Refuse session creation when any graph node would fall back to ORT's
+        /// default CPU execution provider.
+        pub disable_cpu_fallback: bool,
+        /// Override named free dimensions before ORT optimizes and places the
+        /// user-defined reranker graph.
+        pub dimension_overrides: Vec<(String, i64)>,
+        #[doc = field_doc!(session_config)]
+        pub session_config: Vec<(String, String)>,
+        #[doc = field_doc!(auto_device)]
+        pub auto_device: Option<AutoDevicePolicy>,
+    }
 }
 
 impl Default for RerankInitOptionsUserDefined {
@@ -73,83 +68,13 @@ impl Default for RerankInitOptionsUserDefined {
     }
 }
 
-impl std::fmt::Debug for RerankInitOptionsUserDefined {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("RerankInitOptionsUserDefined")
-            .field("environment", &self.environment)
-            .field(
-                "execution_providers",
-                &ProviderNames(&self.execution_providers),
-            )
-            .field("max_length", &self.max_length)
-            .field("intra_threads", &self.intra_threads)
-            .field("disable_cpu_fallback", &self.disable_cpu_fallback)
-            .field("dimension_overrides", &self.dimension_overrides)
-            .field("session_config", &self.session_config)
-            .field("auto_device", &self.auto_device)
-            .finish()
-    }
-}
-
 impl RerankInitOptionsUserDefined {
     pub fn new() -> Self {
         Self::default()
     }
 
-    pub fn with_environment(mut self, environment: Environment) -> Self {
-        self.environment = Some(environment);
-        self
-    }
-
-    /// Set the execution providers for the model
-    pub fn with_execution_providers(
-        mut self,
-        execution_providers: Vec<ExecutionProviderDispatch>,
-    ) -> Self {
-        self.execution_providers = execution_providers;
-        self
-    }
-
-    /// Set the maximum sequence length
-    pub fn with_max_length(mut self, max_length: usize) -> Self {
-        self.max_length = max_length;
-        self
-    }
-
-    /// Set the number of intra-op threads ONNX Runtime uses. By default
-    /// (`None`) all available CPU cores are used. Capping this limits CPU
-    /// usage at the cost of per-inference throughput.
-    pub fn with_intra_threads(mut self, intra_threads: usize) -> Self {
-        self.intra_threads = Some(intra_threads);
-        self
-    }
-
-    pub fn with_disable_cpu_fallback(mut self, disable: bool) -> Self {
-        self.disable_cpu_fallback = disable;
-        self
-    }
-
-    pub fn with_dimension_override(mut self, name: impl Into<String>, size: i64) -> Self {
-        self.dimension_overrides.push((name.into(), size));
-        self
-    }
-
-    /// Add an ONNX Runtime session configuration entry, applied with
-    /// `SessionBuilder::with_config_entry`. Call it once per entry.
-    /// Example: `.with_session_config("mlas.disable_kleidiai", "1")`.
-    pub fn with_session_config(mut self, key: impl Into<String>, value: impl Into<String>) -> Self {
-        self.session_config.push((key.into(), value.into()));
-        self
-    }
-
-    /// Set the policy for ONNX Runtime's automatic execution provider
-    /// selection, applied with `SessionBuilder::with_auto_device`.
-    /// Example: `.with_auto_device(AutoDevicePolicy::PreferCPU)` keeps every
-    /// node on the CPU when no execution provider is registered explicitly.
-    pub fn with_auto_device(mut self, policy: AutoDevicePolicy) -> Self {
-        self.auto_device = Some(policy);
-        self
-    }
+    session_setters!();
+    user_defined_setters!();
 }
 
 /// Convert RerankInitOptions to RerankInitOptionsUserDefined

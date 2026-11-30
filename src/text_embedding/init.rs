@@ -2,18 +2,18 @@
 //!
 
 use crate::{
-    common::{init_session_builder, Error, Result, TokenizerFiles},
-    init::{HasMaxLength, InitOptionsWithLength, ProviderNames},
+    common::TokenizerFiles,
+    init::{
+        field_doc, options_struct, session_setters, user_defined_setters, HasMaxLength,
+        InitOptionsWithLength,
+    },
     pooling::Pooling,
     EmbeddingModel, OutputKey, QuantizationMode,
 };
 use ort::{
     environment::Environment,
     ep::ExecutionProviderDispatch,
-    session::{
-        builder::{AutoDevicePolicy, SessionBuilder},
-        Session,
-    },
+    session::{builder::AutoDevicePolicy, Session},
 };
 use tokenizers::Tokenizer;
 
@@ -26,56 +26,30 @@ impl HasMaxLength for EmbeddingModel {
 /// Options for initializing the TextEmbedding model
 pub type TextInitOptions = InitOptionsWithLength<EmbeddingModel>;
 
-/// Options for initializing a user-defined embedding model.
-///
-/// Model files are held by the UserDefinedEmbeddingModel struct
-#[derive(Clone)]
-#[non_exhaustive]
-pub struct InitOptionsUserDefined {
-    pub environment: Option<Environment>,
-    pub execution_providers: Vec<ExecutionProviderDispatch>,
-    pub max_length: usize,
-    /// Number of intra-op threads for ONNX Runtime. `None` (the default) uses
-    /// every available CPU core via `std::thread::available_parallelism`, or
-    /// ONNX Runtime's own default when the core count cannot be read.
-    /// Set this to cap CPU usage (e.g. on laptops) at the cost of throughput.
-    pub intra_threads: Option<usize>,
-    /// Refuse session creation when any graph node would fall back to the CPU
-    /// execution provider. This is useful for accelerator conformance tests
-    /// and for applications where silent partial placement is incorrect.
-    pub disable_cpu_fallback: bool,
-    /// Override named free dimensions before ORT optimizes and places the
-    /// graph. Static-shape execution providers such as QNN can use this with
-    /// one user-defined model session per admitted shape.
-    pub dimension_overrides: Vec<(String, i64)>,
-    /// ONNX Runtime session configuration entries, applied with
-    /// `SessionBuilder::with_config_entry`. Use this for settings that have
-    /// no dedicated builder method, such as `mlas.disable_kleidiai`.
-    pub session_config: Vec<(String, String)>,
-    /// Policy for ONNX Runtime's automatic execution provider selection,
-    /// applied with `SessionBuilder::with_auto_device`. `None` (the default)
-    /// keeps ort's default, `AutoDevicePolicy::MaxEfficiency`, which registers
-    /// CoreML on macOS. `Some(AutoDevicePolicy::PreferCPU)` never registers an
-    /// execution provider automatically. Execution providers passed through
-    /// `execution_providers` take precedence over automatic selection.
-    pub auto_device: Option<AutoDevicePolicy>,
-}
-
-impl std::fmt::Debug for InitOptionsUserDefined {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("InitOptionsUserDefined")
-            .field("environment", &self.environment)
-            .field(
-                "execution_providers",
-                &ProviderNames(&self.execution_providers),
-            )
-            .field("max_length", &self.max_length)
-            .field("intra_threads", &self.intra_threads)
-            .field("disable_cpu_fallback", &self.disable_cpu_fallback)
-            .field("dimension_overrides", &self.dimension_overrides)
-            .field("session_config", &self.session_config)
-            .field("auto_device", &self.auto_device)
-            .finish()
+options_struct! {
+    /// Options for initializing a user-defined embedding model.
+    ///
+    /// Model files are held by the UserDefinedEmbeddingModel struct
+    #[derive(Clone)]
+    #[non_exhaustive]
+    pub struct InitOptionsUserDefined {
+        pub environment: Option<Environment>,
+        pub execution_providers: Vec<ExecutionProviderDispatch>,
+        pub max_length: usize,
+        #[doc = field_doc!(intra_threads)]
+        pub intra_threads: Option<usize>,
+        /// Refuse session creation when any graph node would fall back to the CPU
+        /// execution provider. This is useful for accelerator conformance tests
+        /// and for applications where silent partial placement is incorrect.
+        pub disable_cpu_fallback: bool,
+        /// Override named free dimensions before ORT optimizes and places the
+        /// graph. Static-shape execution providers such as QNN can use this with
+        /// one user-defined model session per admitted shape.
+        pub dimension_overrides: Vec<(String, i64)>,
+        #[doc = field_doc!(session_config)]
+        pub session_config: Vec<(String, String)>,
+        #[doc = field_doc!(auto_device)]
+        pub auto_device: Option<AutoDevicePolicy>,
     }
 }
 
@@ -86,90 +60,8 @@ impl InitOptionsUserDefined {
         }
     }
 
-    pub fn with_environment(mut self, environment: Environment) -> Self {
-        self.environment = Some(environment);
-        self
-    }
-
-    pub fn with_execution_providers(
-        mut self,
-        execution_providers: Vec<ExecutionProviderDispatch>,
-    ) -> Self {
-        self.execution_providers = execution_providers;
-        self
-    }
-
-    pub fn with_max_length(mut self, max_length: usize) -> Self {
-        self.max_length = max_length;
-        self
-    }
-
-    /// Set the number of intra-op threads ONNX Runtime uses. By default
-    /// (`None`) all available CPU cores are used. Capping this limits CPU
-    /// usage at the cost of per-inference throughput.
-    pub fn with_intra_threads(mut self, intra_threads: usize) -> Self {
-        self.intra_threads = Some(intra_threads);
-        self
-    }
-
-    pub fn with_disable_cpu_fallback(mut self, disable: bool) -> Self {
-        self.disable_cpu_fallback = disable;
-        self
-    }
-
-    pub fn with_dimension_override(mut self, name: impl Into<String>, size: i64) -> Self {
-        self.dimension_overrides.push((name.into(), size));
-        self
-    }
-
-    /// Add an ONNX Runtime session configuration entry, applied with
-    /// `SessionBuilder::with_config_entry`. Call it once per entry.
-    /// Example: `.with_session_config("mlas.disable_kleidiai", "1")`.
-    pub fn with_session_config(mut self, key: impl Into<String>, value: impl Into<String>) -> Self {
-        self.session_config.push((key.into(), value.into()));
-        self
-    }
-
-    /// Set the policy for ONNX Runtime's automatic execution provider
-    /// selection, applied with `SessionBuilder::with_auto_device`.
-    /// Example: `.with_auto_device(AutoDevicePolicy::PreferCPU)` keeps every
-    /// node on the CPU when no execution provider is registered explicitly.
-    pub fn with_auto_device(mut self, policy: AutoDevicePolicy) -> Self {
-        self.auto_device = Some(policy);
-        self
-    }
-
-    /// A session builder with every option applied, plus the requested tokenizer max length.
-    pub(crate) fn into_session_builder(self) -> Result<(SessionBuilder, usize)> {
-        let Self {
-            environment,
-            execution_providers,
-            max_length,
-            intra_threads,
-            disable_cpu_fallback,
-            dimension_overrides,
-            session_config,
-            auto_device,
-        } = self;
-
-        let builder_error = |err: ort::Error<SessionBuilder>| Error::OrtBuilder(err.to_string());
-        let mut builder = init_session_builder(
-            environment,
-            execution_providers,
-            intra_threads,
-            session_config,
-            auto_device,
-        )?;
-        if disable_cpu_fallback {
-            builder = builder.with_disable_cpu_fallback().map_err(builder_error)?;
-        }
-        for (name, size) in dimension_overrides {
-            builder = builder
-                .with_dimension_override(name, size)
-                .map_err(builder_error)?;
-        }
-        Ok((builder, max_length))
-    }
+    session_setters!();
+    user_defined_setters!();
 }
 
 impl Default for InitOptionsUserDefined {

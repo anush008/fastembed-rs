@@ -430,6 +430,23 @@ impl HubRepo {
             || std::thread::sleep(std::time::Duration::from_secs(1)),
         )
     }
+
+    /// The path of `file`, after `additional_files`, which `file` needs next to it, are in the
+    /// cache too.
+    #[cfg(feature = "onnx")]
+    pub(crate) fn model_file(&self, file: &str, additional_files: &[String]) -> Result<PathBuf> {
+        let get = |file: &str| {
+            self.get(file).map_err(|e| Error::ModelRetrieval {
+                file: file.into(),
+                source: Box::new(e),
+            })
+        };
+        let path = get(file)?;
+        for file in additional_files {
+            get(file)?;
+        }
+        Ok(path)
+    }
 }
 
 /// `fetch`, tried again when it fails on the lock of a download that writes to disk. `cached`

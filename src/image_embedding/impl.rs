@@ -1,15 +1,12 @@
 #[cfg(feature = "hf-hub")]
-use crate::common::HubRepo;
+use crate::common::pull_from_hf;
 use image::DynamicImage;
 use ndarray::{Array3, ArrayView3};
 use ort::{session::Session, value::Value};
-#[cfg(feature = "hf-hub")]
-use std::path::PathBuf;
 use std::{io::Cursor, path::Path};
 
 use crate::{
-    common::{decode_image, init_session_builder, normalize, Error, Result},
-    models::image_embedding::models_list,
+    common::{decode_image, normalize, Error, Result},
     Embedding, ImageEmbeddingModel, ModelInfo,
 };
 
@@ -28,50 +25,18 @@ impl ImageEmbedding {
     ///
     /// Uses the total number of CPUs available as the number of intra-threads
     #[cfg(feature = "hf-hub")]
-    pub fn try_new(options: ImageInitOptions) -> Result<Self> {
-        let ImageInitOptions {
-            model_name,
-            environment,
-            execution_providers,
-            cache_dir,
-            show_download_progress,
-            intra_threads,
-            session_config,
-            auto_device,
-        } = options;
-
-        let model_repo = ImageEmbedding::retrieve_model(
-            model_name.clone(),
-            cache_dir.clone(),
-            show_download_progress,
+    pub fn try_new(mut options: ImageInitOptions) -> Result<Self> {
+        let model_repo = pull_from_hf(
+            options.model_name.to_string(),
+            options.cache_dir.clone(),
+            options.show_download_progress,
         )?;
-
-        let preprocessor_file =
-            model_repo
-                .get("preprocessor_config.json")
-                .map_err(|e| Error::ModelRetrieval {
-                    file: "preprocessor_config.json".into(),
-                    source: Box::new(e),
-                })?;
+        let preprocessor_file = model_repo.model_file("preprocessor_config.json", &[])?;
         let preprocessor = ImagePreprocessor::new(Compose::from_file(preprocessor_file)?);
 
-        let model_file_name = ImageEmbedding::get_model_info(&model_name).model_file;
-        let model_file_reference =
-            model_repo
-                .get(&model_file_name)
-                .map_err(|e| Error::ModelRetrieval {
-                    file: model_file_name.clone(),
-                    source: Box::new(e),
-                })?;
-
-        let session = init_session_builder(
-            environment,
-            execution_providers,
-            intra_threads,
-            session_config,
-            auto_device,
-        )?
-        .commit_from_file(model_file_reference)?;
+        let model_info = ImageEmbedding::get_model_info(&options.model_name);
+        let model_file = model_repo.model_file(&model_info.model_file, &[])?;
+        let session = options.session_builder()?.commit_from_file(model_file)?;
 
         Ok(Self::new(preprocessor, session))
     }
@@ -81,26 +46,12 @@ impl ImageEmbedding {
     /// This can be used for 'bring your own' embedding models
     pub fn try_new_from_user_defined(
         model: UserDefinedImageEmbeddingModel,
-        options: ImageInitOptionsUserDefined,
+        mut options: ImageInitOptionsUserDefined,
     ) -> Result<Self> {
-        let ImageInitOptionsUserDefined {
-            environment,
-            execution_providers,
-            intra_threads,
-            session_config,
-            auto_device,
-        } = options;
-
         let preprocessor = ImagePreprocessor::new(Compose::from_bytes(model.preprocessor_file)?);
-
-        let session = init_session_builder(
-            environment,
-            execution_providers,
-            intra_threads,
-            session_config,
-            auto_device,
-        )?
-        .commit_from_memory(&model.onnx_file)?;
+        let session = options
+            .session_builder()?
+            .commit_from_memory(&model.onnx_file)?;
 
         Ok(Self::new(preprocessor, session))
     }
@@ -113,29 +64,17 @@ impl ImageEmbedding {
         }
     }
 
-    /// Return the ImageEmbedding model's directory from cache or remote retrieval
-    #[cfg(feature = "hf-hub")]
-    fn retrieve_model(
-        model: ImageEmbeddingModel,
-        cache_dir: PathBuf,
-        show_download_progress: bool,
-    ) -> Result<HubRepo> {
-        use crate::common::pull_from_hf;
-
-        pull_from_hf(model.to_string(), cache_dir, show_download_progress)
-    }
-
     /// Retrieve a list of supported models
     pub fn list_supported_models() -> Vec<ModelInfo<ImageEmbeddingModel>> {
-        models_list()
+        ImageEmbeddingModel::ALL
+            .iter()
+            .map(|model| model.spec().info(model.clone()))
+            .collect()
     }
 
     /// Get ModelInfo from ImageEmbeddingModel
     pub fn get_model_info(model: &ImageEmbeddingModel) -> ModelInfo<ImageEmbeddingModel> {
-        ImageEmbedding::list_supported_models()
-            .into_iter()
-            .find(|m| &m.model == model)
-            .expect("Model not found in supported models list. This is a bug - please report it.")
+        model.spec().info(model.clone())
     }
 
     /// Return a cloneable CPU preprocessor configured for this image model.

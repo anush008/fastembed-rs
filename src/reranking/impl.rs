@@ -1,9 +1,7 @@
 #[cfg(feature = "hf-hub")]
 use crate::common::load_tokenizer_hf_hub;
 use crate::{
-    common::{
-        check_pair_truncation, encode_batch, init_session_builder, load_tokenizer, Error, Result,
-    },
+    common::{check_pair_truncation, encode_batch, load_tokenizer, Error, Result},
     models::reranking::reranker_model_list,
     similarity::by_score_descending,
     RerankerModel, RerankerModelInfo,
@@ -33,10 +31,10 @@ impl TextRerank {
     }
 
     pub fn get_model_info(model: &RerankerModel) -> RerankerModelInfo {
-        TextRerank::list_supported_models()
+        reranker_model_list()
             .into_iter()
             .find(|m| &m.model == model)
-            .expect("Model not found in supported models list. This is a bug - please report it.")
+            .expect("every model is in the list")
     }
 
     pub fn list_supported_models() -> Vec<RerankerModelInfo> {
@@ -44,51 +42,20 @@ impl TextRerank {
     }
 
     #[cfg(feature = "hf-hub")]
-    pub fn try_new(options: RerankInitOptions) -> Result<TextRerank> {
-        use super::RerankInitOptions;
+    pub fn try_new(mut options: RerankInitOptions) -> Result<TextRerank> {
         use crate::common::pull_from_hf;
 
-        let RerankInitOptions {
-            max_length,
-            model_name,
-            environment,
-            execution_providers,
-            cache_dir,
-            show_download_progress,
-            intra_threads,
-            session_config,
-            auto_device,
-        } = options;
+        let model_repo = pull_from_hf(
+            options.model_name.to_string(),
+            options.cache_dir.clone(),
+            options.show_download_progress,
+        )?;
+        let model_info = TextRerank::get_model_info(&options.model_name);
+        let model_file =
+            model_repo.model_file(&model_info.model_file, &model_info.additional_files)?;
+        let session = options.session_builder()?.commit_from_file(model_file)?;
 
-        let model_repo = pull_from_hf(model_name.to_string(), cache_dir, show_download_progress)?;
-
-        let model_info = TextRerank::get_model_info(&model_name);
-        let model_file_reference =
-            model_repo
-                .get(&model_info.model_file)
-                .map_err(|e| Error::ModelRetrieval {
-                    file: model_info.model_file.clone(),
-                    source: Box::new(e),
-                })?;
-        for additional_file in &model_info.additional_files {
-            model_repo
-                .get(additional_file)
-                .map_err(|e| Error::ModelRetrieval {
-                    file: additional_file.clone(),
-                    source: Box::new(e),
-                })?;
-        }
-
-        let session = init_session_builder(
-            environment,
-            execution_providers,
-            intra_threads,
-            session_config,
-            auto_device,
-        )?
-        .commit_from_file(model_file_reference)?;
-
-        let tokenizer = load_tokenizer_hf_hub(model_repo, max_length)?;
+        let tokenizer = load_tokenizer_hf_hub(model_repo, options.max_length)?;
         check_pair_truncation(&tokenizer)?;
         Ok(Self::new(tokenizer, session))
     }
@@ -100,37 +67,7 @@ impl TextRerank {
         model: UserDefinedRerankingModel,
         options: RerankInitOptionsUserDefined,
     ) -> Result<Self> {
-        let RerankInitOptionsUserDefined {
-            environment,
-            execution_providers,
-            max_length,
-            intra_threads,
-            disable_cpu_fallback,
-            dimension_overrides,
-            session_config,
-            auto_device,
-        } = options;
-
-        let mut session_builder = init_session_builder(
-            environment,
-            execution_providers,
-            intra_threads,
-            session_config,
-            auto_device,
-        )?;
-        let builder_error = |err: ort::Error<ort::session::builder::SessionBuilder>| {
-            Error::OrtBuilder(err.to_string())
-        };
-        if disable_cpu_fallback {
-            session_builder = session_builder
-                .with_disable_cpu_fallback()
-                .map_err(builder_error)?;
-        }
-        for (name, size) in dimension_overrides {
-            session_builder = session_builder
-                .with_dimension_override(name, size)
-                .map_err(builder_error)?;
-        }
+        let (mut session_builder, max_length) = options.into_session_builder()?;
         let session = match &model.onnx_source {
             OnnxSource::Memory(bytes) => session_builder.commit_from_memory(bytes)?,
             OnnxSource::File(path) => session_builder.commit_from_file(path)?,

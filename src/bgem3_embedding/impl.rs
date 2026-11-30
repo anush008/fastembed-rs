@@ -1,7 +1,5 @@
 #[cfg(feature = "hf-hub")]
-use crate::common::HubRepo;
-#[cfg(feature = "hf-hub")]
-use crate::common::{init_session_builder, load_tokenizer_hf_hub};
+use crate::common::{load_tokenizer_hf_hub, pull_from_hf};
 use crate::{
     common::{encode_batch, load_tokenizer, Error, Result},
     models::bgem3::{models_list, Bgem3Model},
@@ -11,8 +9,6 @@ use crate::{
 use ndarray::{Array2, ArrayViewD};
 use ort::session::Session;
 use std::collections::HashMap;
-#[cfg(feature = "hf-hub")]
-use std::path::PathBuf;
 use tokenizers::Tokenizer;
 
 #[cfg(feature = "hf-hub")]
@@ -26,53 +22,19 @@ impl Bgem3Embedding {
     ///
     /// Uses the total number of CPUs available as the number of intra-threads
     #[cfg(feature = "hf-hub")]
-    pub fn try_new(options: Bgem3InitOptions) -> Result<Self> {
-        let Bgem3InitOptions {
-            max_length,
-            model_name,
-            cache_dir,
-            show_download_progress,
-            environment,
-            execution_providers,
-            intra_threads,
-            session_config,
-            auto_device,
-        } = options;
-
-        let model_repo = Bgem3Embedding::retrieve_model(
-            model_name.clone(),
-            cache_dir.clone(),
-            show_download_progress,
+    pub fn try_new(mut options: Bgem3InitOptions) -> Result<Self> {
+        let model_name = options.model_name.clone();
+        let model_repo = pull_from_hf(
+            model_name.to_string(),
+            options.cache_dir.clone(),
+            options.show_download_progress,
         )?;
-
         let model_info = Bgem3Embedding::get_model_info(&model_name);
-        let model_file_name = &model_info.model_file;
-        let model_file_reference =
-            model_repo
-                .get(model_file_name)
-                .map_err(|e| Error::ModelRetrieval {
-                    file: model_file_name.clone(),
-                    source: Box::new(e),
-                })?;
+        let model_file =
+            model_repo.model_file(&model_info.model_file, &model_info.additional_files)?;
+        let session = options.session_builder()?.commit_from_file(model_file)?;
 
-        // Download additional files if needed
-        for file in &model_info.additional_files {
-            model_repo.get(file).map_err(|e| Error::ModelRetrieval {
-                file: file.clone(),
-                source: Box::new(e),
-            })?;
-        }
-
-        let session = init_session_builder(
-            environment,
-            execution_providers,
-            intra_threads,
-            session_config,
-            auto_device,
-        )?
-        .commit_from_file(model_file_reference)?;
-
-        let tokenizer = load_tokenizer_hf_hub(model_repo, max_length)?;
+        let tokenizer = load_tokenizer_hf_hub(model_repo, options.max_length)?;
         Ok(Self::new(tokenizer, session, model_name))
     }
 
@@ -125,18 +87,6 @@ impl Bgem3Embedding {
         }
     }
 
-    /// Return the Bgem3Embedding model's directory from cache or remote retrieval
-    #[cfg(feature = "hf-hub")]
-    fn retrieve_model(
-        model: Bgem3Model,
-        cache_dir: PathBuf,
-        show_download_progress: bool,
-    ) -> Result<HubRepo> {
-        use crate::common::pull_from_hf;
-
-        pull_from_hf(model.to_string(), cache_dir, show_download_progress)
-    }
-
     /// Retrieve a list of supported models
     pub fn list_supported_models() -> Vec<ModelInfo<Bgem3Model>> {
         models_list()
@@ -144,10 +94,7 @@ impl Bgem3Embedding {
 
     /// Get ModelInfo from Bgem3Model
     pub fn get_model_info(model: &Bgem3Model) -> ModelInfo<Bgem3Model> {
-        Bgem3Embedding::list_supported_models()
-            .into_iter()
-            .find(|m| &m.model == model)
-            .expect("Model not found in supported models list. This is a bug - please report it.")
+        model.spec().info(model.clone())
     }
 
     /// Method to generate sentence embeddings for a collection of texts.

@@ -1,7 +1,5 @@
 #[cfg(feature = "hf-hub")]
-use crate::common::HubRepo;
-#[cfg(feature = "hf-hub")]
-use crate::common::{init_session_builder, load_tokenizer_hf_hub};
+use crate::common::{load_tokenizer_hf_hub, pull_from_hf};
 #[cfg(feature = "hf-hub")]
 use crate::models::sparse::IDF_FILE;
 use crate::{
@@ -13,8 +11,6 @@ use crate::{
 use ndarray::{Array2, ArrayView1, ArrayViewD};
 use ort::session::{Session, SessionOutputs};
 use std::collections::{HashMap, HashSet};
-#[cfg(feature = "hf-hub")]
-use std::path::PathBuf;
 use tokenizers::Tokenizer;
 
 #[cfg(feature = "hf-hub")]
@@ -28,61 +24,29 @@ impl SparseTextEmbedding {
     ///
     /// Uses the total number of CPUs available as the number of intra-threads
     #[cfg(feature = "hf-hub")]
-    pub fn try_new(options: SparseInitOptions) -> Result<Self> {
-        let SparseInitOptions {
-            max_length,
-            model_name,
-            cache_dir,
-            show_download_progress,
-            environment,
-            execution_providers,
-            intra_threads,
-            session_config,
-            auto_device,
-        } = options;
-
-        let model_repo = SparseTextEmbedding::retrieve_model(
-            model_name.clone(),
-            cache_dir.clone(),
-            show_download_progress,
+    pub fn try_new(mut options: SparseInitOptions) -> Result<Self> {
+        let model_name = options.model_name.clone();
+        let model_repo = pull_from_hf(
+            model_name.to_string(),
+            options.cache_dir.clone(),
+            options.show_download_progress,
         )?;
-
         let model_info = SparseTextEmbedding::get_model_info(&model_name);
-        let model_file_name = &model_info.model_file;
-        let model_file_reference =
-            model_repo
-                .get(model_file_name)
-                .map_err(|e| Error::ModelRetrieval {
-                    file: model_file_name.clone(),
-                    source: Box::new(e),
-                })?;
+        let model_file =
+            model_repo.model_file(&model_info.model_file, &model_info.additional_files)?;
+        let session = options.session_builder()?.commit_from_file(model_file)?;
 
-        // Download additional files if needed (e.g., model.onnx.data for large models)
-        let mut idf_file_reference: Option<PathBuf> = None;
-        for file in &model_info.additional_files {
-            let reference = model_repo.get(file).map_err(|e| Error::ModelRetrieval {
-                file: file.clone(),
-                source: Box::new(e),
-            })?;
-            if file == IDF_FILE {
-                idf_file_reference = Some(reference);
-            }
-        }
-
-        let session = init_session_builder(
-            environment,
-            execution_providers,
-            intra_threads,
-            session_config,
-            auto_device,
-        )?
-        .commit_from_file(model_file_reference)?;
-
-        let tokenizer = load_tokenizer_hf_hub(model_repo, max_length)?;
         // Models declaring an `idf.json` embed queries from a lookup table instead of
         // running inference, so the table is loaded up front alongside the tokenizer.
-        let token_id_to_idf = idf_file_reference
-            .map(|reference| Self::load_idf(&std::fs::read(reference)?, &tokenizer))
+        let idf_file = (model_info
+            .additional_files
+            .iter()
+            .any(|file| file == IDF_FILE))
+        .then(|| model_repo.model_file(IDF_FILE, &[]))
+        .transpose()?;
+        let tokenizer = load_tokenizer_hf_hub(model_repo, options.max_length)?;
+        let token_id_to_idf = idf_file
+            .map(|path| Self::load_idf(&std::fs::read(path)?, &tokenizer))
             .transpose()?;
 
         Ok(Self::new(tokenizer, session, model_name, token_id_to_idf))
@@ -146,18 +110,6 @@ impl SparseTextEmbedding {
             .collect())
     }
 
-    /// Return the SparseTextEmbedding model's directory from cache or remote retrieval
-    #[cfg(feature = "hf-hub")]
-    fn retrieve_model(
-        model: SparseModel,
-        cache_dir: PathBuf,
-        show_download_progress: bool,
-    ) -> Result<HubRepo> {
-        use crate::common::pull_from_hf;
-
-        pull_from_hf(model.to_string(), cache_dir, show_download_progress)
-    }
-
     /// Retrieve a list of supported models
     pub fn list_supported_models() -> Vec<ModelInfo<SparseModel>> {
         models_list()
@@ -165,10 +117,7 @@ impl SparseTextEmbedding {
 
     /// Get ModelInfo from SparseModel
     pub fn get_model_info(model: &SparseModel) -> ModelInfo<SparseModel> {
-        SparseTextEmbedding::list_supported_models()
-            .into_iter()
-            .find(|m| &m.model == model)
-            .expect("Model not found in supported models list. This is a bug - please report it.")
+        model.spec().info(model.clone())
     }
 
     /// Method to generate sentence embeddings for a collection of texts.
