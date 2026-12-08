@@ -388,7 +388,7 @@ impl TextEmbedding {
     /// Accepts anything that can be referenced as a slice of elements implementing
     /// [`AsRef<str>`], such as `Vec<String>`, `Vec<&str>`, `&[String]`, or `&[&str]`.
     ///
-    /// The output is a [`Vec`] of [`Embedding`]s.
+    /// The output is a [`Vec`] with one [`Embedding`] per input text.
     ///
     /// # Note
     ///
@@ -476,8 +476,10 @@ mod tests {
     fn token_ids_model(tokens: Option<u8>, output_key: Option<OutputKey>) -> TextEmbedding {
         use crate::common::tests::{bert_tokenizer_files, token_ids_model_bytes};
 
-        let mut model =
-            UserDefinedEmbeddingModel::new(token_ids_model_bytes(tokens), bert_tokenizer_files());
+        let mut model = UserDefinedEmbeddingModel::new(
+            token_ids_model_bytes(tokens, false),
+            bert_tokenizer_files(),
+        );
         model.output_key = output_key;
         TextEmbedding::try_new_from_user_defined(model, Default::default()).unwrap()
     }
@@ -511,6 +513,25 @@ mod tests {
         for (value, id) in alone.iter().zip([0.0, 2.0, 1.0]) {
             assert!((value - id / norm).abs() < 1e-6, "{alone:?}");
         }
+    }
+
+    #[test]
+    fn embed_rejects_models_that_return_fewer_rows_than_texts() {
+        use crate::common::tests::{bert_tokenizer_files, token_ids_model_bytes};
+
+        let model = UserDefinedEmbeddingModel::new(
+            token_ids_model_bytes(None, true),
+            bert_tokenizer_files(),
+        );
+        let options = crate::TextInitOptions::default()
+            .with_auto_device(crate::AutoDevicePolicy::PreferCPU)
+            .into();
+        let mut model = TextEmbedding::try_new_from_user_defined(model, options).unwrap();
+        let texts = ["hello", "hello hello"];
+        assert_eq!(model.embed(texts, Some(1)).unwrap().len(), texts.len());
+        let error = model.embed(texts, Some(2)).unwrap_err();
+        assert!(matches!(error, Error::InvalidShape(message)
+            if message.contains("[1, 4]") && message.contains("2 texts")));
     }
 
     #[test]

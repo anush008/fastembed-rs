@@ -1392,9 +1392,9 @@ pub(crate) mod tests {
         )
     }
 
-    /// A one-node ONNX text model, `y = Cast(input_ids)` to float: each text embeds to its
-    /// own token ids. With `tokens`, the model takes only rows of that many tokens.
-    pub(crate) fn token_ids_model_bytes(tokens: Option<u8>) -> Vec<u8> {
+    /// An ONNX model that casts each text's token ids to float, optionally averaging the
+    /// rows into one row. With `tokens`, it only takes rows of that many tokens.
+    pub(crate) fn token_ids_model_bytes(tokens: Option<u8>, reduce_batch: bool) -> Vec<u8> {
         // The attribute `to = FLOAT`.
         let to_float = [
             protobuf_bytes(1, b"to"),
@@ -1403,19 +1403,37 @@ pub(crate) mod tests {
         .concat();
         let node = [
             protobuf_bytes(1, b"input_ids"),
-            protobuf_bytes(2, b"y"),
+            protobuf_bytes(2, if reduce_batch { b"cast" } else { b"y" }),
             protobuf_bytes(4, b"Cast"),
             protobuf_bytes(5, &to_float),
         ]
         .concat();
-        let shape = [None, tokens];
+        let mut nodes = protobuf_bytes(1, &node);
+        if reduce_batch {
+            // axes = [0] (INTS). ReduceMean keeps that dimension at size one.
+            let axes = [
+                protobuf_bytes(1, b"axes"),
+                vec![0x40, 0x00, 0xa0, 0x01, 0x07],
+            ]
+            .concat();
+            let reduce = [
+                protobuf_bytes(1, b"cast"),
+                protobuf_bytes(2, b"y"),
+                protobuf_bytes(4, b"ReduceMean"),
+                protobuf_bytes(5, &axes),
+            ]
+            .concat();
+            nodes.extend(protobuf_bytes(1, &reduce));
+        }
+        let input_shape = [None, tokens];
+        let output_shape = [reduce_batch.then_some(1), tokens];
         model_bytes(
             &[
-                protobuf_bytes(1, &node),
+                nodes,
                 protobuf_bytes(2, b"token-ids"),
-                protobuf_bytes(11, &value_info("input_ids", INT64, &shape)),
-                protobuf_bytes(11, &value_info("attention_mask", INT64, &shape)),
-                protobuf_bytes(12, &value_info("y", FLOAT, &shape)),
+                protobuf_bytes(11, &value_info("input_ids", INT64, &input_shape)),
+                protobuf_bytes(11, &value_info("attention_mask", INT64, &input_shape)),
+                protobuf_bytes(12, &value_info("y", FLOAT, &output_shape)),
             ]
             .concat(),
         )

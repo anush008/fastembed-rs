@@ -35,6 +35,14 @@ pub fn transformer_with_precedence(
                 batch
                     .select_and_pool_output(&output_precedence, pooling.clone())
                     .and_then(|array| {
+                        let texts = batch.attention_mask_array.nrows();
+                        if array.nrows() != texts {
+                            return Err(Error::InvalidShape(format!(
+                                "Expected one embedding row per text, got shape {:?} for {texts} texts",
+                                array.shape()
+                            )));
+                        }
+
                         array
                             .rows()
                             .into_iter()
