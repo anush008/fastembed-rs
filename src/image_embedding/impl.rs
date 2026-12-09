@@ -26,7 +26,9 @@ impl ImageEmbedding {
     ///
     /// Uses the highest level of Graph optimization
     ///
-    /// Uses the total number of CPUs available as the number of intra-threads
+    /// By default, uses the number of available CPU cores for intra-op threads, or
+    /// ONNX Runtime's default if that count is unavailable. Set `options.intra_threads`
+    /// to override it.
     #[cfg(feature = "hf-hub")]
     pub fn try_new(options: ImageInitOptions) -> Result<Self> {
         let ImageInitOptions {

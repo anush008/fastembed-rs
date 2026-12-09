@@ -7,9 +7,7 @@ use super::{OutputKey, OutputPrecedence};
 
 /// [`SingleBatchOutput`] contains the output of a single batch of inference.
 ///
-/// In the future, each batch will need to deal with its own post-processing, such as
-/// pooling etc. This struct should contain all the necessary information for the
-/// post-processing to be performed.
+/// Holds the session outputs and attention mask needed for per-batch post-processing.
 pub struct SingleBatchOutput {
     pub outputs: Vec<(String, ort::value::Value)>,
     pub attention_mask_array: Array2<i64>,
@@ -52,7 +50,8 @@ impl SingleBatchOutput {
 
     /// Select the output from the session outputs based on the given precedence and pool it.
     ///
-    /// This function will pool the output based on the given pooling option, if any.
+    /// Uses the given pooling strategy, or CLS pooling when `pooling_opt` is `None`.
+    /// A two-dimensional output is treated as already pooled and returned unchanged.
     pub fn select_and_pool_output(
         &self,
         precedence: &impl OutputPrecedence,
@@ -107,8 +106,7 @@ impl EmbeddingOutput {
     /// The transformer function should take a slice of [`SingleBatchOutput`], and return
     /// the desired output type.
     ///
-    /// If any of the steps fail, this function will return an error, including
-    /// the session output not containing the expected precedence keys.
+    /// Returns any error produced by the transformer.
     pub fn export_with_transformer<R>(
         &self,
         // TODO: Convert this to a trait alias when it's stabilized.
