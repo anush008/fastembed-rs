@@ -22,11 +22,13 @@ use super::SparseInitOptions;
 use super::{SparseTextEmbedding, UserDefinedSparseModel, DEFAULT_BATCH_SIZE};
 
 impl SparseTextEmbedding {
-    /// Try to generate a new SparseTextEmbedding Instance
+    /// Try to create a new SparseTextEmbedding instance
     ///
     /// Uses the highest level of Graph optimization
     ///
-    /// Uses the total number of CPUs available as the number of intra-threads
+    /// By default, uses the number of available CPU cores for intra-op threads, or
+    /// ONNX Runtime's default if that count is unavailable. Set `options.intra_threads`
+    /// to override it.
     #[cfg(feature = "hf-hub")]
     pub fn try_new(options: SparseInitOptions) -> Result<Self> {
         let SparseInitOptions {

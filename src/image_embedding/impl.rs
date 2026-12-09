@@ -22,11 +22,13 @@ use super::{
 };
 
 impl ImageEmbedding {
-    /// Try to generate a new ImageEmbedding Instance
+    /// Try to create a new ImageEmbedding instance
     ///
     /// Uses the highest level of Graph optimization
     ///
-    /// Uses the total number of CPUs available as the number of intra-threads
+    /// By default, uses the number of available CPU cores for intra-op threads, or
+    /// ONNX Runtime's default if that count is unavailable. Set `options.intra_threads`
+    /// to override it.
     #[cfg(feature = "hf-hub")]
     pub fn try_new(options: ImageInitOptions) -> Result<Self> {
         let ImageInitOptions {
@@ -76,7 +78,7 @@ impl ImageEmbedding {
         Ok(Self::new(preprocessor, session))
     }
 
-    /// Create a ImageEmbedding instance from model files provided by the user.
+    /// Create an ImageEmbedding instance from model files provided by the user.
     ///
     /// This can be used for 'bring your own' embedding models
     pub fn try_new_from_user_defined(

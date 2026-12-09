@@ -218,7 +218,8 @@ impl BertTextEmbedding {
     /// longest text that the position table holds.
     ///
     /// A RoBERTa, XLM-RoBERTa, or CamemBERT checkpoint, by the `model_type` of its config,
-    /// gets the position ids of that architecture.
+    /// gets the position ids of that architecture. Weights must use the BERT tensor layout,
+    /// either without a prefix or with a `bert.` prefix, and the encoder uses GELU.
     pub fn from_hf(
         repo_id: &str,
         device: &Device,

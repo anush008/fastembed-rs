@@ -20,11 +20,13 @@ use super::Bgem3InitOptions;
 use super::{Bgem3Embedding, Bgem3EmbeddingOutput, UserDefinedBgem3Model, DEFAULT_BATCH_SIZE};
 
 impl Bgem3Embedding {
-    /// Try to generate a new Bgem3Embedding Instance
+    /// Try to create a new Bgem3Embedding instance
     ///
     /// Uses the highest level of Graph optimization
     ///
-    /// Uses the total number of CPUs available as the number of intra-threads
+    /// By default, uses the number of available CPU cores for intra-op threads, or
+    /// ONNX Runtime's default if that count is unavailable. Set `options.intra_threads`
+    /// to override it.
     #[cfg(feature = "hf-hub")]
     pub fn try_new(options: Bgem3InitOptions) -> Result<Self> {
         let Bgem3InitOptions {

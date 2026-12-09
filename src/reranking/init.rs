@@ -117,8 +117,9 @@ impl RerankInitOptionsUserDefined {
     }
 
     /// Set the number of intra-op threads ONNX Runtime uses. By default
-    /// (`None`) all available CPU cores are used. Capping this limits CPU
-    /// usage at the cost of per-inference throughput.
+    /// (`None`) the number of available CPU cores is used, or ONNX Runtime's
+    /// default if it cannot be determined. Capping this can limit CPU usage at
+    /// the cost of per-inference throughput.
     pub fn with_intra_threads(mut self, intra_threads: usize) -> Self {
         self.intra_threads = Some(intra_threads);
         self
@@ -154,7 +155,7 @@ impl RerankInitOptionsUserDefined {
 
 /// Convert RerankInitOptions to RerankInitOptionsUserDefined
 ///
-/// This is useful for when the user wants to use the same options for both the default and user-defined models
+/// This is useful when the user wants to use the same options for both the default and user-defined models.
 impl From<RerankInitOptions> for RerankInitOptionsUserDefined {
     fn from(options: RerankInitOptions) -> Self {
         RerankInitOptionsUserDefined {

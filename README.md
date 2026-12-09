@@ -360,7 +360,7 @@ println!("Embeddings length: {}", embeddings.len());
 
 ### BERT Embeddings
 
-BERT-family encoders are available behind the `bert-text` feature flag (candle backend). Any BERT checkpoint with CLS pooling loads through `BertTextEmbedding`, which returns L2-normalized vectors; [`mixedbread-ai/mxbai-embed-large-v1`](https://huggingface.co/mixedbread-ai/mxbai-embed-large-v1) is the tested one.
+BERT-family encoders are available behind the `bert-text` feature flag (candle backend). `BertTextEmbedding` uses CLS pooling and returns L2-normalized vectors. It expects the BERT tensor layout (unprefixed or `bert.`-prefixed) and GELU activation; [`mixedbread-ai/mxbai-embed-large-v1`](https://huggingface.co/mixedbread-ai/mxbai-embed-large-v1) is the tested checkpoint.
 
 ```toml
 [dependencies]
@@ -431,7 +431,7 @@ println!("ColBERT token count: {}", output.colbert[0].len());
 
 Models download on first use and load from cache afterwards (no network needed at runtime once cached).
 
-- `FASTEMBED_CACHE_DIR` — cache location (default: `.fastembed_cache`). Equivalent to `TextInitOptions::with_cache_dir`.
+- `FASTEMBED_CACHE_DIR` — default cache location (default: `.fastembed_cache`). `TextInitOptions::with_cache_dir` overrides this for the model.
 - `HF_HOME` — if set, models are cached directly in this directory, and it takes precedence over the above.
 - `HF_ENDPOINT` — Hugging Face mirror base URL, for restricted networks.
 - `HF_TOKEN` — Hugging Face access token, for gated repositories and higher rate limits. Without it, the token saved by `huggingface-cli login` is used when present.
