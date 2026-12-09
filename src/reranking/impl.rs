@@ -141,7 +141,7 @@ impl TextRerank {
         Ok(Self::new(tokenizer, session))
     }
 
-    /// Rerank documents using the reranker model and returns the results sorted by score in descending order.
+    /// Rerank documents using the reranker model and return the results sorted by score in descending order.
     ///
     /// Accepts a query and a collection of documents implementing [`AsRef<str>`].
     pub fn rerank<S: AsRef<str> + Send + Sync>(

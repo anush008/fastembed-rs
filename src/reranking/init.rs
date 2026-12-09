@@ -154,7 +154,7 @@ impl RerankInitOptionsUserDefined {
 
 /// Convert RerankInitOptions to RerankInitOptionsUserDefined
 ///
-/// This is useful for when the user wants to use the same options for both the default and user-defined models
+/// This is useful when the user wants to use the same options for both the default and user-defined models.
 impl From<RerankInitOptions> for RerankInitOptionsUserDefined {
     fn from(options: RerankInitOptions) -> Self {
         RerankInitOptionsUserDefined {

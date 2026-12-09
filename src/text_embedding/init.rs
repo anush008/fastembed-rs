@@ -189,7 +189,7 @@ impl Default for InitOptionsUserDefined {
 
 /// Convert InitOptions to InitOptionsUserDefined
 ///
-/// This is useful for when the user wants to use the same options for both the default and user-defined models
+/// This is useful when the user wants to use the same options for both the default and user-defined models.
 impl From<TextInitOptions> for InitOptionsUserDefined {
     fn from(options: TextInitOptions) -> Self {
         InitOptionsUserDefined {

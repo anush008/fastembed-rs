@@ -102,7 +102,7 @@ impl ImageInitOptionsUserDefined {
 
 /// Convert ImageInitOptions to ImageInitOptionsUserDefined
 ///
-/// This is useful for when the user wants to use the same options for both the default and user-defined models
+/// This is useful when the user wants to use the same options for both the default and user-defined models.
 impl From<ImageInitOptions> for ImageInitOptionsUserDefined {
     fn from(options: ImageInitOptions) -> Self {
         ImageInitOptionsUserDefined {

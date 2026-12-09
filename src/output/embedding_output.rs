@@ -99,10 +99,10 @@ impl EmbeddingOutput {
 
     /// Export the output using the given output transformer.
     ///
-    /// The transformer shall be responsible for:
+    /// The transformer is responsible for:
     /// - Selecting the output from the session outputs based on the precedence order,
     /// - Extracting the tensor from the output, then
-    /// - Transform the tensor into the desired output.
+    /// - Transforming the tensor into the desired output.
     ///
     /// The transformer function should take a slice of [`SingleBatchOutput`], and return
     /// the desired output type.

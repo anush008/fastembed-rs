@@ -23,7 +23,7 @@ use super::{
 };
 
 impl TextEmbedding {
-    /// Try to generate a new TextEmbedding Instance
+    /// Try to create a new TextEmbedding instance
     ///
     /// Uses the highest level of Graph optimization
     ///

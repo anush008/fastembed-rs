@@ -22,7 +22,7 @@ use super::SparseInitOptions;
 use super::{SparseTextEmbedding, UserDefinedSparseModel, DEFAULT_BATCH_SIZE};
 
 impl SparseTextEmbedding {
-    /// Try to generate a new SparseTextEmbedding Instance
+    /// Try to create a new SparseTextEmbedding instance
     ///
     /// Uses the highest level of Graph optimization
     ///

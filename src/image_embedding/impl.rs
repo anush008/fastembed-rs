@@ -22,7 +22,7 @@ use super::{
 };
 
 impl ImageEmbedding {
-    /// Try to generate a new ImageEmbedding Instance
+    /// Try to create a new ImageEmbedding instance
     ///
     /// Uses the highest level of Graph optimization
     ///
@@ -76,7 +76,7 @@ impl ImageEmbedding {
         Ok(Self::new(preprocessor, session))
     }
 
-    /// Create a ImageEmbedding instance from model files provided by the user.
+    /// Create an ImageEmbedding instance from model files provided by the user.
     ///
     /// This can be used for 'bring your own' embedding models
     pub fn try_new_from_user_defined(

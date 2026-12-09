@@ -20,7 +20,7 @@ use super::Bgem3InitOptions;
 use super::{Bgem3Embedding, Bgem3EmbeddingOutput, UserDefinedBgem3Model, DEFAULT_BATCH_SIZE};
 
 impl Bgem3Embedding {
-    /// Try to generate a new Bgem3Embedding Instance
+    /// Try to create a new Bgem3Embedding instance
     ///
     /// Uses the highest level of Graph optimization
     ///
