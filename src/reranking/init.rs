@@ -11,11 +11,20 @@ use ort::{
 use std::path::PathBuf;
 use tokenizers::Tokenizer;
 
-#[derive(Debug)]
 pub struct TextRerank {
     pub tokenizer: Tokenizer,
     pub(crate) session: Session,
     pub(crate) need_token_type_ids: bool,
+}
+
+// `tokenizers::Tokenizer` has no `Debug` in 1.0, so the tokenizer is left out.
+impl std::fmt::Debug for TextRerank {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("TextRerank")
+            .field("session", &self.session)
+            .field("need_token_type_ids", &self.need_token_type_ids)
+            .finish_non_exhaustive()
+    }
 }
 
 impl HasMaxLength for RerankerModel {

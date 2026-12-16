@@ -479,8 +479,7 @@ fn build_image_position_ids(
     };
 
     for (batch_idx, encoding) in encodings.iter().enumerate() {
-        let visible_len = encoding
-            .get_attention_mask()
+        let visible_len = crate::common::attention_mask_of(encoding)
             .iter()
             .filter(|&&m| m != 0)
             .count();
@@ -565,13 +564,13 @@ fn max_image_tokens(
     max_length: usize,
 ) -> Result<usize> {
     let base_prompt = build_vl_prompt(None, true, "Represent the user's input.");
-    let enc = tokenizer.encode(base_prompt, true).map_err(map_err)?;
-    let img_count = enc
-        .get_ids()
-        .iter()
-        .filter(|&&id| id == image_token_id)
-        .count();
-    let overhead = enc.get_ids().len() - img_count;
+    let enc = tokenizer
+        .encode(base_prompt, &tokenizers::EncodeOptions::default())
+        .wait()
+        .map_err(map_err)?
+        .swap_remove(0);
+    let img_count = enc.ids().iter().filter(|&&id| id == image_token_id).count();
+    let overhead = enc.ids().len() - img_count;
     Ok(max_length.saturating_sub(overhead))
 }
 
@@ -1723,17 +1722,17 @@ impl Qwen3Model {
 fn embedding_tokenizer(path: &Path, max_length: usize) -> Result<tokenizers::Tokenizer> {
     use tokenizers::{PaddingDirection, PaddingParams, PaddingStrategy};
 
-    let mut tokenizer = tokenizers::Tokenizer::from_file(path)
+    let file = std::fs::read(path)
         .map_err(|e| candle_core::Error::Msg(format!("{}: {e}", path.display())))?;
-    tokenizer.with_padding(Some(PaddingParams {
-        strategy: PaddingStrategy::BatchLongest,
-        direction: PaddingDirection::Left,
-        ..Default::default()
-    }));
-    let truncation = crate::common::truncation_to(&tokenizer, max_length).map_err(map_err)?;
-    tokenizer
-        .with_truncation(Some(truncation))
-        .map_err(map_err)?;
+    // `PaddingParams` is non-exhaustive, so its fields are set one by one.
+    let mut padding = PaddingParams::default();
+    padding.strategy = PaddingStrategy::BatchLongest;
+    padding.direction = PaddingDirection::Left;
+    let truncation = crate::common::truncation_at(max_length);
+    let tokenizer = crate::common::tokenizer_with_config(&file, Some(&padding), Some(&truncation))
+        .map_err(|e| candle_core::Error::Msg(format!("{}: {e}", path.display())))?;
+    // Building a tokenizer is slow, so `max_length` is checked against the one built.
+    crate::common::truncation_to(&tokenizer, max_length).map_err(map_err)?;
     Ok(tokenizer)
 }
 
@@ -1743,23 +1742,27 @@ fn embedding_tokenizer(path: &Path, max_length: usize) -> Result<tokenizers::Tok
 /// such a text comes up short and is encoded whole, as before.
 const PREFIX_BYTES_PER_TOKEN: usize = 16;
 
-/// `tokenizer.encode_batch_fast(texts, true)`, without encoding the part of a long text that
-/// truncation would throw away. When the tokenizer truncates on the right to `max_length`, a
-/// text longer than `max_length * PREFIX_BYTES_PER_TOKEN` bytes is encoded only up to a space
-/// near that size (see [`token_prefix`]); if that prefix still runs past `max_length` tokens,
-/// its kept tokens are the whole text's, and otherwise the whole text is encoded. The fast
-/// encode leaves out the byte offsets of each token, which nothing here reads; the ids and the
-/// attention mask are the same.
+/// Encodes `texts` as one batch, padded with `padding` when it is given, without encoding the part
+/// of a long text that truncation would throw away. When the tokenizer truncates on the right to
+/// `max_length`, a text longer than `max_length * PREFIX_BYTES_PER_TOKEN` bytes is encoded only up
+/// to a space near that size (see [`token_prefix`]); if that prefix still reaches `max_length`
+/// tokens, its kept tokens are the whole text's, and otherwise the whole text is encoded. The
+/// prefix is taken to reach `max_length` when its encoding is that long, so a prefix that fits
+/// exactly is treated as cut. That gives the same ids whenever the tokenizer splits at the space
+/// the prefix ends before, as Qwen3's does: the prefix's tokens are then the whole text's first.
 fn encode_texts<S: AsRef<str>>(
     tokenizer: &tokenizers::Tokenizer,
     texts: &[S],
+    padding: Option<&tokenizers::PaddingParams>,
 ) -> Result<Vec<tokenizers::Encoding>> {
-    let limit = match tokenizer.get_truncation() {
+    let truncation = tokenizer.get_truncation();
+    let limit = match truncation {
         Some(t) if t.direction == tokenizers::TruncationDirection::Right => {
             Some(t.max_length.saturating_mul(PREFIX_BYTES_PER_TOKEN))
         }
         _ => None,
     };
+    let max_length = truncation.map_or(usize::MAX, |t| t.max_length);
     let sources: Vec<&str> = texts
         .iter()
         .map(|t| match limit {
@@ -1767,26 +1770,30 @@ fn encode_texts<S: AsRef<str>>(
             None => t.as_ref(),
         })
         .collect();
-    let encode = |sources: Vec<&str>| tokenizer.encode_batch_fast(sources, true).map_err(map_err);
+    // The pieces are encoded unpadded: the joined batch is padded once, below.
+    let options = crate::common::encode_options(
+        tokenizers::Override::Off,
+        tokenizers::Override::InheritConfig,
+    );
+    let encode = |sources: Vec<&str>| -> Result<Vec<tokenizers::Encoding>> {
+        tokenizer.encode(sources, &options).wait().map_err(map_err)
+    };
     let mut encodings = encode(sources.clone())?;
-    // A prefix truncation cut nothing from may have left tokens out: encode those texts whole,
-    // and only those.
+    // A prefix that did not reach `max_length` tokens may have left tokens out: encode those
+    // texts whole, and only those.
     let short: Vec<usize> = (0..texts.len())
-        .filter(|&i| {
-            sources[i].len() < texts[i].as_ref().len() && encodings[i].get_overflowing().is_empty()
-        })
+        .filter(|&i| sources[i].len() < texts[i].as_ref().len() && encodings[i].len() < max_length)
         .collect();
-    if short.is_empty() {
-        return Ok(encodings);
+    if !short.is_empty() {
+        let whole = encode(short.iter().map(|&i| texts[i].as_ref()).collect())?;
+        for (&i, encoding) in short.iter().zip(whole) {
+            encodings[i] = encoding;
+        }
     }
-    let whole = encode(short.iter().map(|&i| texts[i].as_ref()).collect())?;
-    for (&i, encoding) in short.iter().zip(whole) {
-        encodings[i] = encoding;
-    }
-    // The two passes were padded apart. Padding only ever adds pad tokens, and no text got
-    // shorter, so padding the joined batch again gives what one pass over it would have.
-    if let Some(params) = tokenizer.get_padding() {
-        tokenizers::utils::padding::pad_encodings(&mut encodings, params).map_err(map_err)?;
+    // The pieces were encoded apart. Padding only ever adds pad tokens, and no text got shorter,
+    // so padding the joined batch gives what one pass over it would have.
+    if let Some(params) = padding {
+        crate::common::pad_batch(&mut encodings, params);
     }
     Ok(encodings)
 }
@@ -1818,6 +1825,8 @@ fn token_prefix(text: &str, limit: usize) -> &str {
 pub struct Qwen3TextEmbedding {
     model: Qwen3Model,
     tokenizer: tokenizers::Tokenizer,
+    /// The padding of the batches, `None` for none.
+    padding: Option<tokenizers::PaddingParams>,
     /// Keep this many leading dimensions of each vector before normalizing; `None` keeps all.
     output_dim: Option<usize>,
 }
@@ -1825,17 +1834,15 @@ pub struct Qwen3TextEmbedding {
 impl Qwen3TextEmbedding {
     /// Build from an already loaded model and tokenizer. A tokenizer that pads is set to pad
     /// on the left, which keeps the last token of each text at the position the pooling reads.
-    pub fn new(model: Qwen3Model, mut tokenizer: tokenizers::Tokenizer) -> Self {
-        if let Some(padding) = tokenizer.get_padding() {
-            let padding = tokenizers::PaddingParams {
-                direction: tokenizers::PaddingDirection::Left,
-                ..padding.clone()
-            };
-            tokenizer.with_padding(Some(padding));
-        }
+    pub fn new(model: Qwen3Model, tokenizer: tokenizers::Tokenizer) -> Self {
+        let padding = tokenizer.get_padding().cloned().map(|mut padding| {
+            padding.direction = tokenizers::PaddingDirection::Left;
+            padding
+        });
         Self {
             model,
             tokenizer,
+            padding,
             output_dim: None,
         }
     }
@@ -1883,11 +1890,7 @@ impl Qwen3TextEmbedding {
             .map_err(|e| candle_core::Error::Msg(e.to_string()))?;
         let tokenizer = embedding_tokenizer(&tok_path, max_length)?;
 
-        Ok(Self {
-            model,
-            tokenizer,
-            output_dim: None,
-        })
+        Ok(Self::new(model, tokenizer))
     }
 
     /// Return vectors of `dim` numbers: each vector's leading `dim` dimensions, L2-normalized
@@ -1923,11 +1926,7 @@ impl Qwen3TextEmbedding {
         let content = gguf_file::Content::read(&mut file).map_err(|e| e.with_path(gguf_path))?;
         let model = Qwen3Model::from_gguf(&content, &mut file, device)?;
         let tokenizer = embedding_tokenizer(tokenizer_path, max_length)?;
-        Ok(Self {
-            model,
-            tokenizer,
-            output_dim: None,
-        })
+        Ok(Self::new(model, tokenizer))
     }
 
     /// [`Self::from_gguf`] with `gguf_file` from `gguf_repo_id` and `tokenizer.json` from
@@ -2007,18 +2006,17 @@ impl Qwen3TextEmbedding {
         if texts.is_empty() {
             return Ok((vec![], vec![vec![]; taps.len()]));
         }
-        let encodings = encode_texts(&self.tokenizer, texts)?;
+        let encodings = encode_texts(&self.tokenizer, texts, self.padding.as_ref())?;
 
         // Each text's tokens without the left padding, grouped by their count.
         let mut groups: std::collections::BTreeMap<usize, Vec<usize>> = Default::default();
         let mut tokens: Vec<&[u32]> = Vec::with_capacity(encodings.len());
         for (i, enc) in encodings.iter().enumerate() {
-            let pad = enc
-                .get_attention_mask()
+            let pad = crate::common::attention_mask_of(enc)
                 .iter()
                 .take_while(|&&m| m == 0)
                 .count();
-            let ids = &enc.get_ids()[pad..];
+            let ids = &enc.ids()[pad..];
             if ids.is_empty() {
                 return Err(candle_core::Error::Msg(format!("text {i} has no tokens")));
             }
@@ -2063,16 +2061,15 @@ impl Qwen3TextEmbedding {
             return Ok(vec![]);
         }
 
-        let mut encodings = encode_texts(&self.tokenizer, texts)?;
-        if self.tokenizer.get_padding().is_none() {
-            // The rows of one batch need one length.
-            let left = tokenizers::PaddingParams {
-                strategy: tokenizers::PaddingStrategy::BatchLongest,
-                direction: tokenizers::PaddingDirection::Left,
-                ..Default::default()
-            };
-            tokenizers::utils::padding::pad_encodings(&mut encodings, &left).map_err(map_err)?;
-        }
+        // The rows of one batch need one length, so without padding of its own the batch is
+        // padded on the left to its longest text.
+        let padding = self.padding.clone().unwrap_or_else(|| {
+            let mut left = tokenizers::PaddingParams::default();
+            left.strategy = tokenizers::PaddingStrategy::BatchLongest;
+            left.direction = tokenizers::PaddingDirection::Left;
+            left
+        });
+        let encodings = encode_texts(&self.tokenizer, texts, Some(&padding))?;
 
         let batch_size = encodings.len();
         let seq_len = encodings[0].len();
@@ -2091,11 +2088,12 @@ impl Qwen3TextEmbedding {
                     enc.len()
                 )));
             }
-            if enc.get_attention_mask().iter().all(|&m| m == 0) {
+            let mask = crate::common::attention_mask_of(enc);
+            if mask.iter().all(|&m| m == 0) {
                 return Err(candle_core::Error::Msg(format!("text {i} has no tokens")));
             }
-            input_ids_vec.extend(enc.get_ids().iter().copied());
-            attention_mask_vec.extend(enc.get_attention_mask().iter().map(|&m| m as f32));
+            input_ids_vec.extend(enc.ids().iter().copied());
+            attention_mask_vec.extend(mask.iter().map(|&m| m as f32));
         }
 
         let device = self.model.device();
@@ -2224,7 +2222,7 @@ impl Qwen3Reranker {
     /// read once, in f32).
     pub fn new(
         model: Qwen3Model,
-        mut tokenizer: tokenizers::Tokenizer,
+        tokenizer: tokenizers::Tokenizer,
         no_yes: Tensor,
         max_length: usize,
     ) -> Result<Self> {
@@ -2241,13 +2239,17 @@ impl Qwen3Reranker {
             .zip(&no_yes[0])
             .map(|(y, n)| y - n)
             .collect();
-        tokenizer.with_padding(None);
-        tokenizer.with_truncation(None).map_err(map_err)?;
+        // The prompt is encoded without special tokens, padding or truncation.
+        let mut options =
+            crate::common::encode_options(tokenizers::Override::Off, tokenizers::Override::Off);
+        options.add_special_tokens = false;
         let encode = |text: &str| -> Result<Vec<u32>> {
             Ok(tokenizer
-                .encode(text, false)
+                .encode(text, &options)
+                .wait()
                 .map_err(map_err)?
-                .get_ids()
+                .swap_remove(0)
+                .ids()
                 .to_vec())
         };
         let prefix = encode(QWEN3_RERANKER_PREFIX)?;
@@ -2285,7 +2287,7 @@ impl Qwen3Reranker {
         let vb = unsafe { VarBuilder::from_mmaped_safetensors(&weight_files, dtype, device)? };
 
         let tok_path: PathBuf = repo.get("tokenizer.json").map_err(map_err)?;
-        let tokenizer = tokenizers::Tokenizer::from_file(&tok_path)
+        let tokenizer = tokenizers::from_file(&tok_path)
             .map_err(|e| candle_core::Error::Msg(format!("{}: {e}", tok_path.display())))?;
         let id = |token: &str| {
             tokenizer.token_to_id(token).ok_or_else(|| {
@@ -2375,9 +2377,16 @@ impl Qwen3Reranker {
         let instruction = instruction.unwrap_or(QWEN3_RERANKER_DEFAULT_INSTRUCTION);
         let room = self.max_length - self.prefix.len() - self.suffix.len();
         let head_text = format!("<Instruct>: {instruction}\n<Query>: {query}\n<Document>:");
-        let head = self.tokenizer.encode(head_text, true).map_err(map_err)?;
+        let options =
+            crate::common::encode_options(tokenizers::Override::Off, tokenizers::Override::Off);
+        let head = self
+            .tokenizer
+            .encode(head_text, &options)
+            .wait()
+            .map_err(map_err)?
+            .swap_remove(0);
         let mut shared = self.prefix.clone();
-        shared.extend_from_slice(head.get_ids());
+        shared.extend_from_slice(head.ids());
         shared.truncate(shared.len() / QWEN3_RERANKER_SHARED_BLOCK * QWEN3_RERANKER_SHARED_BLOCK);
         let mut rows = Vec::with_capacity(documents.len());
         let mut shares = Vec::with_capacity(documents.len());
@@ -2386,8 +2395,13 @@ impl Qwen3Reranker {
                 "<Instruct>: {instruction}\n<Query>: {query}\n<Document>: {}",
                 doc.as_ref()
             );
-            let encoding = self.tokenizer.encode(pair, true).map_err(map_err)?;
-            let ids = encoding.get_ids();
+            let encoding = self
+                .tokenizer
+                .encode(pair, &options)
+                .wait()
+                .map_err(map_err)?
+                .swap_remove(0);
+            let ids = encoding.ids();
             let mut row = self.prefix.clone();
             row.extend_from_slice(&ids[..ids.len().min(room)]);
             row.extend_from_slice(&self.suffix);
@@ -2534,16 +2548,16 @@ impl Qwen3VLEmbedding {
         let vision = Qwen3VLVisionModel::new(&cfg.vision_config, vb.pp("model").pp("visual"))?;
 
         let tok_path: PathBuf = repo.get("tokenizer.json").map_err(map_err)?;
-        let mut tokenizer = tokenizers::Tokenizer::from_file(tok_path).map_err(map_err)?;
-        tokenizer.with_padding(Some(PaddingParams {
-            strategy: PaddingStrategy::BatchLongest,
-            direction: PaddingDirection::Right,
-            ..Default::default()
-        }));
-        let truncation = crate::common::truncation_to(&tokenizer, max_length).map_err(map_err)?;
-        tokenizer
-            .with_truncation(Some(truncation))
-            .map_err(map_err)?;
+        let file = std::fs::read(&tok_path).map_err(map_err)?;
+        // `PaddingParams` is non-exhaustive, so its fields are set one by one.
+        let mut padding = PaddingParams::default();
+        padding.strategy = PaddingStrategy::BatchLongest;
+        padding.direction = PaddingDirection::Right;
+        let truncation = crate::common::truncation_at(max_length);
+        let tokenizer =
+            crate::common::tokenizer_with_config(&file, Some(&padding), Some(&truncation))
+                .map_err(map_err)?;
+        crate::common::truncation_to(&tokenizer, max_length).map_err(map_err)?;
 
         let max_image_tokens = max_image_tokens(&tokenizer, cfg.image_token_id, max_length)?;
 
@@ -2640,7 +2654,8 @@ impl Qwen3VLEmbedding {
 
         let encodings = self
             .tokenizer
-            .encode_batch(prompts, true)
+            .encode(prompts, &tokenizers::EncodeOptions::default())
+            .wait()
             .map_err(map_err)?;
         let batch_size = encodings.len();
         let seq_len = encodings[0].len();
@@ -2651,7 +2666,7 @@ impl Qwen3VLEmbedding {
                 continue;
             };
 
-            let spans = find_token_spans(encoding.get_ids(), self.image_token_id);
+            let spans = find_token_spans(encoding.ids(), self.image_token_id);
             if spans.len() != 1 {
                 return Err(candle_core::Error::Msg(
                     "Expected exactly one image token span per image input".into(),
@@ -2671,8 +2686,12 @@ impl Qwen3VLEmbedding {
         let mut input_ids_vec = Vec::with_capacity(batch_size * seq_len);
         let mut attention_mask_vec = Vec::with_capacity(batch_size * seq_len);
         for encoding in &encodings {
-            input_ids_vec.extend(encoding.get_ids().iter().copied());
-            attention_mask_vec.extend(encoding.get_attention_mask().iter().map(|&m| m as f32));
+            input_ids_vec.extend(encoding.ids().iter().copied());
+            attention_mask_vec.extend(
+                crate::common::attention_mask_of(encoding)
+                    .iter()
+                    .map(|&m| m as f32),
+            );
         }
 
         let device = self.model.device();
@@ -3003,10 +3022,8 @@ mod tests {
         super::Qwen3Model::new(cfg, vb).unwrap()
     }
 
-    /// A word-level tokenizer over `w0`..`w99` that splits on whitespace and pads on the left,
-    /// as the embedding tokenizer does.
-    fn word_tokenizer() -> tokenizers::Tokenizer {
-        use std::str::FromStr;
+    /// A word-level tokenizer over `w0`..`w99` that splits on whitespace, padded as `padding` says.
+    fn word_tokenizer_with(padding: Option<tokenizers::PaddingParams>) -> tokenizers::Tokenizer {
         let vocab: Vec<String> = std::iter::once("\"[UNK]\": 0".to_string())
             .chain((0..100).map(|i| format!("\"w{i}\": {}", i + 1)))
             .collect();
@@ -3017,13 +3034,17 @@ mod tests {
                 "model": {{"type": "WordLevel", "vocab": {{{}}}, "unk_token": "[UNK]"}}}}"#,
             vocab.join(", ")
         );
-        let mut tokenizer = tokenizers::Tokenizer::from_str(&json).unwrap();
-        tokenizer.with_padding(Some(tokenizers::PaddingParams {
-            strategy: tokenizers::PaddingStrategy::BatchLongest,
-            direction: tokenizers::PaddingDirection::Left,
-            ..Default::default()
-        }));
-        tokenizer
+        crate::common::tokenizer_with_config(json.as_bytes(), padding.as_ref(), None).unwrap()
+    }
+
+    /// A word-level tokenizer over `w0`..`w99` that splits on whitespace and pads on the left,
+    /// as the embedding tokenizer does.
+    fn word_tokenizer() -> tokenizers::Tokenizer {
+        // `PaddingParams` is non-exhaustive, so its fields are set one by one.
+        let mut left = tokenizers::PaddingParams::default();
+        left.strategy = tokenizers::PaddingStrategy::BatchLongest;
+        left.direction = tokenizers::PaddingDirection::Left;
+        word_tokenizer_with(Some(left))
     }
 
     #[test]
@@ -3046,8 +3067,12 @@ mod tests {
 
         let err = too_short.err().unwrap().to_string();
         assert!(err.contains("max_length"), "error was: {err}");
-        let encoding = fits.unwrap().encode("w0 w0 w0", true).unwrap();
-        assert_eq!(encoding.get_ids(), [0, 1, 0]);
+        let encoding = fits
+            .unwrap()
+            .encode("w0 w0 w0", &tokenizers::EncodeOptions::default())
+            .wait()
+            .unwrap();
+        assert_eq!(encoding[0].ids(), [0, 1, 0]);
     }
 
     /// Texts of 5, 2, 9, 5, 1, 9 and 5 words: three lengths repeat, one stands alone.
@@ -3112,33 +3137,46 @@ mod tests {
         ]
     }
 
+    /// The encodings `tokenizers` gives for `inputs` with the tokenizer's own padding and
+    /// truncation: the reference `encode_texts` must match.
+    fn reference(
+        tokenizer: &tokenizers::Tokenizer,
+        inputs: impl Into<tokenizers::Inputs>,
+    ) -> Vec<tokenizers::Encoding> {
+        tokenizer
+            .encode(inputs, &tokenizers::EncodeOptions::default())
+            .wait()
+            .unwrap()
+    }
+
     #[cfg(feature = "hf-hub")]
     #[test]
     fn encode_texts_keeps_the_whole_texts_tokens_past_max_length() {
         let max_length = 64;
         let tokenizer = qwen3_tokenizer(max_length);
+        let padding = tokenizer.get_padding().cloned();
         let limit = max_length * super::PREFIX_BYTES_PER_TOKEN;
         let mut texts = long_texts();
         assert!(texts.iter().all(|t| t.len() > 4 * limit));
         // Short texts too, so the batch is padded.
         texts.extend(["hello world".to_string(), "a".to_string()]);
 
-        let whole = tokenizer.encode_batch(texts.clone(), true).unwrap();
-        let got = super::encode_texts(&tokenizer, &texts).unwrap();
+        let whole = reference(&tokenizer, texts.clone());
+        let got = super::encode_texts(&tokenizer, &texts, padding.as_ref()).unwrap();
         assert_eq!(got.len(), texts.len());
         for (i, (g, w)) in got.iter().zip(&whole).enumerate() {
-            assert_eq!(g.get_ids(), w.get_ids(), "text {i}: ids");
+            assert_eq!(g.ids(), w.ids(), "text {i}: ids");
             assert_eq!(
-                g.get_attention_mask(),
-                w.get_attention_mask(),
+                crate::common::attention_mask_of(g),
+                crate::common::attention_mask_of(w),
                 "text {i}: mask"
             );
         }
         // One at a time, with no padding, as well.
         for text in &texts {
-            let got = super::encode_texts(&tokenizer, std::slice::from_ref(text)).unwrap();
-            let whole = tokenizer.encode(text.as_str(), true).unwrap();
-            assert_eq!(got[0].get_ids(), whole.get_ids());
+            let got = super::encode_texts(&tokenizer, std::slice::from_ref(text), None).unwrap();
+            let whole = reference(&tokenizer, text.as_str());
+            assert_eq!(got[0].ids(), whole[0].ids());
         }
 
         // Both paths ran: most long texts were read up to a prefix, and the dashes' prefix came
@@ -3148,32 +3186,27 @@ mod tests {
             .filter(|t| super::token_prefix(t, limit).len() < t.len())
             .count();
         assert!(prefixed >= 8, "only {prefixed} texts were cut");
-        let kept = tokenizer
-            .encode(super::token_prefix(&texts[0], limit), true)
-            .unwrap();
-        assert!(!kept.get_overflowing().is_empty(), "no prefix was kept");
+        // A prefix that reaches `max_length` tokens keeps the whole text's first tokens.
+        let kept = reference(&tokenizer, super::token_prefix(&texts[0], limit));
+        assert!(kept[0].len() >= max_length, "no prefix was kept");
         let dashes = texts[10].as_str();
         let prefix = super::token_prefix(dashes, limit);
         assert!(prefix.len() < dashes.len());
-        assert!(tokenizer
-            .encode(prefix, true)
-            .unwrap()
-            .get_overflowing()
-            .is_empty());
+        assert!(reference(&tokenizer, prefix)[0].len() < max_length);
 
         // The dashes beside a short text and nothing longer: the first pass pads the short text
         // only to the dashes' short prefix, so the joined batch must be padded again to the
         // dashes' whole length.
         let pair = vec![texts[10].clone(), "hello world".to_string()];
-        let whole = tokenizer.encode_batch(pair.clone(), true).unwrap();
-        let got = super::encode_texts(&tokenizer, &pair).unwrap();
-        let prefix_len = tokenizer.encode(prefix, true).unwrap().get_ids().len();
-        assert!(whole[0].get_ids().len() > prefix_len);
+        let whole = reference(&tokenizer, pair.clone());
+        let got = super::encode_texts(&tokenizer, &pair, padding.as_ref()).unwrap();
+        let prefix_len = reference(&tokenizer, prefix)[0].len();
+        assert!(whole[0].len() > prefix_len);
         for (i, (g, w)) in got.iter().zip(&whole).enumerate() {
-            assert_eq!(g.get_ids(), w.get_ids(), "pair text {i}: ids");
+            assert_eq!(g.ids(), w.ids(), "pair text {i}: ids");
             assert_eq!(
-                g.get_attention_mask(),
-                w.get_attention_mask(),
+                crate::common::attention_mask_of(g),
+                crate::common::attention_mask_of(w),
                 "pair text {i}: mask"
             );
         }
@@ -3184,11 +3217,14 @@ mod tests {
         // The word tokenizer has no truncation, so every text is encoded whole.
         let tokenizer = word_tokenizer();
         let texts = ["w1 w2 w3 ".repeat(400), "w4".to_string()];
-        let got = super::encode_texts(&tokenizer, &texts).unwrap();
-        let whole = tokenizer.encode_batch(texts.to_vec(), true).unwrap();
+        let got = super::encode_texts(&tokenizer, &texts, tokenizer.get_padding()).unwrap();
+        let whole = reference(&tokenizer, texts.to_vec());
         for (g, w) in got.iter().zip(&whole) {
-            assert_eq!(g.get_ids(), w.get_ids());
-            assert_eq!(g.get_attention_mask(), w.get_attention_mask());
+            assert_eq!(g.ids(), w.ids());
+            assert_eq!(
+                crate::common::attention_mask_of(g),
+                crate::common::attention_mask_of(w)
+            );
         }
         assert_eq!(got[0].len(), 1200);
     }
@@ -3269,10 +3305,8 @@ mod tests {
     #[test]
     fn a_tokenizer_that_pads_on_the_right_or_not_at_all_gives_each_text_its_own_vector() {
         let texts = ["w1 w2 w3", "w4 w5", "w6 w7 w8 w9"];
-        let mut right_padded = word_tokenizer();
-        right_padded.with_padding(Some(tokenizers::PaddingParams::default()));
-        let mut unpadded = word_tokenizer();
-        unpadded.with_padding(None);
+        let right_padded = word_tokenizer_with(Some(tokenizers::PaddingParams::default()));
+        let unpadded = word_tokenizer_with(None);
 
         // `new` leaves a tokenizer without padding as it is: `embed` needs none.
         let kept = super::Qwen3TextEmbedding::new(
@@ -3284,7 +3318,7 @@ mod tests {
             ),
             unpadded.clone(),
         );
-        assert!(kept.tokenizer.get_padding().is_none());
+        assert!(kept.padding.is_none());
 
         for tokenizer in [right_padded, unpadded] {
             let model = super::Qwen3TextEmbedding::new(
@@ -3314,11 +3348,10 @@ mod tests {
 
     #[test]
     fn embed_padded_refuses_rows_of_different_lengths() {
-        let mut tokenizer = word_tokenizer();
-        tokenizer.with_padding(Some(tokenizers::PaddingParams {
-            strategy: tokenizers::PaddingStrategy::Fixed(2),
-            ..Default::default()
-        }));
+        // `PaddingParams` is non-exhaustive, so its fields are set one by one.
+        let mut fixed = tokenizers::PaddingParams::default();
+        fixed.strategy = tokenizers::PaddingStrategy::Fixed(2);
+        let tokenizer = word_tokenizer_with(Some(fixed));
         let model = super::Qwen3TextEmbedding::new(
             random_model(
                 small_config(),
@@ -3551,7 +3584,6 @@ mod tests {
     /// head's: the case a byte-level tokenizer meets when a document's first characters merge
     /// with the prompt's last ones.
     fn reranker_tokenizer() -> tokenizers::Tokenizer {
-        use std::str::FromStr;
         let vocab: Vec<String> = std::iter::once("\"[UNK]\": 0".to_string())
             .chain((0..100).map(|i| format!("\"w{i}\": {}", i + 1)))
             .chain(std::iter::once("\"<Document>:\": 101".to_string()))
@@ -3565,7 +3597,7 @@ mod tests {
                 "model": {{"type": "WordLevel", "vocab": {{{}}}, "unk_token": "[UNK]"}}}}"#,
             vocab.join(", ")
         );
-        tokenizers::Tokenizer::from_str(&json).unwrap()
+        tokenizers::from_str(&json).unwrap()
     }
 
     /// Documents of 0 to 40 words, three of one length, and one starting with `w9`, which
@@ -4676,10 +4708,8 @@ mod tests {
     #[cfg(feature = "qwen3-vl")]
     #[test]
     fn the_image_token_budget_leaves_room_for_the_appended_token() {
-        use std::str::FromStr;
-
         // The image placeholder is token 5, and the tokenizer appends `<eos>` to every text.
-        let tokenizer = tokenizers::Tokenizer::from_str(
+        let tokenizer = tokenizers::from_str(
             r#"{
             "version": "1.0", "truncation": null, "padding": null,
             "added_tokens": [{"id": 5, "content": "<|image_pad|>", "single_word": false,
@@ -4699,7 +4729,12 @@ mod tests {
         )
         .unwrap();
         let prompt = super::build_vl_prompt(None, true, "Represent the user's input.");
-        let ids = tokenizer.encode(prompt, true).unwrap().get_ids().to_vec();
+        let ids = tokenizer
+            .encode(prompt, &tokenizers::EncodeOptions::default())
+            .wait()
+            .unwrap()[0]
+            .ids()
+            .to_vec();
         assert_eq!(ids.iter().filter(|&&id| id == 5).count(), 1);
         assert_eq!(ids.last(), Some(&1));
 

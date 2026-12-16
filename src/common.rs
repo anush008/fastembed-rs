@@ -34,15 +34,25 @@ use std::borrow::Cow;
 use std::path::PathBuf;
 #[cfg(feature = "onnx")]
 use std::sync::{Mutex, PoisonError};
+#[cfg(any(feature = "onnx", feature = "qwen3-text", feature = "nomic-v2-moe"))]
+use tokenizers::Encoding;
 #[cfg(feature = "onnx")]
-use tokenizers::{AddedToken, EncodeInput, Encoding, PaddingParams, PaddingStrategy};
+use tokenizers::Inputs;
+#[cfg(any(
+    feature = "qwen3-text",
+    feature = "nomic-v2-moe",
+    feature = "bert-text"
+))]
+use tokenizers::PaddingParams;
 #[cfg(any(
     feature = "onnx",
     feature = "qwen3-text",
     feature = "nomic-v2-moe",
     feature = "bert-text"
 ))]
-use tokenizers::{Tokenizer, TruncationParams};
+use tokenizers::{EncodeOptions, Tokenizer, TruncationParams};
+#[cfg(feature = "qwen3-text")]
+use tokenizers::{PaddingDirection, PaddingStrategy, Token};
 
 const DEFAULT_CACHE_DIR: &str = ".fastembed_cache";
 
@@ -164,10 +174,21 @@ pub fn load_tokenizer_hf_hub(model_repo: HubRepo, max_length: usize) -> Result<T
 ))]
 pub(crate) fn truncation_to(tokenizer: &Tokenizer, max_length: usize) -> Result<TruncationParams> {
     check_special_tokens(tokenizer, max_length, false)?;
-    Ok(TruncationParams {
-        max_length,
-        ..Default::default()
-    })
+    Ok(truncation_at(max_length))
+}
+
+/// Truncation to `max_length`, unchecked: see [`truncation_to`].
+#[cfg(any(
+    feature = "onnx",
+    feature = "qwen3-text",
+    feature = "nomic-v2-moe",
+    feature = "bert-text"
+))]
+pub(crate) fn truncation_at(max_length: usize) -> TruncationParams {
+    // `TruncationParams` is non-exhaustive, so its fields are set one by one.
+    let mut truncation = TruncationParams::default();
+    truncation.max_length = max_length;
+    truncation
 }
 
 #[cfg(any(
@@ -177,11 +198,13 @@ pub(crate) fn truncation_to(tokenizer: &Tokenizer, max_length: usize) -> Result<
     feature = "bert-text"
 ))]
 fn check_special_tokens(tokenizer: &Tokenizer, max_length: usize, pair: bool) -> Result<()> {
-    use tokenizers::PostProcessor;
-
-    let special_tokens = tokenizer
-        .get_post_processor()
-        .map_or(0, |p| p.added_tokens(pair));
+    let post_processor = tokenizer.get_post_processor();
+    let template = if pair {
+        post_processor.pair()
+    } else {
+        post_processor.single()
+    };
+    let special_tokens = template.n_special();
     if max_length < special_tokens {
         let input = if pair { "pair" } else { "text" };
         return Err(Error::InvalidArgument(format!(
@@ -224,10 +247,6 @@ pub fn load_tokenizer(tokenizer_files: TokenizerFiles, max_length: usize) -> Res
     let tokenizer_config: serde_json::Value =
         serde_json::from_slice(&tokenizer_files.tokenizer_config_file)
             .map_err(|e| unreadable("tokenizer_config.json", &e))?;
-    let mut tokenizer: tokenizers::Tokenizer =
-        tokenizers::Tokenizer::from_bytes(tokenizer_files.tokenizer_file)
-            .map_err(|e| unreadable("tokenizer.json", &e))?;
-
     // For BGEBaseSmall, model_max_length is set to 1000000000000000019884624838656.
     // This value fits in an f64.
     let model_max_length = tokenizer_config["model_max_length"]
@@ -248,39 +267,51 @@ pub fn load_tokenizer(tokenizer_files: TokenizerFiles, max_length: usize) -> Res
             )
         })?
         .into();
-    let pad_id = config["pad_token_id"]
-        .as_u64()
-        .map(|id| id as u32)
-        .or_else(|| tokenizer.token_to_id(&pad_token))
-        .unwrap_or(0);
-    let truncation = truncation_to(&tokenizer, max_length)?;
+    let pad_id = match config["pad_token_id"].as_u64() {
+        Some(id) => id as u32,
+        // Building a tokenizer is slow, so the file is built a second time only when config.json
+        // does not name the pad id.
+        None => tokenizers::from_bytes(&tokenizer_files.tokenizer_file)
+            .map_err(|e| unreadable("tokenizer.json", &e))?
+            .token_to_id(&pad_token)
+            .unwrap_or(0),
+    };
 
-    let mut tokenizer = tokenizer
-        .with_padding(Some(PaddingParams {
-            // TODO: the user should be able to choose the padding strategy
-            strategy: PaddingStrategy::BatchLongest,
-            pad_token,
-            pad_id,
-            ..Default::default()
-        }))
-        .with_truncation(Some(truncation))
-        .map_err(|e| Error::TokenizerConfig(e.to_string()))?
-        .clone();
+    // A loaded tokenizer is read-only, so the padding, truncation and special tokens are written
+    // into tokenizer.json, and that file is loaded in their place.
+    let mut tokenizer_json: serde_json::Value =
+        serde_json::from_slice(&tokenizer_files.tokenizer_file)
+            .map_err(|e| unreadable("tokenizer.json", &e))?;
+    tokenizer_json["padding"] = serde_json::json!({
+        // TODO: the user should be able to choose the padding strategy
+        "strategy": "BatchLongest",
+        "direction": "Right",
+        "pad_to_multiple_of": null,
+        "pad_id": pad_id,
+        "pad_type_id": 0,
+        "pad_token": pad_token,
+    });
+    tokenizer_json["truncation"] = serde_json::json!({
+        "max_length": max_length,
+        "strategy": "LongestFirst",
+        "direction": "Right",
+        "stride": 0,
+    });
+    let mut added_tokens = tokenizer_json["added_tokens"]
+        .as_array()
+        .cloned()
+        .unwrap_or_default();
     if let serde_json::Value::Object(root_object) = special_tokens_map {
         for (_, value) in root_object.iter() {
             if value.is_string() {
                 if let Some(content) = value.as_str() {
-                    // tokenizer.json already has the token, with the flags to match it by.
-                    if tokenizer.get_added_vocabulary().is_special_token(content) {
-                        continue;
-                    }
-                    tokenizer
-                        .add_special_tokens([AddedToken {
-                            content: content.into(),
-                            special: true,
-                            ..Default::default()
-                        }])
-                        .map_err(|e| Error::TokenizerConfig(e.to_string()))?;
+                    // tokenizer.json already has the flags to match a special token by.
+                    add_special_token(
+                        &mut added_tokens,
+                        content,
+                        [false, false, false, true],
+                        false,
+                    );
                 }
             } else if value.is_object() {
                 if let (
@@ -296,21 +327,196 @@ pub fn load_tokenizer(tokenizer_files: TokenizerFiles, max_length: usize) -> Res
                     value["rstrip"].as_bool(),
                     value["normalized"].as_bool(),
                 ) {
-                    tokenizer
-                        .add_special_tokens([AddedToken {
-                            content: content.into(),
-                            special: true,
-                            single_word,
-                            lstrip,
-                            rstrip,
-                            normalized,
-                        }])
-                        .map_err(|e| Error::TokenizerConfig(e.to_string()))?;
+                    add_special_token(
+                        &mut added_tokens,
+                        content,
+                        [single_word, lstrip, rstrip, normalized],
+                        true,
+                    );
                 }
             }
         }
     }
-    Ok(tokenizer.into())
+    tokenizer_json["added_tokens"] = serde_json::Value::Array(added_tokens);
+
+    let tokenizer_bytes =
+        serde_json::to_vec(&tokenizer_json).map_err(|e| unreadable("tokenizer.json", &e))?;
+    let tokenizer =
+        tokenizers::from_bytes(tokenizer_bytes).map_err(|e| unreadable("tokenizer.json", &e))?;
+    // The post-processor is the file's, so the check can follow the load.
+    truncation_to(&tokenizer, max_length)?;
+    Ok(tokenizer)
+}
+
+/// `EncodeOptions` with the given padding and truncation. The struct is non-exhaustive, so it
+/// cannot be built with a struct expression.
+#[cfg(any(
+    feature = "qwen3-text",
+    feature = "nomic-v2-moe",
+    feature = "bert-text"
+))]
+pub(crate) fn encode_options(
+    padding: tokenizers::Override<PaddingParams>,
+    truncation: tokenizers::Override<TruncationParams>,
+) -> EncodeOptions {
+    let mut options = EncodeOptions::default();
+    options.padding = padding;
+    options.truncation = truncation;
+    options
+}
+
+/// The attention mask of an encoding. tokenizers returns none for an encoding it did not pad, and
+/// then every token is attended to.
+#[cfg(any(feature = "qwen3-text", feature = "nomic-v2-moe"))]
+pub(crate) fn attention_mask_of(encoding: &Encoding) -> std::borrow::Cow<'_, [u8]> {
+    match encoding.attention_mask() {
+        Some(mask) => std::borrow::Cow::Borrowed(mask),
+        None => std::borrow::Cow::Owned(vec![1; encoding.len()]),
+    }
+}
+
+/// Loads `tokenizer.json` bytes with `padding` and `truncation` in place of the file's own, and
+/// `None` turns that setting off. A loaded tokenizer is read-only, so the settings go into the
+/// file before it is loaded.
+#[cfg(feature = "qwen3-text")]
+pub(crate) fn tokenizer_with_config(
+    tokenizer_file: &[u8],
+    padding: Option<&PaddingParams>,
+    truncation: Option<&TruncationParams>,
+) -> Result<Tokenizer> {
+    let mut json: serde_json::Value = serde_json::from_slice(tokenizer_file)
+        .map_err(|e| Error::TokenizerConfig(format!("tokenizer.json is not JSON: {e}")))?;
+    json["padding"] = padding.map_or(serde_json::Value::Null, padding_json);
+    json["truncation"] = truncation.map_or(serde_json::Value::Null, truncation_json);
+    let bytes = serde_json::to_vec(&json).map_err(|e| Error::TokenizerConfig(e.to_string()))?;
+    tokenizers::from_bytes(bytes).map_err(|e| Error::TokenizerConfig(e.to_string()))
+}
+
+/// The `padding` object of a tokenizer.json, for `tokenizers` to read back.
+#[cfg(feature = "qwen3-text")]
+fn padding_json(padding: &PaddingParams) -> serde_json::Value {
+    let strategy = match padding.strategy {
+        PaddingStrategy::Fixed(size) => serde_json::json!({ "Fixed": size }),
+        _ => serde_json::json!("BatchLongest"),
+    };
+    let direction = match padding.direction {
+        PaddingDirection::Left => "Left",
+        PaddingDirection::Right => "Right",
+    };
+    serde_json::json!({
+        "strategy": strategy,
+        "direction": direction,
+        "pad_to_multiple_of": padding.pad_to_multiple_of,
+        "pad_id": padding.pad_id,
+        "pad_type_id": padding.pad_type_id,
+        "pad_token": padding.pad_token,
+    })
+}
+
+/// The `truncation` object of a tokenizer.json, for `tokenizers` to read back.
+#[cfg(feature = "qwen3-text")]
+fn truncation_json(truncation: &TruncationParams) -> serde_json::Value {
+    use tokenizers::{TruncationDirection, TruncationStrategy};
+
+    let strategy = match truncation.strategy {
+        TruncationStrategy::OnlyFirst => "OnlyFirst",
+        TruncationStrategy::OnlySecond => "OnlySecond",
+        _ => "LongestFirst",
+    };
+    let direction = match truncation.direction {
+        TruncationDirection::Left => "Left",
+        TruncationDirection::Right => "Right",
+    };
+    serde_json::json!({
+        "max_length": truncation.max_length,
+        "strategy": strategy,
+        "direction": direction,
+        "stride": truncation.stride,
+    })
+}
+
+/// Pads `encodings` to one length, as `tokenizers` pads a batch: to the longest encoding, or to
+/// the fixed length of the strategy, and then up to a multiple of `pad_to_multiple_of`.
+#[cfg(feature = "qwen3-text")]
+pub(crate) fn pad_batch(encodings: &mut [Encoding], padding: &PaddingParams) {
+    let longest = encodings.iter().map(Encoding::len).max().unwrap_or(0);
+    let mut target = match padding.strategy {
+        PaddingStrategy::Fixed(size) => size,
+        _ => longest,
+    };
+    if let Some(multiple) = padding.pad_to_multiple_of {
+        if multiple > 0 && target % multiple > 0 {
+            target += multiple - target % multiple;
+        }
+    }
+    for encoding in encodings.iter_mut() {
+        let len = encoding.len();
+        if len >= target {
+            continue;
+        }
+        let missing = target - len;
+        let mut ids = encoding.ids().to_vec();
+        let mut type_ids = encoding
+            .type_ids()
+            .map_or_else(|| vec![0; len], <[u8]>::to_vec);
+        let mut mask = attention_mask_of(encoding).into_owned();
+        match padding.direction {
+            PaddingDirection::Left => {
+                ids.splice(0..0, std::iter::repeat_n(padding.pad_id, missing));
+                type_ids.splice(0..0, std::iter::repeat_n(padding.pad_type_id, missing));
+                mask.splice(0..0, std::iter::repeat_n(0, missing));
+            }
+            PaddingDirection::Right => {
+                ids.extend(std::iter::repeat_n(padding.pad_id, missing));
+                type_ids.extend(std::iter::repeat_n(padding.pad_type_id, missing));
+                mask.extend(std::iter::repeat_n(0, missing));
+            }
+        }
+        *encoding = Encoding::new(
+            ids.into_iter().map(Token::from).collect(),
+            Some(type_ids),
+            Some(mask),
+        );
+    }
+}
+
+/// Marks `content` as a special token in the `added_tokens` of a tokenizer.json. `flags` are
+/// `single_word`, `lstrip`, `rstrip` and `normalized`. A token already special keeps its other
+/// fields, and its flags unless `set_flags` asks for these.
+#[cfg(feature = "onnx")]
+fn add_special_token(
+    added_tokens: &mut Vec<serde_json::Value>,
+    content: &str,
+    flags: [bool; 4],
+    set_flags: bool,
+) {
+    const NAMES: [&str; 4] = ["single_word", "lstrip", "rstrip", "normalized"];
+    if let Some(existing) = added_tokens
+        .iter_mut()
+        .find(|t| t["content"] == content && t["special"] == true)
+    {
+        if set_flags {
+            for (name, flag) in NAMES.into_iter().zip(flags) {
+                existing[name] = flag.into();
+            }
+        }
+        return;
+    }
+    let mut token = serde_json::json!({
+        // tokenizers reads the id but numbers the tokens itself: the model's id for a token it
+        // has, and the next free one, in config order, for any other.
+        "id": 0,
+        "content": content,
+        "special": true,
+        "control": false,
+    });
+    for (name, flag) in NAMES.into_iter().zip(flags) {
+        token[name] = flag.into();
+    }
+    match added_tokens.iter_mut().find(|t| t["content"] == content) {
+        Some(existing) => *existing = token,
+        None => added_tokens.push(token),
+    }
 }
 
 /// `reader.decode()`, which goes by the file extension. When that fails, the file's content
@@ -682,12 +888,13 @@ impl EncodedBatch {
 
 /// Tokenize a batch into padded `[batch, sequence]` tensors.
 #[cfg(feature = "onnx")]
-pub(crate) fn encode_batch<'s, E>(tokenizer: &Tokenizer, inputs: Vec<E>) -> Result<EncodedBatch>
-where
-    E: Into<EncodeInput<'s>> + Send,
-{
+pub(crate) fn encode_batch(
+    tokenizer: &Tokenizer,
+    inputs: impl Into<Inputs>,
+) -> Result<EncodedBatch> {
     let encodings = tokenizer
-        .encode_batch(inputs, true)
+        .encode(inputs, &EncodeOptions::default())
+        .wait()
         .map_err(|e| Error::Tokenization(format!("Failed to encode the batch: {e}")))?;
     encodings_to_batch(&encodings)
 }
@@ -702,9 +909,17 @@ fn encodings_to_batch(encodings: &[Encoding]) -> Result<EncodedBatch> {
     let mut mask = Vec::with_capacity(max_size);
     let mut type_ids = Vec::with_capacity(max_size);
     for encoding in encodings {
-        ids.extend(encoding.get_ids().iter().map(|&x| x as i64));
-        mask.extend(encoding.get_attention_mask().iter().map(|&x| x as i64));
-        type_ids.extend(encoding.get_type_ids().iter().map(|&x| x as i64));
+        ids.extend(encoding.ids().iter().map(|&x| x as i64));
+        // tokenizers returns no mask, or no type ids, for an encoding that has none to report:
+        // every token is attended to, and every token has type 0.
+        match encoding.attention_mask() {
+            Some(m) => mask.extend(m.iter().map(|&x| x as i64)),
+            None => mask.extend(std::iter::repeat_n(1, encoding.len())),
+        }
+        match encoding.type_ids() {
+            Some(t) => type_ids.extend(t.iter().map(|&x| x as i64)),
+            None => type_ids.extend(std::iter::repeat_n(0, encoding.len())),
+        }
     }
 
     let shape = (batch_size, encoding_length);
@@ -1180,7 +1395,7 @@ pub(crate) mod tests {
     #[test]
     fn load_tokenizer_errors_on_missing_pad_token() {
         let files = tokenizer_files(r#"{"model_max_length": 512}"#);
-        let err = load_tokenizer(files, 512).unwrap_err();
+        let err = load_tokenizer(files, 512).err().unwrap();
         assert!(
             err.to_string().contains("pad_token"),
             "error message was: {err}"
@@ -1190,7 +1405,7 @@ pub(crate) mod tests {
     #[test]
     fn load_tokenizer_errors_on_missing_model_max_length() {
         let files = tokenizer_files(r#"{"pad_token": "[PAD]"}"#);
-        let err = load_tokenizer(files, 512).unwrap_err();
+        let err = load_tokenizer(files, 512).err().unwrap();
         assert!(
             err.to_string().contains("model_max_length"),
             "error message was: {err}"
@@ -1217,7 +1432,7 @@ pub(crate) mod tests {
     fn load_tokenizer_names_the_cause_of_an_unreadable_file() {
         let mut files = tokenizer_files(r#"{"model_max_length": 512, "pad_token": "[PAD]"}"#);
         files.config_file = b"{".to_vec();
-        let err = load_tokenizer(files, 512).unwrap_err();
+        let err = load_tokenizer(files, 512).err().unwrap();
         assert!(matches!(err, Error::Io(_)), "error was: {err}");
         assert!(
             err.to_string()
@@ -1247,12 +1462,55 @@ pub(crate) mod tests {
             br#"{"sep_token": "[SEP]", "mask_token": "[MASK]"}"#.to_vec();
 
         let tokenizer = load_tokenizer(files, 512).unwrap();
-        let ids = |text: &str| tokenizer.encode(text, true).unwrap().get_ids().to_vec();
+        let ids = |text: &str| {
+            tokenizer
+                .encode(text, &EncodeOptions::default())
+                .wait()
+                .unwrap()[0]
+                .ids()
+                .to_vec()
+        };
         assert_eq!(ids("hello [SEP]"), [2, 3]);
         // Only the exact string is the special token. The lower-case one is three unknown words.
         assert_eq!(ids("hello [sep]"), [2, 0, 0, 0]);
         // A token that tokenizer.json does not have is still added.
         assert_eq!(ids("hello [MASK]"), [2, 4]);
+    }
+
+    #[test]
+    fn load_tokenizer_sets_the_flags_an_object_entry_gives_a_special_token() {
+        let mut files = tokenizer_files(r#"{"model_max_length": 512, "pad_token": "[PAD]"}"#);
+        let mut tokenizer: serde_json::Value =
+            serde_json::from_slice(&files.tokenizer_file).unwrap();
+        tokenizer["normalizer"] = serde_json::json!({"type": "Lowercase"});
+        tokenizer["model"]["vocab"]["[MASK]"] = 3.into();
+        tokenizer["added_tokens"] = serde_json::json!([{
+            "id": 3,
+            "content": "[MASK]",
+            "single_word": false,
+            "lstrip": false,
+            "rstrip": false,
+            "normalized": false,
+            "special": true
+        }]);
+        files.tokenizer_file = serde_json::to_vec(&tokenizer).unwrap();
+        files.special_tokens_map_file = br#"{"mask_token": {"content": "[MASK]",
+            "single_word": false, "lstrip": false, "rstrip": false, "normalized": true}}"#
+            .to_vec();
+
+        let tokenizer = load_tokenizer(files, 512).unwrap();
+        let ids = |text: &str| {
+            tokenizer
+                .encode(text, &EncodeOptions::default())
+                .wait()
+                .unwrap()[0]
+                .ids()
+                .to_vec()
+        };
+        // `normalized` now comes from special_tokens_map.json, so the token matches the
+        // lower-cased text too.
+        assert_eq!(ids("hello [MASK]"), [2, 3]);
+        assert_eq!(ids("hello [mask]"), [2, 3]);
     }
 
     /// Tokenizer files whose post-processor adds two special tokens to a text, three to a pair.
@@ -1273,12 +1531,15 @@ pub(crate) mod tests {
     fn load_tokenizer_refuses_a_max_length_below_the_special_tokens() {
         let files = bert_tokenizer_files();
 
-        let err = load_tokenizer(files.clone(), 1).unwrap_err();
+        let err = load_tokenizer(files.clone(), 1).err().unwrap();
         assert!(matches!(err, Error::InvalidArgument(_)), "error was: {err}");
 
         let tokenizer = load_tokenizer(files.clone(), 2).unwrap();
-        let encoding = tokenizer.encode("hello hello hello", true).unwrap();
-        assert_eq!(encoding.get_ids(), [0, 1]);
+        let encoding = tokenizer
+            .encode("hello hello hello", &EncodeOptions::default())
+            .wait()
+            .unwrap();
+        assert_eq!(encoding[0].ids(), [0, 1]);
         assert!(matches!(
             check_pair_truncation(&tokenizer),
             Err(Error::InvalidArgument(_))
@@ -1286,8 +1547,11 @@ pub(crate) mod tests {
 
         let tokenizer = load_tokenizer(files, 3).unwrap();
         assert!(check_pair_truncation(&tokenizer).is_ok());
-        let encoding = tokenizer.encode(("hello hello", "hello"), true).unwrap();
-        assert_eq!(encoding.get_ids(), [0, 1, 1]);
+        let encoding = tokenizer
+            .encode(("hello hello", "hello"), &EncodeOptions::default())
+            .wait()
+            .unwrap();
+        assert_eq!(encoding[0].ids(), [0, 1, 1]);
     }
 
     #[test]
@@ -1300,7 +1564,7 @@ pub(crate) mod tests {
         assert_eq!(batch.attention_mask.row(1).to_vec(), vec![1, 1]);
         assert_eq!(batch.input_ids[[0, 1]], 0);
         assert_eq!(batch.input_ids.row(1).to_vec(), vec![2, 2]);
-        assert!(encode_batch::<&str>(&tokenizer, vec![]).is_err());
+        assert!(encode_batch(&tokenizer, Vec::<&str>::new()).is_err());
     }
 
     #[test]

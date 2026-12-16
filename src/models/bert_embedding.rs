@@ -13,7 +13,7 @@ use candle_nn::{
 };
 use serde::Deserialize;
 use std::path::PathBuf;
-use tokenizers::Tokenizer;
+use tokenizers::{Override, Tokenizer, TruncationParams};
 
 fn map_err<E: std::fmt::Display>(err: E) -> candle_core::Error {
     candle_core::Error::Msg(err.to_string())
@@ -208,6 +208,7 @@ pub struct BertTextEmbedding {
     cfg: BertConfig,
     tokenizer: Option<Tokenizer>,
     max_length: usize,
+    truncation: TruncationParams,
     batch_size: usize,
     pad_id: u32,
 }
@@ -239,7 +240,7 @@ impl BertTextEmbedding {
         let this = Self::load(vb, &cfg, dtype)?;
 
         let tok_path: PathBuf = repo.get("tokenizer.json").map_err(map_err)?;
-        let tokenizer = Tokenizer::from_file(&tok_path).map_err(map_err)?;
+        let tokenizer = tokenizers::from_file(&tok_path).map_err(map_err)?;
         this.with_tokenizer(tokenizer, max_length)
     }
 
@@ -259,15 +260,15 @@ impl BertTextEmbedding {
         }
     }
 
-    fn with_tokenizer(mut self, mut tokenizer: Tokenizer, max_length: usize) -> Result<Self> {
+    fn with_tokenizer(mut self, tokenizer: Tokenizer, max_length: usize) -> Result<Self> {
         let pad_id = match self.cfg.position_padding_idx() {
             Some(padding_idx) => padding_idx,
             None => tokenizer.token_to_id("[PAD]").unwrap_or(0),
         };
-        tokenizer.with_padding(None);
-        let max_length = set_truncation(&mut tokenizer, max_length, &self.cfg)?;
+        let (max_length, truncation) = set_truncation(&tokenizer, max_length, &self.cfg)?;
         self.tokenizer = Some(tokenizer);
         self.max_length = max_length;
+        self.truncation = truncation;
         self.pad_id = pad_id;
         Ok(self)
     }
@@ -300,6 +301,7 @@ impl BertTextEmbedding {
             cfg: cfg.clone(),
             tokenizer: None,
             max_length: 0,
+            truncation: TruncationParams::default(),
             batch_size: 16,
             pad_id: 0,
         })
@@ -319,19 +321,23 @@ impl BertTextEmbedding {
     pub fn embed<S: AsRef<str>>(&self, texts: &[S]) -> Result<Vec<Vec<f32>>> {
         let device = self.word_embeddings.embeddings().device();
         let inputs: Vec<&str> = texts.iter().map(|t| t.as_ref()).collect();
+        // The batch is padded below with `pad_id`, so the tokenizer's own padding is turned off.
+        let options =
+            crate::common::encode_options(Override::Off, Override::With(self.truncation.clone()));
         let encodings = self
             .tokenizer
             .as_ref()
             .expect("tokenizer is set by from_hf")
-            .encode_batch(inputs, true)
+            .encode(inputs, &options)
+            .wait()
             .map_err(map_err)?;
         let mut order: Vec<usize> = (0..encodings.len()).collect();
-        order.sort_by_key(|&i| encodings[i].get_ids().len());
+        order.sort_by_key(|&i| encodings[i].ids().len());
         let mut out: Vec<Vec<f32>> = vec![Vec::new(); encodings.len()];
         for chunk in order.chunks(self.batch_size) {
             let seq = chunk
                 .iter()
-                .map(|&i| encodings[i].get_ids().len())
+                .map(|&i| encodings[i].ids().len())
                 .max()
                 .unwrap_or(0);
             if seq == 0 {
@@ -342,8 +348,8 @@ impl BertTextEmbedding {
             let mut mask = Vec::with_capacity(batch * seq);
             for &i in chunk {
                 let e = &encodings[i];
-                let n = e.get_ids().len();
-                ids.extend_from_slice(e.get_ids());
+                let n = e.ids().len();
+                ids.extend_from_slice(e.ids());
                 ids.extend(std::iter::repeat_n(self.pad_id, seq - n));
                 mask.extend(std::iter::repeat_n(1u32, n));
                 mask.extend(std::iter::repeat_n(0u32, seq - n));
@@ -353,7 +359,7 @@ impl BertTextEmbedding {
             let positions = Tensor::from_vec(positions, (batch, seq), device)?;
             let token_type_ids = Tensor::zeros((batch, seq), DType::U32, device)?;
             let attention_mask = Tensor::from_vec(mask, (batch, seq), device)?;
-            let padded = chunk.iter().any(|&i| encodings[i].get_ids().len() < seq);
+            let padded = chunk.iter().any(|&i| encodings[i].ids().len() < seq);
             let hidden = self.forward(
                 &input_ids,
                 &positions,
@@ -443,15 +449,16 @@ fn position_ids(ids: &[u32], seq: usize, padding_idx: Option<u32>) -> Vec<u32> {
     positions
 }
 
-/// Sets `tokenizer` to truncate at `max_length`, capped at the position count of the model,
-/// and returns the length in use.
-fn set_truncation(tokenizer: &mut Tokenizer, max_length: usize, cfg: &BertConfig) -> Result<usize> {
+/// Truncates at `max_length`, capped at the position count of the model. Returns the length in
+/// use and the truncation to encode with.
+fn set_truncation(
+    tokenizer: &Tokenizer,
+    max_length: usize,
+    cfg: &BertConfig,
+) -> Result<(usize, TruncationParams)> {
     let max_length = max_length.min(cfg.max_tokens());
     let truncation = crate::common::truncation_to(tokenizer, max_length).map_err(map_err)?;
-    tokenizer
-        .with_truncation(Some(truncation))
-        .map_err(map_err)?;
-    Ok(max_length)
+    Ok((max_length, truncation))
 }
 
 #[cfg(test)]
@@ -529,7 +536,7 @@ mod tests {
     /// A word-level tokenizer over `w0`..`w9` with the special token ids of RoBERTa.
     fn tokenizer() -> Tokenizer {
         let words: Vec<String> = (0..10).map(|i| format!("\"w{i}\": {}", i + 4)).collect();
-        format!(
+        tokenizers::from_str(&format!(
             r#"{{"version": "1.0", "truncation": null, "padding": null, "added_tokens": [],
                 "normalizer": null, "pre_tokenizer": {{"type": "WhitespaceSplit"}},
                 "post_processor": {{"type": "BertProcessing", "sep": ["</s>", 2], "cls": ["<s>", 0]}},
@@ -537,8 +544,7 @@ mod tests {
                 "model": {{"type": "WordLevel", "unk_token": "<unk>",
                     "vocab": {{"<s>": 0, "<pad>": 1, "</s>": 2, "<unk>": 3, {}}}}}}}"#,
             words.join(", ")
-        )
-        .parse()
+        ))
         .unwrap()
     }
 
@@ -699,7 +705,8 @@ mod tests {
             model_type: None,
             pad_token_id: None,
         };
-        let mut tokenizer: Tokenizer = r#"{
+        let tokenizer = tokenizers::from_str(
+            r#"{
             "version": "1.0", "truncation": null, "padding": null, "added_tokens": [],
             "normalizer": null, "pre_tokenizer": {"type": "Whitespace"},
             "post_processor": {"type": "BertProcessing", "sep": ["[SEP]", 2], "cls": ["[CLS]", 1]},
@@ -709,15 +716,27 @@ mod tests {
                 "unk_token": "[UNK]",
                 "vocab": {"[UNK]": 0, "[CLS]": 1, "[SEP]": 2, "hello": 3}
             }
-        }"#
-        .parse()
+        }"#,
+        )
         .unwrap();
+        let encode = |truncation: &TruncationParams| {
+            let options =
+                crate::common::encode_options(Override::Off, Override::With(truncation.clone()));
+            tokenizer
+                .encode("hello ".repeat(20), &options)
+                .wait()
+                .unwrap()[0]
+                .ids()
+                .to_vec()
+        };
 
-        assert_eq!(set_truncation(&mut tokenizer, 4096, &cfg).unwrap(), 8);
-        let encoding = tokenizer.encode("hello ".repeat(20), true).unwrap();
-        assert_eq!(encoding.get_ids(), [1, 3, 3, 3, 3, 3, 3, 2]);
+        let (len, truncation) = set_truncation(&tokenizer, 4096, &cfg).unwrap();
+        assert_eq!(len, 8);
+        assert_eq!(encode(&truncation), [1, 3, 3, 3, 3, 3, 3, 2]);
 
-        assert_eq!(set_truncation(&mut tokenizer, 5, &cfg).unwrap(), 5);
-        assert!(set_truncation(&mut tokenizer, 1, &cfg).is_err());
+        let (len, truncation) = set_truncation(&tokenizer, 5, &cfg).unwrap();
+        assert_eq!(len, 5);
+        assert_eq!(encode(&truncation).len(), 5);
+        assert!(set_truncation(&tokenizer, 1, &cfg).is_err());
     }
 }

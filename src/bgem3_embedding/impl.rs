@@ -174,7 +174,7 @@ impl Bgem3Embedding {
         let mut all_colbert = Vec::with_capacity(texts.len());
 
         for batch in texts.chunks(batch_size) {
-            let inputs = batch.iter().map(|text| text.as_ref()).collect();
+            let inputs: Vec<&str> = batch.iter().map(|text| text.as_ref()).collect();
             let mut encoded = encode_batch(&self.tokenizer, inputs)?;
             let session_inputs = encoded.session_inputs(self.need_token_type_ids)?;
             let current_batch_size = encoded.input_ids.nrows();

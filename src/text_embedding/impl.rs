@@ -368,7 +368,7 @@ impl TextEmbedding {
     }
 
     fn run_batch<S: AsRef<str> + Send + Sync>(&mut self, batch: &[S]) -> Result<SingleBatchOutput> {
-        let inputs = batch.iter().map(|text| text.as_ref()).collect();
+        let inputs: Vec<&str> = batch.iter().map(|text| text.as_ref()).collect();
         let mut encoded = encode_batch(&self.tokenizer, inputs)?;
         let session_inputs = encoded.session_inputs(self.need_token_type_ids)?;
 
