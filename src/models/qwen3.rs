@@ -3048,6 +3048,16 @@ mod tests {
     }
 
     #[test]
+    fn tokenizer_with_config_refuses_a_tokenizer_json_that_is_not_an_object() {
+        for root in ["[]", "42", "\"text\"", "true", "null"] {
+            let err = crate::common::tokenizer_with_config(root.as_bytes(), None, None)
+                .err()
+                .unwrap();
+            assert!(err.to_string().contains("tokenizer"), "{root}: {err}");
+        }
+    }
+
+    #[test]
     fn embedding_tokenizer_refuses_a_max_length_below_the_special_tokens() {
         let json = r#"{
             "version": "1.0", "truncation": null, "padding": null, "added_tokens": [],

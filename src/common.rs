@@ -282,6 +282,10 @@ pub fn load_tokenizer(tokenizer_files: TokenizerFiles, max_length: usize) -> Res
     let mut tokenizer_json: serde_json::Value =
         serde_json::from_slice(&tokenizer_files.tokenizer_file)
             .map_err(|e| unreadable("tokenizer.json", &e))?;
+    // Writing a key into any other JSON value panics.
+    if !tokenizer_json.is_object() {
+        return Err(unreadable("tokenizer.json", &"the file is not a JSON object").into());
+    }
     tokenizer_json["padding"] = serde_json::json!({
         // TODO: the user should be able to choose the padding strategy
         "strategy": "BatchLongest",
@@ -386,6 +390,12 @@ pub(crate) fn tokenizer_with_config(
 ) -> Result<Tokenizer> {
     let mut json: serde_json::Value = serde_json::from_slice(tokenizer_file)
         .map_err(|e| Error::TokenizerConfig(format!("tokenizer.json is not JSON: {e}")))?;
+    // Writing a key into any other JSON value panics.
+    if !json.is_object() {
+        return Err(Error::TokenizerConfig(
+            "tokenizer.json is not a JSON object".into(),
+        ));
+    }
     json["padding"] = padding.map_or(serde_json::Value::Null, padding_json);
     json["truncation"] = truncation.map_or(serde_json::Value::Null, truncation_json);
     let bytes = serde_json::to_vec(&json).map_err(|e| Error::TokenizerConfig(e.to_string()))?;
@@ -1439,6 +1449,17 @@ pub(crate) mod tests {
                 .contains("Could not read config.json file: EOF while parsing"),
             "error message was: {err}"
         );
+    }
+
+    #[test]
+    fn load_tokenizer_refuses_a_tokenizer_json_that_is_not_an_object() {
+        for root in ["[]", "42", "\"text\"", "true", "null"] {
+            let mut files = tokenizer_files(r#"{"model_max_length": 512, "pad_token": "[PAD]"}"#);
+            files.tokenizer_file = root.as_bytes().to_vec();
+            let err = load_tokenizer(files, 512).err().unwrap();
+            assert!(matches!(err, Error::Io(_)), "{root}: error was: {err}");
+            assert!(err.to_string().contains("tokenizer.json"), "{root}: {err}");
+        }
     }
 
     #[test]
