@@ -1825,7 +1825,8 @@ fn token_prefix(text: &str, limit: usize) -> &str {
 pub struct Qwen3TextEmbedding {
     model: Qwen3Model,
     tokenizer: tokenizers::Tokenizer,
-    /// The padding of the batches, `None` for none.
+    /// The tokenizer's padding, turned to the left by `new`. A loaded tokenizer cannot change its
+    /// own, so `encode_texts` pads with this one. `None` when the tokenizer does not pad.
     padding: Option<tokenizers::PaddingParams>,
     /// Keep this many leading dimensions of each vector before normalizing; `None` keeps all.
     output_dim: Option<usize>,
@@ -2239,7 +2240,8 @@ impl Qwen3Reranker {
             .zip(&no_yes[0])
             .map(|(y, n)| y - n)
             .collect();
-        // The prompt is encoded without special tokens, padding or truncation.
+        // The prefix and suffix are spliced around every pair, so they must be the bare tokens of
+        // their text, whatever the tokenizer's config says.
         let mut options =
             crate::common::encode_options(tokenizers::Override::Off, tokenizers::Override::Off);
         options.add_special_tokens = false;

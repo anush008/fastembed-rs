@@ -678,9 +678,10 @@ pub struct NomicV2MoeTextEmbedding {
     model: NomicBertModel,
     tokenizer: tokenizers::Tokenizer,
     cfg: NomicConfig,
-    /// Padding of the batches. `None` pads with `batch_padding`.
+    /// The tokenizer's padding, read once: a loaded tokenizer cannot change its own, so `embed`
+    /// passes it with each call. `None` pads with `batch_padding`, since a batch needs one length.
     padding: Option<tokenizers::PaddingParams>,
-    /// Truncation of the texts, if the tokenizer has any.
+    /// The tokenizer's truncation, read once and passed with each call like `padding`.
     truncation: Option<tokenizers::TruncationParams>,
 }
 
@@ -834,9 +835,9 @@ mod tests {
         }
     }
 
-    /// A one-layer model with random weights, and a word-level tokenizer over `w0`..`w9` that
-    /// pads as `padding` says.
-    fn embedder(padding: Option<tokenizers::PaddingParams>) -> NomicV2MoeTextEmbedding {
+    /// A one-layer model with random weights, and a word-level tokenizer over `w0`..`w9` whose
+    /// tokenizer.json has `padding`, a JSON value, as its padding.
+    fn embedder(padding: &str) -> NomicV2MoeTextEmbedding {
         let cfg: NomicConfig = serde_json::from_str(
             r#"{"n_embd": 16, "n_head": 2, "n_inner": 32, "n_layer": 1, "n_positions": 64,
                 "vocab_size": 12}"#,
@@ -851,21 +852,21 @@ mod tests {
             .chain((0..10).map(|i| format!("\"w{i}\": {}", i + 2)))
             .collect();
         let json = format!(
-            r#"{{"version": "1.0", "truncation": null, "padding": null, "added_tokens": [],
+            r#"{{"version": "1.0", "truncation": null, "padding": {}, "added_tokens": [],
                 "normalizer": null, "pre_tokenizer": {{"type": "WhitespaceSplit"}},
                 "post_processor": null, "decoder": null,
                 "model": {{"type": "WordLevel", "vocab": {{{}}}, "unk_token": "[UNK]"}}}}"#,
+            padding,
             vocab.join(", ")
         );
         let tokenizer = tokenizers::from_str(&json).unwrap();
-        let mut embedder = NomicV2MoeTextEmbedding::new(model, tokenizer, cfg);
-        embedder.padding = padding;
-        embedder
+        NomicV2MoeTextEmbedding::new(model, tokenizer, cfg)
     }
 
     #[test]
     fn a_tokenizer_without_padding_gives_each_text_its_own_vector() {
-        let model = embedder(None);
+        let model = embedder("null");
+        assert!(model.padding.is_none());
         // Rows of 3, 2 and 4 tokens hold as many ids as three rows of 3.
         let texts = ["w1 w2 w3", "w4 w5", "w6 w7 w8 w9"];
         let together = model.embed(&texts).unwrap();
@@ -883,9 +884,15 @@ mod tests {
 
     #[test]
     fn rows_of_different_lengths_are_refused() {
-        let mut padding = tokenizers::PaddingParams::default();
-        padding.strategy = tokenizers::PaddingStrategy::Fixed(2);
-        let model = embedder(Some(padding));
+        let model = embedder(
+            r#"{"strategy": {"Fixed": 2}, "direction": "Right", "pad_to_multiple_of": null,
+                "pad_id": 1, "pad_type_id": 0, "pad_token": "<pad>"}"#,
+        );
+        // `new` takes the padding of the tokenizer.
+        assert!(matches!(
+            model.padding.as_ref().map(|p| &p.strategy),
+            Some(tokenizers::PaddingStrategy::Fixed(2))
+        ));
         let err = model.embed(&["w1 w2 w3", "w4 w5", "w6 w7 w8 w9"]);
         assert!(err.unwrap_err().to_string().contains("does not pad"));
         assert_eq!(model.embed(&["w1", "w2 w3"]).unwrap().len(), 2);
