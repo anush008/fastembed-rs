@@ -162,8 +162,8 @@ impl TextRerank {
 
         let mut scores: Vec<f32> = Vec::with_capacity(documents.len());
         for batch in documents.chunks(batch_size) {
-            let inputs = batch.iter().map(|d| (q, d.as_ref())).collect();
-            let mut encoded = encode_batch(&self.tokenizer, inputs)?;
+            let inputs: Vec<(&str, &str)> = batch.iter().map(|d| (q, d.as_ref())).collect();
+            let mut encoded = encode_batch(&self.tokenizer, inputs.as_slice())?;
             let session_inputs = encoded.session_inputs(self.need_token_type_ids)?;
 
             let outputs = self

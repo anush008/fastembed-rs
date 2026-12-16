@@ -15,7 +15,7 @@ use ort::session::{Session, SessionOutputs};
 use std::collections::{HashMap, HashSet};
 #[cfg(feature = "hf-hub")]
 use std::path::PathBuf;
-use tokenizers::Tokenizer;
+use tokenizers::{EncodeOptions, Tokenizer};
 
 #[cfg(feature = "hf-hub")]
 use super::SparseInitOptions;
@@ -121,10 +121,10 @@ impl SparseTextEmbedding {
             .iter()
             .any(|input| input.name() == "token_type_ids");
         let special_token_ids = tokenizer
+            .get_added_vocabulary()
             .get_added_tokens_decoder()
-            .iter()
             .filter(|(_, token)| token.special)
-            .map(|(id, _)| *id as usize)
+            .map(|(id, _)| id as usize)
             .collect();
         Self {
             tokenizer,
@@ -141,7 +141,7 @@ impl SparseTextEmbedding {
         let token_to_idf: HashMap<String, f32> = serde_json::from_slice(idf_json)
             .map_err(|e| Error::Other(format!("Failed to parse the idf.json of the model: {e}")))?;
 
-        let vocab = tokenizer.get_vocab(true);
+        let vocab: HashMap<String, u32> = tokenizer.get_vocab(true).collect();
         Ok(token_to_idf
             .into_iter()
             .filter_map(|(token, idf)| vocab.get(&token).map(|&id| (id as usize, idf)))
@@ -193,7 +193,7 @@ impl SparseTextEmbedding {
 
         let mut output = Vec::with_capacity(texts.len());
         for batch in texts.chunks(batch_size) {
-            let inputs = batch.iter().map(|text| text.as_ref()).collect();
+            let inputs: Vec<&str> = batch.iter().map(|text| text.as_ref()).collect();
             let mut encoded = encode_batch(&self.tokenizer, inputs)?;
             let session_inputs = encoded.session_inputs(self.need_token_type_ids)?;
 
@@ -261,12 +261,14 @@ impl SparseTextEmbedding {
             .map(|text| {
                 let encoding = self
                     .tokenizer
-                    .encode(text.as_ref(), true)
-                    .map_err(|e| Error::Tokenization(format!("Failed to encode the query: {e}")))?;
+                    .encode(text.as_ref(), &EncodeOptions::default())
+                    .wait()
+                    .map_err(|e| Error::Tokenization(format!("Failed to encode the query: {e}")))?
+                    .swap_remove(0);
 
                 // Every unique token contributes its IDF weight exactly once, ordered by token id
                 let mut token_ids: Vec<usize> = encoding
-                    .get_ids()
+                    .ids()
                     .iter()
                     .map(|&id| id as usize)
                     .filter(|id| !self.special_token_ids.contains(id))
