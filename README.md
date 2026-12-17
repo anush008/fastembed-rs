@@ -110,7 +110,7 @@ Or add the following line to your Cargo.toml:
 
 ```toml
 [dependencies]
-fastembed = "7"
+fastembed = "8"
 ```
 
 ### Text Embeddings
@@ -259,7 +259,7 @@ Qwen3 embedding models are available behind the `qwen3` feature flag (candle bac
 
 ```toml
 [dependencies]
-fastembed = { version = "7", features = ["qwen3"] }
+fastembed = { version = "8", features = ["qwen3"] }
 # The candle version that fastembed uses, for `Device` and `DType`.
 candle-core = "0.11"
 ```
@@ -338,7 +338,7 @@ The [nomic-embed-text-v2-moe](https://huggingface.co/nomic-ai/nomic-embed-text-v
 
 ```toml
 [dependencies]
-fastembed = { version = "7", features = ["nomic-v2-moe"] }
+fastembed = { version = "8", features = ["nomic-v2-moe"] }
 candle-core = "0.11"
 ```
 
@@ -364,7 +364,7 @@ BERT-family encoders are available behind the `bert-text` feature flag (candle b
 
 ```toml
 [dependencies]
-fastembed = { version = "7", features = ["bert-text"] }
+fastembed = { version = "8", features = ["bert-text"] }
 candle-core = "0.11"
 ```
 
@@ -442,7 +442,7 @@ To run models on a GPU via DirectML on Windows, enable the `directml` feature:
 
 ```toml
 [dependencies]
-fastembed = { version = "7", features = ["directml"] }
+fastembed = { version = "8", features = ["directml"] }
 # The ort version that fastembed uses, for the execution provider.
 ort = "=2.0.0-rc.15"
 ```
