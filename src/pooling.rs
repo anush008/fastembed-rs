@@ -74,10 +74,17 @@ pub fn mean(
         })?
         .mapv(|x| x as f32);
 
-    let masked_tensor = &attention_mask * &token_embeddings;
-    let sum = masked_tensor.sum_axis(ndarray::Axis(1));
     let mask_sum = attention_mask.sum_axis(ndarray::Axis(1));
     let mask_sum = mask_sum.mapv(|x| if x == 0f32 { 1.0 } else { x });
+
+    // Reuse the mask buffer. Multiplying padding by zero would propagate NaN or infinity.
+    let mut masked_tensor = attention_mask;
+    masked_tensor.zip_mut_with(&token_embeddings, |weight, &value| {
+        if *weight != 0.0 {
+            *weight *= value;
+        }
+    });
+    let sum = masked_tensor.sum_axis(ndarray::Axis(1));
     Ok(&sum / &mask_sum)
 }
 
@@ -85,6 +92,23 @@ pub fn mean(
 mod tests {
     use super::*;
     use ndarray::ArrayD;
+
+    #[test]
+    fn mean_ignores_non_finite_values_only_at_masked_positions() {
+        let output = ndarray::arr3(&[
+            [[1.0, 2.0], [3.0, 6.0], [f32::NAN, f32::INFINITY]],
+            [[f32::NEG_INFINITY, 1.0], [2.0, 3.0], [4.0, 5.0]],
+        ]);
+        let mask = ndarray::arr2(&[[1, 1, 0], [0, 0, 0]]);
+        let pooled = mean(&output.view().into_dyn(), &mask).unwrap();
+        assert_eq!(pooled, ndarray::arr2(&[[2.0, 4.0], [0.0, 0.0]]));
+
+        let mask = ndarray::arr2(&[[1, 1, 1], [1, 0, 0]]);
+        let pooled = mean(&output.view().into_dyn(), &mask).unwrap();
+        assert!(pooled[[0, 0]].is_nan());
+        assert_eq!(pooled[[0, 1]], f32::INFINITY);
+        assert_eq!(pooled[[1, 0]], f32::NEG_INFINITY);
+    }
 
     #[test]
     fn cls_takes_the_first_token_and_refuses_an_output_without_tokens() {
