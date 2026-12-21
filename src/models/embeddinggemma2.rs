@@ -21,8 +21,8 @@ use std::collections::HashMap;
 use std::sync::Arc;
 use std::time::Instant;
 
-use candle_core::{DType, Device, Error, Module, Result, Tensor, D};
-use candle_nn::{linear_b as linear, Activation, Linear, VarBuilder};
+use candle_core::{D, DType, Device, Error, Module, Result, Tensor};
+use candle_nn::{Activation, Linear, VarBuilder, linear_b as linear};
 use tokenizers::{Override, Tokenizer, TruncationParams};
 
 /// `[B, Hkv, S, D]` -> `[B, Hkv * groups, S, D]` by repeating each kv head
@@ -35,6 +35,19 @@ use tokenizers::{Override, Tokenizer, TruncationParams};
 fn profile_enabled() -> bool {
     static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     *ON.get_or_init(|| std::env::var("EG2_PROFILE").is_ok_and(|v| v != "0"))
+}
+
+/// A zero-token encoding has no embedding to pool: error instead of
+/// silently leaving an empty row. Unreachable with the shipped
+/// tokenizer (`<bos>`/`<eos>` plus `check_special_tokens`), kept as a
+/// defensive guard on the length only.
+fn require_nonempty_encoding(seq: usize) -> Result<()> {
+    if seq == 0 {
+        return Err(Error::Msg(
+            "tokenizer produced a zero-token encoding; embedding is undefined".into(),
+        ));
+    }
+    Ok(())
 }
 
 /// Additive band mask `[1, 1, qlen, klen]` (F32) for query positions
@@ -351,6 +364,7 @@ impl Attention {
         xs: &Tensor,
         attention_mask: Option<&Tensor>,
         is_sliding: bool,
+        padding_free: bool,
     ) -> Result<Tensor> {
         let (b_sz, q_len, _) = xs.dims3()?;
 
@@ -414,6 +428,7 @@ impl Attention {
                 value_states,
                 attention_mask,
                 is_sliding,
+                padding_free,
             );
         }
         let query_states = self.q_norm.forward(&query_states)?;
@@ -431,6 +446,7 @@ impl Attention {
             value_states,
             attention_mask,
             is_sliding,
+            padding_free,
         )
     }
 
@@ -454,13 +470,21 @@ impl Attention {
         value_states: Tensor,
         attention_mask: Option<&Tensor>,
         is_sliding: bool,
+        padding_free: bool,
     ) -> Result<Tensor> {
+        #[cfg(not(feature = "metal"))]
+        let _ = padding_free; // only the Metal banded gate consumes it
         #[cfg(feature = "metal")]
         // Padding-free only: `attend_banded` builds its own band mask and
         // has no place for a padding bias, so padded calls fall through
         // to the dense SDPA path below, which takes the mask.
+        // `padding_free` is the caller's `attention_mask.is_none()`,
+        // captured in `Model::forward` before the synthesized sliding
+        // mask replaces `None` — gating on the mask here would never
+        // fire for `seq_len > 1`. The synthesized mask handed in on
+        // this path is ignored.
         if is_sliding
-            && attention_mask.is_none()
+            && padding_free
             && query_states.device().is_metal()
             && query_states.dtype() == DType::BF16
             && self.head_dim <= 256
@@ -796,12 +820,13 @@ impl EncoderLayer {
         xs: &Tensor,
         per_layer_input: &Tensor,
         attention_mask: Option<&Tensor>,
+        padding_free: bool,
     ) -> Result<Tensor> {
         let residual = xs;
         let xs = self.input_layernorm.forward(xs)?;
         let xs = self
             .self_attn
-            .forward(&xs, attention_mask, self.is_sliding)?;
+            .forward(&xs, attention_mask, self.is_sliding, padding_free)?;
         let xs = xs.apply(&self.post_attention_layernorm)?;
         let xs = (xs + residual)?;
 
@@ -986,7 +1011,9 @@ impl Model {
     /// attention: a token may attend to every non-padding token, and
     /// sliding-attention layers are additionally restricted to the band
     /// from [`Self::base_mask`]. The padding-free case is a broadcast view
-    /// of the cached base mask.
+    /// of the cached base mask; sliding layers on the banded path ignore
+    /// it (see `padding_free` in [`Self::forward`]) and build their own
+    /// band per tile.
     fn bidirectional_mask(
         &mut self,
         attention_mask: Option<&Tensor>,
@@ -1008,9 +1035,9 @@ impl Model {
                 let neg_inf = Tensor::full(f32::NEG_INFINITY, (1,), &self.device)?
                     .broadcast_as((b_size, 1, tgt_len))?;
                 let pad_bias = real.ne(0.0)?.where_cond(&zeros, &neg_inf)?; // [B, 1, T]
-                                                                            // `base` is in model dtype; binary ops require matching
-                                                                            // dtypes, so convert before adding (Phase 1 converted the
-                                                                            // finished mask instead).
+                // `base` is in model dtype; binary ops require matching
+                // dtypes, so convert before adding (Phase 1 converted the
+                // finished mask instead).
                 base.broadcast_add(&pad_bias.to_dtype(self.dtype)?)?
                     .unsqueeze(1)
             }
@@ -1025,6 +1052,12 @@ impl Model {
         attention_mask: Option<&Tensor>,
     ) -> Result<Tensor> {
         let (b_size, seq_len) = input_ids.dims2()?;
+        // No padding in the caller's mask. `Model::forward` synthesizes
+        // sliding/full biases for `seq_len > 1`, so layers cannot tell
+        // padding-free from padded by inspecting `attention_mask` alone;
+        // this flag carries that fact down to `attend`, where
+        // `attend_banded` may ignore the synthesized mask.
+        let padding_free = attention_mask.is_none();
         let mask_t0 = Instant::now();
         let (full_mask, sliding_mask) = if seq_len <= 1 {
             (None, None)
@@ -1067,7 +1100,7 @@ impl Model {
             };
             let per_layer_input = self.ple.forward_layer(&inputs_embeds, i)?;
             let is_sliding = layer.is_sliding;
-            xs = layer.forward(&xs, &per_layer_input, mask)?;
+            xs = layer.forward(&xs, &per_layer_input, mask, padding_free)?;
             if !is_sliding {
                 // Full-attention layers hold the largest transient
                 // buffers (scores/probs); drop them from the pool
@@ -1309,9 +1342,7 @@ impl EmbeddingGemma2TextEmbedding {
         }
         let mut out: Vec<Vec<f32>> = vec![Vec::new(); encodings.len()];
         for (seq, idxs) in &groups {
-            if *seq == 0 {
-                continue;
-            }
+            require_nonempty_encoding(*seq)?;
             for chunk in idxs.chunks(self.batch_size) {
                 let batch = chunk.len();
                 let mut ids = Vec::with_capacity(batch * seq);
@@ -1398,6 +1429,13 @@ mod tests {
     /// differ. Behavioral proxies don't actually exercise dual-theta RoPE;
     /// the golden embedding tests are the real coverage.
     #[test]
+    fn test_zero_token_encoding_is_error() {
+        assert!(require_nonempty_encoding(0).is_err());
+        assert!(require_nonempty_encoding(1).is_ok());
+        assert!(require_nonempty_encoding(2).is_ok());
+    }
+
+    #[test]
     fn test_embeddinggemma2_dual_rope_tables_differ() {
         let dev = Device::Cpu;
         let sliding = RotaryEmbedding::new(DType::F32, 10_000.0, 256, 64, &dev).unwrap();
@@ -1467,12 +1505,114 @@ mod tests {
         }
     }
 
+    /// `attend_banded` (padding-free, T=600 > 513, two tiles) must agree
+    /// with dense SDPA under the explicit band mask for the same
+    /// random-weight sliding layer, exercising the `padding_free` gate,
+    /// the fused norm+RoPE path, and `attend_banded`'s `narrow` views
+    /// into `sdpa_bthd`. No model download.
+    #[cfg(feature = "metal")]
+    #[test]
+    fn test_embeddinggemma2_banded_matches_dense_sdpa() {
+        let dev = Device::new_metal(0).unwrap();
+        let bf16_rand = |shape: &[usize]| {
+            Tensor::rand(0f32, 1e-2, shape, &dev)
+                .unwrap()
+                .to_dtype(DType::BF16)
+                .unwrap()
+        };
+        let mut tensors = std::collections::HashMap::new();
+        tensors.insert(
+            "q_proj.weight".to_string(),
+            bf16_rand(&[NUM_ATTENTION_HEADS * HEAD_DIM, HIDDEN_SIZE]),
+        );
+        tensors.insert(
+            "k_proj.weight".to_string(),
+            bf16_rand(&[NUM_KV_HEADS * HEAD_DIM, HIDDEN_SIZE]),
+        );
+        tensors.insert(
+            "v_proj.weight".to_string(),
+            bf16_rand(&[NUM_KV_HEADS * HEAD_DIM, HIDDEN_SIZE]),
+        );
+        tensors.insert(
+            "o_proj.weight".to_string(),
+            bf16_rand(&[HIDDEN_SIZE, NUM_ATTENTION_HEADS * HEAD_DIM]),
+        );
+        tensors.insert(
+            "q_norm.weight".to_string(),
+            Tensor::ones(HEAD_DIM, DType::BF16, &dev).unwrap(),
+        );
+        tensors.insert(
+            "k_norm.weight".to_string(),
+            Tensor::ones(HEAD_DIM, DType::BF16, &dev).unwrap(),
+        );
+        let vb = VarBuilder::from_tensors(tensors, DType::BF16, &dev);
+        let cfg = TextConfig {
+            attention_bias: false,
+            head_dim: HEAD_DIM,
+            hidden_activation: candle_nn::Activation::GeluPytorchTanh,
+            hidden_size: HIDDEN_SIZE,
+            intermediate_size: INTERMEDIATE_SIZE,
+            num_attention_heads: NUM_ATTENTION_HEADS,
+            num_hidden_layers: NUM_LAYERS,
+            num_key_value_heads: NUM_KV_HEADS,
+            rms_norm_eps: RMS_NORM_EPS,
+            vocab_size: VOCAB_SIZE,
+            max_position_embeddings: VOCAB_SIZE,
+            sliding_window: SLIDING_WINDOW,
+            layer_types: vec!["sliding_attention".to_string(); NUM_LAYERS],
+            per_layer_config: Default::default(),
+            rope_parameters: Default::default(),
+            hidden_size_per_layer_input: HIDDEN_SIZE,
+            embedding_dim: EMBEDDING_DIM,
+        };
+        let rotary_emb =
+            Arc::new(RotaryEmbedding::new(DType::BF16, 10_000.0, HEAD_DIM, 1024, &dev).unwrap());
+        let attn = Attention::new(rotary_emb, &cfg, HEAD_DIM, NUM_KV_HEADS, vb).unwrap();
+        let seq = 600usize;
+        let xs = Tensor::rand(0f32, 1.0, (1, seq, HIDDEN_SIZE), &dev)
+            .unwrap()
+            .to_dtype(DType::BF16)
+            .unwrap();
+        // Padding-free: `attend_banded` builds the band per tile.
+        let banded = attn.forward(&xs, None, true, true).unwrap();
+        // Explicit band mask, not padding-free: dense SDPA path.
+        let mask = band_mask(0, seq, 0, seq, SLIDING_WINDOW, &dev)
+            .unwrap()
+            .to_dtype(DType::BF16)
+            .unwrap()
+            .broadcast_as((1, 1, seq, seq))
+            .unwrap();
+        let dense = attn.forward(&xs, Some(&mask), true, false).unwrap();
+        assert_eq!(banded.dims(), dense.dims());
+        let a = banded
+            .to_dtype(DType::F32)
+            .unwrap()
+            .flatten_all()
+            .unwrap()
+            .to_vec1::<f32>()
+            .unwrap();
+        let b = dense
+            .to_dtype(DType::F32)
+            .unwrap()
+            .flatten_all()
+            .unwrap()
+            .to_vec1::<f32>()
+            .unwrap();
+        let dot: f32 = a.iter().zip(&b).map(|(x, y)| x * y).sum();
+        let na: f32 = a.iter().map(|x| x * x).sum::<f32>().sqrt();
+        let nb: f32 = b.iter().map(|x| x * x).sum::<f32>().sqrt();
+        let cosine = dot / (na * nb);
+        assert!(cosine > 0.999, "banded vs dense SDPA cosine {cosine}");
+    }
+
     /// Regression test for the Phase 2 padding path: `Model::forward` with
     /// a padding mask on Metal BF16 must (a) not error on the mask dtype
     /// and (b) not take the banded path, which builds its own band mask
     /// and has no place for padding. Real positions of a padded row must
-    /// match the same row forwarded with an all-real mask. T=600 is past
-    /// the `T > sliding_window + 1` banded gate.
+    /// match the same row forwarded with an all-real mask. The prefix
+    /// length (600) is past the `T > sliding_window + 1` banded gate, so
+    /// the prefix arm goes through `attend_banded` and the padded arm
+    /// through dense SDPA with the mask.
     #[cfg(all(feature = "metal", feature = "hf-hub"))]
     #[test]
     fn test_embeddinggemma2_padded_forward_matches_all_real() {
@@ -1484,7 +1624,7 @@ mod tests {
             8192,
         )
         .expect("failed to load google/embeddinggemma-2");
-        let (seq, real) = (600usize, 500usize);
+        let (seq, real) = (700usize, 600usize);
         let mut ids = Vec::with_capacity(2 * seq);
         let mut mask = Vec::with_capacity(2 * seq);
         for row in 0..2 {
@@ -1512,8 +1652,10 @@ mod tests {
             .unwrap()
             .to_vec2::<f32>()
             .unwrap();
-        // The real prefix alone, forwarded with no mask: same RoPE
-        // positions, same PLE, and the same attended key set.
+        // The real prefix alone, forwarded with no mask (600 tokens, past
+        // the banded gate): same RoPE positions, same PLE, and the same
+        // attended key set, via `attend_banded` vs the padded arm's dense
+        // SDPA.
         let prefix_ids = Tensor::from_vec(ids[..real].to_vec(), (1, real), &device).unwrap();
         let all_real = embedder
             .model
