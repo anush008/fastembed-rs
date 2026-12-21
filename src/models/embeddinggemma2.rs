@@ -434,6 +434,14 @@ impl Attention {
         )
     }
 
+    /// Query-block size for chunked full attention (see
+    /// `attend_chunked`): bounds the `[B, H, block, T]` scores/probs
+    /// residency of the full-attention layers (536 MiB at B=32, T=8192).
+    /// 256 rather than 512: candle's Metal buffer pool rounds allocations
+    /// up to a power of two and retains them until a synchronize, so
+    /// halving the block halves two retained pool buffers per full layer.
+    const FULL_ATTENTION_CHUNK: usize = 256;
+
     /// Attention proper, after q/k norms and RoPE: fused SDPA on Metal
     /// (BF16, sliding layers only), eager matmul + softmax elsewhere.
     #[allow(clippy::too_many_arguments)]
@@ -445,13 +453,13 @@ impl Attention {
         key_states: Tensor,
         value_states: Tensor,
         attention_mask: Option<&Tensor>,
-        _is_sliding: bool,
+        is_sliding: bool,
     ) -> Result<Tensor> {
         #[cfg(feature = "metal")]
         // Padding-free only: `attend_banded` builds its own band mask and
         // has no place for a padding bias, so padded calls fall through
         // to the dense SDPA path below, which takes the mask.
-        if _is_sliding
+        if is_sliding
             && attention_mask.is_none()
             && query_states.device().is_metal()
             && query_states.dtype() == DType::BF16
@@ -493,6 +501,20 @@ impl Attention {
         let key_states = repeat_kv(key_states, self.num_kv_groups)?.contiguous()?;
         let value_states = repeat_kv(value_states, self.num_kv_groups)?.contiguous()?;
 
+        // Full-attention layers at long T chunk the queries (see
+        // `attend_chunked`); sliding layers and short sequences keep the
+        // dense path below.
+        if !is_sliding && q_len > Self::FULL_ATTENTION_CHUNK {
+            return self.attend_chunked(
+                b_sz,
+                q_len,
+                query_states,
+                key_states,
+                value_states,
+                attention_mask,
+            );
+        }
+
         // EG2 attention uses a fixed scaling of 1.0 (q/k are pre-normalized),
         // not head_dim**-0.5.
         let attn_weights = query_states.matmul(&key_states.transpose(2, 3)?)?;
@@ -509,6 +531,45 @@ impl Attention {
             .reshape((b_sz, q_len, ()))?
             .apply(&self.o_proj)
     }
+    /// Full attention with bounded scores residency: queries are
+    /// processed in blocks of `FULL_ATTENTION_CHUNK` rows, each scoring
+    /// against **all** keys, so every softmax row is complete and no
+    /// online-softmax correction is needed. Only matmul tiling changes
+    /// vs. the dense path. With a padding mask, its query rows are
+    /// narrowed per block; with none, the dense path's zero-mask
+    /// `broadcast_add` is skipped. Every device and dtype (plain
+    /// tensor ops); full layers only, callers keep the dense path
+    /// for `q_len <= FULL_ATTENTION_CHUNK`.
+    #[allow(clippy::too_many_arguments)]
+    fn attend_chunked(
+        &self,
+        b_sz: usize,
+        q_len: usize,
+        query_states: Tensor,
+        key_states: Tensor,
+        value_states: Tensor,
+        attention_mask: Option<&Tensor>,
+    ) -> Result<Tensor> {
+        let chunk = Self::FULL_ATTENTION_CHUNK;
+        let key_t = key_states.transpose(2, 3)?;
+        let mut outs = Vec::with_capacity(q_len.div_ceil(chunk));
+        let mut a = 0;
+        while a < q_len {
+            let qlen = chunk.min(q_len - a);
+            let mut scores = query_states.narrow(2, a, qlen)?.matmul(&key_t)?;
+            if let Some(mask) = attention_mask {
+                scores = scores.broadcast_add(&mask.narrow(2, a, qlen)?)?;
+            }
+            let probs = candle_nn::ops::softmax_last_dim(&scores)?;
+            outs.push(probs.matmul(&value_states)?);
+            a += qlen;
+        }
+        Tensor::cat(&outs, 2)?
+            .transpose(1, 2)?
+            .reshape((b_sz, q_len, ()))?
+            .apply(&self.o_proj)
+    }
+
     /// Sliding-window attention without the `[B, H, T, T]` mask and scores:
     /// queries are processed in blocks of `sliding_window + 1`, each block
     /// attending (via SDPA) to the gathered kv range
@@ -555,15 +616,15 @@ impl Attention {
 /// Projection-only PLE: derives the per-layer residual signal from the input
 /// embeddings alone (no token-identity lookup, no blending scale).
 ///
-/// `per_layer_model_projection(inputs_embeds) * hidden_size**-0.5`, reshaped
-/// to `[b, s, num_layers, hidden_size_per_layer_input]`, then RMS-normed.
+/// `per_layer_model_projection(inputs_embeds) * hidden_size**-0.5`,
+/// restricted to one layer's rows of the projection weight, then
+/// RMS-normed (see [`PLE::forward_layer`]).
 #[derive(Debug, Clone)]
 #[allow(clippy::upper_case_acronyms)]
 struct PLE {
     per_layer_model_projection: Linear,
     per_layer_projection_norm: RmsNorm,
     scale: f64,
-    num_layers: usize,
     hidden_size_per_layer_input: usize,
 }
 
@@ -584,22 +645,37 @@ impl PLE {
             per_layer_model_projection,
             per_layer_projection_norm,
             scale: (cfg.hidden_size as f64).powf(-0.5),
-            num_layers: cfg.num_hidden_layers,
             hidden_size_per_layer_input: cfg.hidden_size_per_layer_input,
         })
     }
 
-    /// Returns `[b, s, num_layers, hidden_size_per_layer_input]`.
-    fn forward(&self, inputs_embeds: &Tensor) -> Result<Tensor> {
-        let (_b, s, _h) = inputs_embeds.dims3()?;
-        let per_layer_projection =
-            (self.per_layer_model_projection.forward(inputs_embeds)? * self.scale)?;
-        let per_layer_projection = per_layer_projection.reshape((
-            _b,
-            s,
-            self.num_layers,
+    /// One layer's per-layer input, `[b, s, hidden_size_per_layer_input]`:
+    /// `projection(inputs_embeds) * hidden_size**-0.5` restricted to
+    /// `layer_idx`'s rows of the projection weight, then RMS-normed.
+    ///
+    /// Computed per layer, on demand, from the input embeddings only —
+    /// never materializing the full `[b, s, num_layers, hidden]` tensor.
+    /// At B=32, T=8192 that full tensor is 6.4 GiB BF16 (8 GiB in
+    /// candle's power-of-two Metal buffer pool), and its RMSNorm upcasts
+    /// it to F32 (~38 GiB whole-tensor peak). Per layer the projection
+    /// is `[b, s, 512]`; the total FLOPs are unchanged (the weight rows
+    /// partition the full projection), and the norm is over the same
+    /// last dim, so each element's computation is the same as the
+    /// full-tensor version.
+    fn forward_layer(&self, inputs_embeds: &Tensor, layer_idx: usize) -> Result<Tensor> {
+        let (b, s, hidden) = inputs_embeds.dims3()?;
+        let weight = self.per_layer_model_projection.weight().narrow(
+            0,
+            layer_idx * self.hidden_size_per_layer_input,
             self.hidden_size_per_layer_input,
-        ))?;
+        )?;
+        // Fold the batch into the row dim for the 2-D matmul, as
+        // `Linear::forward` does for 3-D inputs.
+        let per_layer_projection = (inputs_embeds
+            .reshape((b * s, hidden))?
+            .matmul(&weight.t()?)?
+            * self.scale)?
+            .reshape((b, s, self.hidden_size_per_layer_input))?;
         self.per_layer_projection_norm
             .forward(&per_layer_projection)
     }
@@ -974,7 +1050,14 @@ impl Model {
         // EG2 scales token embeddings by sqrt(hidden_size).
         let mut xs = (xs * (self.hidden_size as f64).sqrt())?;
 
-        let per_layer_inputs = self.ple.forward(&xs)?;
+        // Per-layer PLE inputs derive from the input embeddings alone,
+        // so keep the embeddings (a handle clone, no data copy) and
+        // compute each layer's input on demand in the loop below —
+        // never materializing all layers' inputs at once.
+        let inputs_embeds = xs.clone();
+        // The device handle is cloned up front: the layer loop borrows
+        // `self.layers` mutably, so `&self` is unavailable inside it.
+        let pool_device = self.device.clone();
 
         for (i, layer) in self.layers.iter_mut().enumerate() {
             let mask = if layer.is_sliding {
@@ -982,14 +1065,34 @@ impl Model {
             } else {
                 full_mask.as_ref()
             };
-            let per_layer_input = per_layer_inputs.narrow(2, i, 1)?.squeeze(2)?;
+            let per_layer_input = self.ple.forward_layer(&inputs_embeds, i)?;
+            let is_sliding = layer.is_sliding;
             xs = layer.forward(&xs, &per_layer_input, mask)?;
+            if !is_sliding {
+                // Full-attention layers hold the largest transient
+                // buffers (scores/probs); drop them from the pool
+                // before the next layer allocates.
+                sync_metal_pool(&pool_device);
+            }
         }
 
         let xs = xs.apply(&self.norm)?;
         xs.apply(&self.embedding_projection)
     }
 }
+
+/// On Metal, wait for queued work and drop unused buffers from
+/// candle's Metal buffer pool (allocations are power-of-two rounded
+/// and retained until a synchronize, so without this the pool's
+/// high-water mark accumulates across phases of a long forward).
+/// No-op elsewhere.
+#[cfg(feature = "metal")]
+fn sync_metal_pool(device: &Device) {
+    let _ = device.synchronize();
+}
+
+#[cfg(not(feature = "metal"))]
+fn sync_metal_pool(_device: &Device) {}
 
 /// Documented context window of `google/embeddinggemma-2` (model card spec
 /// table). `max_length` is validated against it; RoPE tables are sized to
@@ -1355,8 +1458,13 @@ mod tests {
         };
         let ple = PLE::new(&cfg, vb).unwrap();
         let xs = Tensor::rand(0f32, 1.0, (2, 4, hidden), &dev).unwrap();
-        let per_layer = ple.forward(&xs).unwrap();
-        assert_eq!(per_layer.dims(), &[2, 4, num_layers, hidden]);
+        // One layer at a time (as `Model::forward` does): each layer's
+        // input is `[b, s, hidden]`, and the layers partition the
+        // projection weight's rows.
+        for layer_idx in [0, num_layers / 2, num_layers - 1] {
+            let per_layer = ple.forward_layer(&xs, layer_idx).unwrap();
+            assert_eq!(per_layer.dims(), &[2, 4, hidden]);
+        }
     }
 
     /// Regression test for the Phase 2 padding path: `Model::forward` with
