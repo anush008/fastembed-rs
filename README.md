@@ -47,6 +47,7 @@
 - [**jinaai/jina-embeddings-v2-base-en**](https://huggingface.co/jinaai/jina-embeddings-v2-base-en)
 - [**google/embeddinggemma-300m**](https://huggingface.co/google/embeddinggemma-300m)
 - [**nomic-ai/nomic-embed-text-v2-moe**](https://huggingface.co/nomic-ai/nomic-embed-text-v2-moe) - requires `nomic-v2-moe` feature (candle backend)
+- [**google/embeddinggemma-2**](https://huggingface.co/google/embeddinggemma-2) - requires `embeddinggemma-2` feature (candle backend)
 - [**Qwen/Qwen3-Embedding-0.6B**](https://huggingface.co/Qwen/Qwen3-Embedding-0.6B) - requires `qwen3` feature (candle backend)
 - [**Qwen/Qwen3-Embedding-4B**](https://huggingface.co/Qwen/Qwen3-Embedding-4B) - requires `qwen3` feature (candle backend)
 - [**Qwen/Qwen3-Embedding-8B**](https://huggingface.co/Qwen/Qwen3-Embedding-8B) - requires `qwen3` feature (candle backend)
@@ -389,6 +390,46 @@ println!("Dimensions: {}", embeddings[0].len());
 ```
 
 On Apple silicon, enable `metal` instead (it enables `bert-text`) and pass `&Device::new_metal(0)?`. On NVIDIA GPUs enable `cuda` and pass `&Device::new_cuda(0)?`. The Metal build runs attention through candle's fused SDPA kernel and fuses the projection bias, residual, LayerNorm and GELU epilogues. CUDA and CPU use plain tensor attention.
+
+### EmbeddingGemma 2
+
+[google/embeddinggemma-2](https://huggingface.co/google/embeddinggemma-2) is available behind the `embeddinggemma-2` feature flag (candle backend). `EmbeddingGemma2TextEmbedding` mean-pools the per-token projected states and returns L2-normalized 768-dim vectors.
+
+```toml
+[dependencies]
+fastembed = { version = "8", features = ["embeddinggemma-2"] }
+candle-core = "0.11"
+```
+
+```rust
+use candle_core::{DType, Device};
+use fastembed::EmbeddingGemma2TextEmbedding;
+
+let device = Device::Cpu;
+let model = EmbeddingGemma2TextEmbedding::from_hf(
+    "google/embeddinggemma-2",
+    &device,
+    DType::BF16, // float16 is not supported for this model
+    8192,        // max_length, 1..=8192
+)?;
+
+let embeddings = model.embed(&["Hello, world!", "I am a rust programmer now"])?;
+println!("Embeddings length: {}", embeddings.len());
+println!("Dimensions: {}", embeddings[0].len());
+```
+
+`max_length` must be in `1..=8192` (the documented context window). Float16 is rejected at load time: the model's activation range exceeds float16's dynamic range, so use BF16 (GPU) or F32.
+
+The model was trained with task prompts. `embed` embeds raw text (no prompt, matching the model's `default_prompt_name: null`); use `embed_with_prompt` to prepend a named prompt from the repo's `config_sentence_transformers.json` before tokenization, e.g. `"SearchQuery"` for queries and `"Document"` for documents:
+
+```rust
+let query = model.embed_with_prompt(&["What causes the northern lights?"], Some("SearchQuery"))?;
+let doc = model.embed_with_prompt(&["The northern lights are caused by charged particles from the sun."], Some("Document"))?;
+```
+
+An unknown prompt name is an error. Prompted embeddings are only reachable through this concrete type, not through any generic interface.
+
+On Apple silicon, enable `metal` instead (it enables `embeddinggemma-2`) and pass `&Device::new_metal(0)?`. On NVIDIA GPUs enable `cuda` and pass `&Device::new_cuda(0)?`. CUDA and CPU use plain eager attention.
 
 ### BGE-M3 Joint Embeddings
 

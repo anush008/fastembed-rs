@@ -202,3 +202,9 @@ pub use crate::models::bert_embedding::BertTextEmbedding;
 // For Nomic Embed Text v2 MoE (candle backend)
 #[cfg(feature = "nomic-v2-moe")]
 pub use crate::models::nomic_v2_moe::{NomicBertModel, NomicConfig, NomicV2MoeTextEmbedding};
+
+// For EmbeddingGemma 2 (candle backend)
+#[cfg(feature = "embeddinggemma-2")]
+pub use crate::models::embeddinggemma2::{
+    Config as EmbeddingGemma2Config, EmbeddingGemma2TextEmbedding,
+};

@@ -1,0 +1,1083 @@
+//! EmbeddingGemma 2 (`google/embeddinggemma-2`) text-tower inference implementation.
+//!
+//! Text-only port of the `EmbeddingGemma2Model` language tower (vision/audio towers
+//! are out of scope and their tensors are ignored). The architecture is a
+//! gemma4-generation bidirectional encoder with:
+//!
+//! - per-layer attention shapes (head_dim 256 default; layers 5/11/17/23 use
+//!   head_dim 512 with 1 KV head, from `per_layer_config`),
+//! - dual RoPE theta selected by `layer_types` (sliding theta=1e4, full theta=1e6),
+//! - Gemma3n-style per-layer embeddings (PLE): a projection-only variant that
+//!   derives the per-layer signal from the input embeddings alone,
+//! - four norms per layer, `gelu_pytorch_tanh` MLPs,
+//! - a final `embedding_projection` (hidden -> `embedding_dim`) owned by the
+//!   text tower, so the composite model needs no pooling-side head.
+//!
+//! Ported from HuggingFace transformers
+//! `models/embedding_gemma2/modeling_embedding_gemma2.py` (transformers 5.x),
+//! following the fork style of the other candle embedders in this crate.
+
+use std::collections::HashMap;
+use std::sync::Arc;
+
+use candle_core::{DType, Device, Error, Module, Result, Tensor, D};
+use candle_nn::{linear_b as linear, Activation, Linear, VarBuilder};
+use tokenizers::{Override, Tokenizer, TruncationParams};
+
+/// `[B, Hkv, S, D]` -> `[B, Hkv * groups, S, D]` by repeating each kv head
+/// contiguously. Local duplicate of the private helper in `qwen3.rs` /
+/// `qwen3_sdpa_bthd.rs`, so the `embeddinggemma-2` feature does not depend
+/// on `qwen3-text` for one function.
+fn repeat_kv(x: Tensor, groups: usize) -> Result<Tensor> {
+    if groups == 1 {
+        return Ok(x);
+    }
+    let (b, hkv, s, d) = x.dims4()?;
+    x.unsqueeze(2)?
+        .broadcast_as((b, hkv, groups, s, d))?
+        .reshape((b, hkv * groups, s, d))?
+        .contiguous()
+}
+
+/// Per-layer attention shape override: full-attention layers in EG2 use a
+/// wider head_dim (512) than the sliding-attention layers (256).
+#[derive(serde::Deserialize, Debug, Clone)]
+pub struct PerLayerConfig {
+    pub head_dim: usize,
+    pub num_key_value_heads: usize,
+}
+
+#[derive(serde::Deserialize, Debug, Clone)]
+pub struct RopeParams {
+    pub rope_theta: f64,
+}
+
+/// The EG2 text config. The checkpoint stores it nested under `text_config`
+/// in the top-level `config.json`; serde ignores the surrounding multimodal
+/// fields.
+#[derive(serde::Deserialize, Debug, Clone)]
+pub struct TextConfig {
+    pub attention_bias: bool,
+    pub head_dim: usize,
+    pub hidden_activation: Activation,
+    pub hidden_size: usize,
+    pub intermediate_size: usize,
+    pub num_attention_heads: usize,
+    pub num_hidden_layers: usize,
+    pub num_key_value_heads: usize,
+    pub rms_norm_eps: f64,
+    pub vocab_size: usize,
+    pub max_position_embeddings: usize,
+    pub sliding_window: usize,
+    pub layer_types: Vec<String>,
+    /// Keyed by zero-padded layer index strings ("05", "11", "17", "23").
+    #[serde(default)]
+    pub per_layer_config: HashMap<String, PerLayerConfig>,
+    /// Keyed by layer type ("full_attention" / "sliding_attention").
+    pub rope_parameters: HashMap<String, RopeParams>,
+    pub hidden_size_per_layer_input: usize,
+    pub embedding_dim: usize,
+}
+
+/// RoPE theta fallback for layer types missing from `rope_parameters` (the
+/// checkpoint ships both sliding- and full-attention entries, so this should
+/// not fire for `google/embeddinggemma-2`).
+const DEFAULT_ROPE_THETA: f64 = 10_000.0;
+
+impl TextConfig {
+    fn layer_override(&self, layer_idx: usize) -> (usize, usize) {
+        // Keys are zero-padded in the checkpoint config; accept unpadded too.
+        let padded = format!("{layer_idx:02}");
+        let plain = format!("{layer_idx}");
+        match self
+            .per_layer_config
+            .get(&padded)
+            .or_else(|| self.per_layer_config.get(&plain))
+        {
+            Some(cfg) => (cfg.head_dim, cfg.num_key_value_heads),
+            None => (self.head_dim, self.num_key_value_heads),
+        }
+    }
+
+    fn rope_theta_for(&self, layer_type: &str) -> f64 {
+        self.rope_parameters
+            .get(layer_type)
+            .map(|p| p.rope_theta)
+            .unwrap_or(DEFAULT_ROPE_THETA)
+    }
+}
+
+/// Top-level EG2 config; only `text_config` is consumed (text-only scope).
+#[derive(serde::Deserialize, Debug, Clone)]
+pub struct Config {
+    pub text_config: TextConfig,
+}
+
+impl Config {
+    pub fn text(&self) -> &TextConfig {
+        &self.text_config
+    }
+}
+
+/// Standard RMSNorm (no delta-weight `+1.0` convention, unlike HF Gemma3).
+/// `with_scale = false` reproduces transformers' scale-less norms (used for
+/// the value-state norm in EG2 attention).
+#[derive(Debug, Clone)]
+struct RmsNorm {
+    weight: Option<Tensor>,
+    eps: f64,
+}
+
+impl RmsNorm {
+    fn new(dim: usize, eps: f64, vb: VarBuilder) -> Result<Self> {
+        let weight = vb.get(dim, "weight")?;
+        Ok(Self {
+            weight: Some(weight),
+            eps,
+        })
+    }
+
+    fn unscaled(eps: f64) -> Self {
+        Self { weight: None, eps }
+    }
+}
+
+impl Module for RmsNorm {
+    fn forward(&self, x: &Tensor) -> Result<Tensor> {
+        let x_dtype = x.dtype();
+        // Upcast F16/BF16 to F32 for the norm, matching torch's RMSNorm
+        // (the transformers port this models follows). F16 is rejected at
+        // load time by the EG2 embedder, so the F16 arm here is defensive.
+        let internal_dtype = match x_dtype {
+            DType::F16 | DType::BF16 => DType::F32,
+            d => d,
+        };
+        let hidden_size = x.dim(D::Minus1)?;
+        let x = x.to_dtype(internal_dtype)?;
+        let norm_x = (x.sqr()?.sum_keepdim(D::Minus1)? / hidden_size as f64)?;
+        let x_normed = x.broadcast_div(&(norm_x + self.eps)?.sqrt()?)?;
+        match &self.weight {
+            Some(weight) => x_normed.to_dtype(x_dtype)?.broadcast_mul(weight),
+            None => x_normed.to_dtype(x_dtype),
+        }
+    }
+}
+
+/// Plain RoPE (no scaling) with an explicit table length, sized to the
+/// truncation length rather than `max_position_embeddings` (262144) to keep
+/// the sin/cos tables small.
+#[derive(Debug, Clone)]
+struct RotaryEmbedding {
+    sin: Tensor,
+    cos: Tensor,
+}
+
+impl RotaryEmbedding {
+    fn new(
+        dtype: DType,
+        rope_theta: f64,
+        dim: usize,
+        max_seq_len: usize,
+        dev: &Device,
+    ) -> Result<Self> {
+        let inv_freq: Vec<_> = (0..dim)
+            .step_by(2)
+            .map(|i| 1f32 / rope_theta.powf(i as f64 / dim as f64) as f32)
+            .collect();
+        let inv_freq_len = inv_freq.len();
+        let inv_freq = Tensor::from_vec(inv_freq, (1, inv_freq_len), dev)?.to_dtype(dtype)?;
+        let t = Tensor::arange(0u32, max_seq_len as u32, dev)?
+            .to_dtype(dtype)?
+            .reshape((max_seq_len, 1))?;
+        let freqs = t.matmul(&inv_freq)?;
+        Ok(Self {
+            sin: freqs.sin()?,
+            cos: freqs.cos()?,
+        })
+    }
+
+    fn apply_rotary_emb_qkv(
+        &self,
+        q: &Tensor,
+        k: &Tensor,
+        seqlen_offset: usize,
+    ) -> Result<(Tensor, Tensor)> {
+        let (_b_sz, _h, seq_len, _n_embd) = q.dims4()?;
+        let cos = self.cos.narrow(0, seqlen_offset, seq_len)?;
+        let sin = self.sin.narrow(0, seqlen_offset, seq_len)?;
+        let q_embed = candle_nn::rotary_emb::rope(&q.contiguous()?, &cos, &sin)?;
+        let k_embed = candle_nn::rotary_emb::rope(&k.contiguous()?, &cos, &sin)?;
+        Ok((q_embed, k_embed))
+    }
+}
+
+#[derive(Debug, Clone)]
+#[allow(clippy::upper_case_acronyms)]
+struct MLP {
+    gate_proj: Linear,
+    up_proj: Linear,
+    down_proj: Linear,
+    act_fn: Activation,
+}
+
+impl MLP {
+    fn new(cfg: &TextConfig, vb: VarBuilder) -> Result<Self> {
+        let hidden_sz = cfg.hidden_size;
+        let intermediate_sz = cfg.intermediate_size;
+        let gate_proj = linear(hidden_sz, intermediate_sz, false, vb.pp("gate_proj"))?;
+        let up_proj = linear(hidden_sz, intermediate_sz, false, vb.pp("up_proj"))?;
+        let down_proj = linear(intermediate_sz, hidden_sz, false, vb.pp("down_proj"))?;
+        Ok(Self {
+            gate_proj,
+            up_proj,
+            down_proj,
+            act_fn: cfg.hidden_activation,
+        })
+    }
+}
+
+impl Module for MLP {
+    fn forward(&self, xs: &Tensor) -> Result<Tensor> {
+        let lhs = xs.apply(&self.gate_proj)?.apply(&self.act_fn)?;
+        let rhs = xs.apply(&self.up_proj)?;
+        (lhs * rhs)?.apply(&self.down_proj)
+    }
+}
+
+#[derive(Debug, Clone)]
+struct Attention {
+    q_proj: Linear,
+    k_proj: Linear,
+    v_proj: Linear,
+    o_proj: Linear,
+    q_norm: RmsNorm,
+    k_norm: RmsNorm,
+    v_norm: RmsNorm,
+    num_heads: usize,
+    num_kv_heads: usize,
+    num_kv_groups: usize,
+    head_dim: usize,
+    rotary_emb: Arc<RotaryEmbedding>,
+}
+
+impl Attention {
+    #[allow(clippy::too_many_arguments)]
+    fn new(
+        rotary_emb: Arc<RotaryEmbedding>,
+        cfg: &TextConfig,
+        head_dim: usize,
+        num_kv_heads: usize,
+        vb: VarBuilder,
+    ) -> Result<Self> {
+        let hidden_sz = cfg.hidden_size;
+        let num_heads = cfg.num_attention_heads;
+        let num_kv_groups = num_heads / num_kv_heads;
+        let bias = cfg.attention_bias;
+        let q_proj = linear(hidden_sz, num_heads * head_dim, bias, vb.pp("q_proj"))?;
+        let k_proj = linear(hidden_sz, num_kv_heads * head_dim, bias, vb.pp("k_proj"))?;
+        let v_proj = linear(hidden_sz, num_kv_heads * head_dim, bias, vb.pp("v_proj"))?;
+        let o_proj = linear(num_heads * head_dim, hidden_sz, bias, vb.pp("o_proj"))?;
+        let q_norm = RmsNorm::new(head_dim, cfg.rms_norm_eps, vb.pp("q_norm"))?;
+        let k_norm = RmsNorm::new(head_dim, cfg.rms_norm_eps, vb.pp("k_norm"))?;
+        // v_norm is a scale-less RMSNorm (no weight tensor in the checkpoint).
+        let v_norm = RmsNorm::unscaled(cfg.rms_norm_eps);
+        Ok(Self {
+            q_proj,
+            k_proj,
+            v_proj,
+            o_proj,
+            q_norm,
+            k_norm,
+            v_norm,
+            num_heads,
+            num_kv_heads,
+            num_kv_groups,
+            head_dim,
+            rotary_emb,
+        })
+    }
+
+    fn forward(&self, xs: &Tensor, attention_mask: Option<&Tensor>) -> Result<Tensor> {
+        let (b_sz, q_len, _) = xs.dims3()?;
+
+        let query_states = self.q_proj.forward(xs)?;
+        let key_states = self.k_proj.forward(xs)?;
+        let value_states = self.v_proj.forward(xs)?;
+
+        let query_states = query_states
+            .reshape((b_sz, q_len, self.num_heads, self.head_dim))?
+            .transpose(1, 2)?;
+        let key_states = key_states
+            .reshape((b_sz, q_len, self.num_kv_heads, self.head_dim))?
+            .transpose(1, 2)?;
+        let value_states = value_states
+            .reshape((b_sz, q_len, self.num_kv_heads, self.head_dim))?
+            .transpose(1, 2)?;
+        let query_states = self.q_norm.forward(&query_states)?;
+        let key_states = self.k_norm.forward(&key_states)?;
+        let value_states = self.v_norm.forward(&value_states)?;
+
+        let (query_states, key_states) =
+            self.rotary_emb
+                .apply_rotary_emb_qkv(&query_states, &key_states, 0)?;
+
+        let key_states = repeat_kv(key_states, self.num_kv_groups)?.contiguous()?;
+        let value_states = repeat_kv(value_states, self.num_kv_groups)?.contiguous()?;
+
+        // EG2 attention uses a fixed scaling of 1.0 (q/k are pre-normalized),
+        // not head_dim**-0.5.
+        let attn_weights = query_states.matmul(&key_states.transpose(2, 3)?)?;
+
+        let attn_weights = match attention_mask {
+            None => attn_weights,
+            Some(mask) => attn_weights.broadcast_add(mask)?,
+        };
+        let attn_weights = candle_nn::ops::softmax_last_dim(&attn_weights)?;
+        let attn_output = attn_weights.matmul(&value_states)?;
+
+        attn_output
+            .transpose(1, 2)?
+            .reshape((b_sz, q_len, ()))?
+            .apply(&self.o_proj)
+    }
+}
+
+/// Projection-only PLE: derives the per-layer residual signal from the input
+/// embeddings alone (no token-identity lookup, no blending scale).
+///
+/// `per_layer_model_projection(inputs_embeds) * hidden_size**-0.5`, reshaped
+/// to `[b, s, num_layers, hidden_size_per_layer_input]`, then RMS-normed.
+#[derive(Debug, Clone)]
+#[allow(clippy::upper_case_acronyms)]
+struct PLE {
+    per_layer_model_projection: Linear,
+    per_layer_projection_norm: RmsNorm,
+    scale: f64,
+    num_layers: usize,
+    hidden_size_per_layer_input: usize,
+}
+
+impl PLE {
+    fn new(cfg: &TextConfig, vb: VarBuilder) -> Result<Self> {
+        let per_layer_model_projection = linear(
+            cfg.hidden_size,
+            cfg.num_hidden_layers * cfg.hidden_size_per_layer_input,
+            false,
+            vb.pp("per_layer_model_projection"),
+        )?;
+        let per_layer_projection_norm = RmsNorm::new(
+            cfg.hidden_size_per_layer_input,
+            cfg.rms_norm_eps,
+            vb.pp("per_layer_projection_norm"),
+        )?;
+        Ok(Self {
+            per_layer_model_projection,
+            per_layer_projection_norm,
+            scale: (cfg.hidden_size as f64).powf(-0.5),
+            num_layers: cfg.num_hidden_layers,
+            hidden_size_per_layer_input: cfg.hidden_size_per_layer_input,
+        })
+    }
+
+    /// Returns `[b, s, num_layers, hidden_size_per_layer_input]`.
+    fn forward(&self, inputs_embeds: &Tensor) -> Result<Tensor> {
+        let (_b, s, _h) = inputs_embeds.dims3()?;
+        let per_layer_projection =
+            (self.per_layer_model_projection.forward(inputs_embeds)? * self.scale)?;
+        let per_layer_projection = per_layer_projection.reshape((
+            _b,
+            s,
+            self.num_layers,
+            self.hidden_size_per_layer_input,
+        ))?;
+        self.per_layer_projection_norm
+            .forward(&per_layer_projection)
+    }
+}
+
+/// Third residual sub-block of a decoder layer (after attention and the MLP):
+/// `residual + post_norm(projection(gelu(gate(h)) * per_layer_input))`.
+#[derive(Debug, Clone)]
+struct PleBlock {
+    per_layer_input_gate: Linear,
+    per_layer_projection: Linear,
+    post_per_layer_input_norm: RmsNorm,
+    act_fn: Activation,
+}
+
+impl PleBlock {
+    fn new(cfg: &TextConfig, vb: VarBuilder) -> Result<Self> {
+        let per_layer_input_gate = linear(
+            cfg.hidden_size,
+            cfg.hidden_size_per_layer_input,
+            false,
+            vb.pp("per_layer_input_gate"),
+        )?;
+        let per_layer_projection = linear(
+            cfg.hidden_size_per_layer_input,
+            cfg.hidden_size,
+            false,
+            vb.pp("per_layer_projection"),
+        )?;
+        let post_per_layer_input_norm = RmsNorm::new(
+            cfg.hidden_size,
+            cfg.rms_norm_eps,
+            vb.pp("post_per_layer_input_norm"),
+        )?;
+        Ok(Self {
+            per_layer_input_gate,
+            per_layer_projection,
+            post_per_layer_input_norm,
+            act_fn: cfg.hidden_activation,
+        })
+    }
+
+    fn forward(&self, hidden_states: &Tensor, per_layer_input: &Tensor) -> Result<Tensor> {
+        let residual = hidden_states;
+        let mut xs = self.per_layer_input_gate.forward(hidden_states)?;
+        xs = xs.apply(&self.act_fn)?;
+        xs = xs.broadcast_mul(per_layer_input)?;
+        xs = self.per_layer_projection.forward(&xs)?;
+        xs = self.post_per_layer_input_norm.forward(&xs)?;
+        residual + xs
+    }
+}
+
+/// Named an encoder layer because attention is bidirectional (no KV cache).
+#[derive(Debug, Clone)]
+struct EncoderLayer {
+    self_attn: Attention,
+    mlp: MLP,
+    input_layernorm: RmsNorm,
+    post_attention_layernorm: RmsNorm,
+    pre_feedforward_layernorm: RmsNorm,
+    post_feedforward_layernorm: RmsNorm,
+    ple_block: PleBlock,
+    /// Per-layer residual scaling (buffer, shape `[1]`).
+    layer_scalar: Tensor,
+    is_sliding: bool,
+}
+
+impl EncoderLayer {
+    fn new(
+        rotary_emb: Arc<RotaryEmbedding>,
+        cfg: &TextConfig,
+        head_dim: usize,
+        num_kv_heads: usize,
+        is_sliding: bool,
+        vb: VarBuilder,
+    ) -> Result<Self> {
+        let self_attn =
+            Attention::new(rotary_emb, cfg, head_dim, num_kv_heads, vb.pp("self_attn"))?;
+        let mlp = MLP::new(cfg, vb.pp("mlp"))?;
+        let input_layernorm =
+            RmsNorm::new(cfg.hidden_size, cfg.rms_norm_eps, vb.pp("input_layernorm"))?;
+        let post_attention_layernorm = RmsNorm::new(
+            cfg.hidden_size,
+            cfg.rms_norm_eps,
+            vb.pp("post_attention_layernorm"),
+        )?;
+        let pre_feedforward_layernorm = RmsNorm::new(
+            cfg.hidden_size,
+            cfg.rms_norm_eps,
+            vb.pp("pre_feedforward_layernorm"),
+        )?;
+        let post_feedforward_layernorm = RmsNorm::new(
+            cfg.hidden_size,
+            cfg.rms_norm_eps,
+            vb.pp("post_feedforward_layernorm"),
+        )?;
+        let ple_block = PleBlock::new(cfg, vb.pp("ple_block"))?;
+        // layer_scalar is a buffer; default to ones if the checkpoint lacks it.
+        let layer_scalar = vb
+            .get(1, "layer_scalar")
+            .unwrap_or_else(|_| Tensor::ones((1,), vb.dtype(), vb.device()).unwrap());
+        Ok(Self {
+            self_attn,
+            mlp,
+            input_layernorm,
+            post_attention_layernorm,
+            pre_feedforward_layernorm,
+            post_feedforward_layernorm,
+            ple_block,
+            layer_scalar,
+            is_sliding,
+        })
+    }
+
+    fn forward(
+        &mut self,
+        xs: &Tensor,
+        per_layer_input: &Tensor,
+        attention_mask: Option<&Tensor>,
+    ) -> Result<Tensor> {
+        let residual = xs;
+        let xs = self.input_layernorm.forward(xs)?;
+        let xs = self.self_attn.forward(&xs, attention_mask)?;
+        let xs = xs.apply(&self.post_attention_layernorm)?;
+        let xs = (xs + residual)?;
+
+        let residual = &xs;
+        let xs = xs.apply(&self.pre_feedforward_layernorm)?;
+        let xs = xs.apply(&self.mlp)?;
+        let xs = xs.apply(&self.post_feedforward_layernorm)?;
+        let xs = (residual + xs)?;
+
+        let xs = self.ple_block.forward(&xs, per_layer_input)?;
+        xs.broadcast_mul(&self.layer_scalar)
+    }
+}
+
+#[derive(Debug, Clone)]
+pub struct Model {
+    embed_tokens: candle_nn::Embedding,
+    layers: Vec<EncoderLayer>,
+    norm: RmsNorm,
+    ple: PLE,
+    /// hidden -> embedding_dim projection owned by the text tower.
+    embedding_projection: Linear,
+    device: Device,
+    dtype: DType,
+    hidden_size: usize,
+    sliding_window: usize,
+}
+
+impl Model {
+    /// Hard cap on RoPE table length, the documented 8,192-token
+    /// context window (the config's max_position_embeddings is 262144;
+    /// a 262144-entry table would waste ~1 GB F32). Tables are sized to
+    /// the caller's resolved `max_length`, capped here: ~24 MiB F32
+    /// (12 MiB BF16) across the two tables at 8192 (sliding head_dim
+    /// 256, full-attention head_dim 512).
+    const MAX_ROPE_TABLE_LEN: usize = 8192;
+
+    /// `max_length` is the resolved tokenizer truncation cap (validated
+    /// to `1..=MAX_ROPE_TABLE_LEN` by the embedder), so no sequence can
+    /// exceed the tables sized here.
+    pub fn new(cfg: &Config, vb: VarBuilder, max_length: usize) -> Result<Self> {
+        let cfg = cfg.text();
+        let vb_lm = vb.pp("language_model");
+        let embed_tokens =
+            candle_nn::embedding(cfg.vocab_size, cfg.hidden_size, vb_lm.pp("embed_tokens"))?;
+
+        let ple = PLE::new(cfg, vb_lm.pp("ple"))?;
+
+        // Per-layer shapes and types, resolved before building RoPE tables so
+        // each table is sized to the head dim actually used by its layer type.
+        let layer_shapes: Vec<(String, usize, usize)> = (0..cfg.num_hidden_layers)
+            .map(|layer_idx| {
+                let layer_type = cfg
+                    .layer_types
+                    .get(layer_idx)
+                    .cloned()
+                    .unwrap_or_else(|| "sliding_attention".to_string());
+                let (head_dim, num_kv_heads) = cfg.layer_override(layer_idx);
+                (layer_type, head_dim, num_kv_heads)
+            })
+            .collect();
+
+        // Dual RoPE: one table per (layer type, head_dim) pair, sized to the
+        // head dim actually used by the layer. Keying by layer type alone
+        // would silently reuse the first head_dim seen for a type if a
+        // variant mixed head_dims within one type; for
+        // `google/embeddinggemma-2` sliding is always 256 and full is
+        // always 512, so this changes no behavior for that checkpoint.
+        let max_seq_len = max_length.min(Self::MAX_ROPE_TABLE_LEN);
+        let mut rotary_embs: HashMap<(String, usize), Arc<RotaryEmbedding>> = HashMap::new();
+        for (layer_type, head_dim, _num_kv_heads) in &layer_shapes {
+            if rotary_embs.contains_key(&(layer_type.clone(), *head_dim)) {
+                continue;
+            }
+            let theta = cfg.rope_theta_for(layer_type);
+            let emb = Arc::new(RotaryEmbedding::new(
+                vb.dtype(),
+                theta,
+                *head_dim,
+                max_seq_len,
+                vb.device(),
+            )?);
+            rotary_embs.insert((layer_type.clone(), *head_dim), emb);
+        }
+
+        let mut layers = Vec::with_capacity(cfg.num_hidden_layers);
+        let vb_l = vb_lm.pp("layers");
+        for (layer_idx, (layer_type, head_dim, num_kv_heads)) in
+            layer_shapes.into_iter().enumerate()
+        {
+            let is_sliding = layer_type == "sliding_attention";
+            let rotary_emb = rotary_embs
+                .get(&(layer_type.clone(), head_dim))
+                .cloned()
+                .ok_or_else(|| {
+                    candle_core::Error::Msg(format!("unknown layer type {layer_type}"))
+                })?;
+            let layer = EncoderLayer::new(
+                rotary_emb,
+                cfg,
+                head_dim,
+                num_kv_heads,
+                is_sliding,
+                vb_l.pp(layer_idx),
+            )?;
+            layers.push(layer)
+        }
+
+        let norm = RmsNorm::new(cfg.hidden_size, cfg.rms_norm_eps, vb_lm.pp("norm"))?;
+        let embedding_projection = linear(
+            cfg.hidden_size,
+            cfg.embedding_dim,
+            false,
+            vb_lm.pp("embedding_projection"),
+        )?;
+
+        Ok(Self {
+            embed_tokens,
+            layers,
+            norm,
+            ple,
+            embedding_projection,
+            device: vb.device().clone(),
+            dtype: vb.dtype(),
+            hidden_size: cfg.hidden_size,
+            sliding_window: cfg.sliding_window,
+        })
+    }
+
+    /// Builds an additive attention bias for EG2's bidirectional attention: a
+    /// token may attend to every non-padding token. Sliding-attention layers
+    /// are additionally restricted to a symmetric band `|i - j| <= window`.
+    ///
+    /// Note the window semantics: transformers masks when `|i - j| >
+    /// sliding_window`, i.e. the band is inclusive of both edges. Callers pass
+    /// `sliding_window + 1` as `window` because this helper masks at `>= window`.
+    fn bidirectional_mask(
+        &self,
+        attention_mask: Option<&Tensor>,
+        b_size: usize,
+        tgt_len: usize,
+        window: Option<usize>,
+    ) -> Result<Tensor> {
+        let real: Vec<Vec<bool>> = match attention_mask {
+            Some(am) => am
+                .to_vec2::<u32>()?
+                .into_iter()
+                .map(|row| row.into_iter().map(|v| v != 0).collect())
+                .collect(),
+            None => vec![vec![true; tgt_len]; b_size],
+        };
+        let mut data = Vec::with_capacity(b_size * tgt_len * tgt_len);
+        for row in real.iter().take(b_size) {
+            for i in 0..tgt_len {
+                for (j, &is_real) in row.iter().enumerate() {
+                    let out_of_band = match window {
+                        Some(w) => ((i as i64) - (j as i64)).unsigned_abs() as usize >= w,
+                        None => false,
+                    };
+                    let masked = !is_real || out_of_band;
+                    data.push(if masked { f32::NEG_INFINITY } else { 0.0 });
+                }
+            }
+        }
+        Tensor::from_vec(data, (b_size, 1, tgt_len, tgt_len), &self.device)?.to_dtype(self.dtype)
+    }
+
+    /// Forward pass. Returns the projected hidden states `[b, s, embedding_dim]`
+    /// (mean pooling + L2 normalization happen in the embedder).
+    pub fn forward(
+        &mut self,
+        input_ids: &Tensor,
+        attention_mask: Option<&Tensor>,
+    ) -> Result<Tensor> {
+        let (b_size, seq_len) = input_ids.dims2()?;
+        let (full_mask, sliding_mask) = if seq_len <= 1 {
+            (None, None)
+        } else {
+            (
+                Some(self.bidirectional_mask(attention_mask, b_size, seq_len, None)?),
+                Some(self.bidirectional_mask(
+                    attention_mask,
+                    b_size,
+                    seq_len,
+                    Some(self.sliding_window + 1),
+                )?),
+            )
+        };
+        let xs = self.embed_tokens.forward(input_ids)?;
+        // EG2 scales token embeddings by sqrt(hidden_size).
+        let mut xs = (xs * (self.hidden_size as f64).sqrt())?;
+
+        let per_layer_inputs = self.ple.forward(&xs)?;
+
+        for (i, layer) in self.layers.iter_mut().enumerate() {
+            let mask = if layer.is_sliding {
+                sliding_mask.as_ref()
+            } else {
+                full_mask.as_ref()
+            };
+            let per_layer_input = per_layer_inputs.narrow(2, i, 1)?.squeeze(2)?;
+            xs = layer.forward(&xs, &per_layer_input, mask)?;
+        }
+
+        let xs = xs.apply(&self.norm)?;
+        xs.apply(&self.embedding_projection)
+    }
+}
+
+/// Documented context window of `google/embeddinggemma-2` (model card spec
+/// table). `max_length` is validated against it; RoPE tables are sized to
+/// the resolved `max_length`, capped at `Model::MAX_ROPE_TABLE_LEN`.
+const CONTEXT_WINDOW: usize = 8192;
+
+fn map_err<E: std::fmt::Display>(err: E) -> candle_core::Error {
+    candle_core::Error::Msg(err.to_string())
+}
+
+/// A task-prompt embedding model on the candle backend: the EmbeddingGemma 2
+/// text tower, loaded from a Hugging Face repo.
+///
+/// `embed` embeds raw text (the model's sentence-transformers default,
+/// `default_prompt_name: null`). Task prompts — the named prefixes shipped
+/// in the repo's `config_sentence_transformers.json`, e.g. `"SearchQuery"`
+/// or `"Document"` — are available through `embed_with_prompt` only.
+///
+/// Prompted embeddings are reachable only on this concrete type, not
+/// through any generic interface (fastembed candle embedders are
+/// standalone structs with no shared trait).
+///
+/// Float16 is rejected at load time: the model's activation range exceeds
+/// float16's dynamic range, producing NaN or silently degraded
+/// embeddings. Use BF16 or F32 instead.
+///
+/// Embeddings are the masked mean of the per-token projected states,
+/// L2-normalized, so each vector has unit length.
+pub struct EmbeddingGemma2TextEmbedding {
+    /// `Model::forward` takes `&mut self` while `embed` takes `&self`.
+    model: std::sync::RwLock<Model>,
+    cfg: Config,
+    tokenizer: Tokenizer,
+    device: Device,
+    max_length: usize,
+    truncation: TruncationParams,
+    batch_size: usize,
+    pad_id: u32,
+    /// Task prompt map from `config_sentence_transformers.json` (empty if the
+    /// repo does not ship one).
+    prompts: HashMap<String, String>,
+}
+
+impl EmbeddingGemma2TextEmbedding {
+    /// Load the EmbeddingGemma 2 checkpoint (`config.json`, `tokenizer.json`,
+    /// safetensors) from a Hugging Face repo. `dtype` applies to the weights.
+    /// `max_length` must be in `1..=8192` (the documented context window) and
+    /// sizes the RoPE tables and truncation.
+    pub fn from_hf(
+        repo_id: &str,
+        device: &Device,
+        dtype: DType,
+        max_length: usize,
+    ) -> Result<Self> {
+        if dtype == DType::F16 {
+            return Err(Error::Msg(
+                "EmbeddingGemma 2 does not support float16: activations exceed float16's \
+                 dynamic range, producing NaN or silently degraded embeddings. \
+                 Use BF16 or F32 instead."
+                    .into(),
+            ));
+        }
+        if !(1..=CONTEXT_WINDOW).contains(&max_length) {
+            return Err(Error::Msg(format!(
+                "EmbeddingGemma 2 max_length must be 1..={CONTEXT_WINDOW} (the model \
+                 card's documented context window), got {max_length}"
+            )));
+        }
+
+        let repo =
+            crate::common::pull_from_hf(repo_id.to_string(), crate::get_cache_dir().into(), true)
+                .map_err(map_err)?;
+        let cfg_path = repo.get("config.json").map_err(map_err)?;
+        let cfg_bytes = std::fs::read(&cfg_path).map_err(map_err)?;
+        let cfg: Config = serde_json::from_slice(&cfg_bytes).map_err(map_err)?;
+
+        let weight_files = crate::common::safetensors_weight_files(&repo)
+            .map_err(|e| candle_core::Error::Msg(crate::common::error_with_cause(e)))?;
+        // The checkpoint bundles vision/audio towers alongside the text
+        // tower; mmap is lazy and `VarBuilder` has no key-filtering API, so
+        // load everything and simply never touch the tower tensors.
+        let vb = unsafe { VarBuilder::from_mmaped_safetensors(&weight_files, dtype, device)? };
+        let model = Model::new(&cfg, vb, max_length)?;
+
+        let tok_path = repo.get("tokenizer.json").map_err(map_err)?;
+        let tokenizer = tokenizers::from_file(&tok_path).map_err(map_err)?;
+        let truncation = crate::common::truncation_to(&tokenizer, max_length).map_err(map_err)?;
+        let pad_id = tokenizer.token_to_id("<pad>").unwrap_or(0);
+
+        Ok(Self {
+            model: std::sync::RwLock::new(model),
+            cfg,
+            tokenizer,
+            device: device.clone(),
+            max_length,
+            truncation,
+            batch_size: 32,
+            pad_id,
+            prompts: Self::load_prompts(&repo, repo_id)?,
+        })
+    }
+
+    /// Load the sentence-transformers task prompt map. A download failure is
+    /// warned about and yields an empty map (prompts unavailable); a
+    /// read/parse failure is an error. A missing `prompts` key is an empty
+    /// map.
+    fn load_prompts(
+        repo: &crate::common::HubRepo,
+        repo_id: &str,
+    ) -> Result<HashMap<String, String>> {
+        let path = match repo.get("config_sentence_transformers.json") {
+            Ok(path) => path,
+            Err(err) => {
+                eprintln!(
+                    "failed to download config_sentence_transformers.json for {repo_id}; \
+                     task prompts will be unavailable: {err}"
+                );
+                return Ok(HashMap::new());
+            }
+        };
+        let json: serde_json::Value =
+            serde_json::from_slice(&std::fs::read(&path).map_err(map_err)?).map_err(map_err)?;
+        let mut prompts = HashMap::new();
+        if let Some(map) = json.get("prompts").and_then(|p| p.as_object()) {
+            for (name, prefix) in map {
+                if let Some(prefix) = prefix.as_str() {
+                    prompts.insert(name.clone(), prefix.to_string());
+                }
+            }
+        }
+        Ok(prompts)
+    }
+
+    /// Texts embedded per forward pass (padded to the batch's longest row).
+    pub fn with_batch_size(mut self, batch_size: usize) -> Self {
+        self.batch_size = batch_size.max(1);
+        self
+    }
+
+    pub fn config(&self) -> &Config {
+        &self.cfg
+    }
+
+    pub fn device(&self) -> &Device {
+        &self.device
+    }
+
+    pub fn max_length(&self) -> usize {
+        self.max_length
+    }
+
+    /// Embed texts in order, returning unit-norm vectors of `embedding_dim`
+    /// floats. No task prompt is applied.
+    pub fn embed<S: AsRef<str>>(&self, texts: &[S]) -> Result<Vec<Vec<f32>>> {
+        self.embed_with_prompt(texts, None)
+    }
+
+    /// Embed texts with an optional task prompt, keyed by name in the repo's
+    /// `config_sentence_transformers.json` prompt map (e.g. `"SearchQuery"`
+    /// or `"Document"`). The prompt prefix is prepended to every text before
+    /// tokenization, matching sentence-transformers' `prompt_name` behavior.
+    /// An unknown prompt name is an error. `None` embeds raw text.
+    pub fn embed_with_prompt<S: AsRef<str>>(
+        &self,
+        texts: &[S],
+        prompt_name: Option<&str>,
+    ) -> Result<Vec<Vec<f32>>> {
+        let prefix = match prompt_name {
+            Some(name) => self
+                .prompts
+                .get(name)
+                .ok_or_else(|| Error::Msg(format!("unknown prompt name '{name}'")))?
+                .clone(),
+            None => String::new(),
+        };
+        if prefix.is_empty() {
+            return self.embed_inner(texts);
+        }
+        let prefixed: Vec<String> = texts
+            .iter()
+            .map(|t| format!("{}{}", prefix, t.as_ref()))
+            .collect();
+        let refs: Vec<&str> = prefixed.iter().map(String::as_str).collect();
+        self.embed_inner(&refs)
+    }
+
+    fn embed_inner<S: AsRef<str>>(&self, texts: &[S]) -> Result<Vec<Vec<f32>>> {
+        let inputs: Vec<&str> = texts.iter().map(AsRef::as_ref).collect();
+        // Padding is handled manually below, so the tokenizer's own padding is off.
+        let options =
+            crate::common::encode_options(Override::Off, Override::With(self.truncation.clone()));
+        let encodings = self
+            .tokenizer
+            .encode(inputs, &options)
+            .wait()
+            .map_err(map_err)?;
+        let mut order: Vec<usize> = (0..encodings.len()).collect();
+        order.sort_by_key(|&i| encodings[i].ids().len());
+        let mut out: Vec<Vec<f32>> = vec![Vec::new(); encodings.len()];
+        for chunk in order.chunks(self.batch_size) {
+            let seq = chunk
+                .iter()
+                .map(|&i| encodings[i].ids().len())
+                .max()
+                .unwrap_or(0);
+            if seq == 0 {
+                continue;
+            }
+            let batch = chunk.len();
+            let mut ids = Vec::with_capacity(batch * seq);
+            let mut mask = Vec::with_capacity(batch * seq);
+            for &i in chunk {
+                let e = &encodings[i];
+                let n = e.ids().len();
+                // Left padding: the goldens this port is validated against
+                // were generated with it. The bidirectional mask and masked
+                // pooling make right padding equivalent in principle, but
+                // that equivalence is unvalidated.
+                ids.extend(std::iter::repeat_n(self.pad_id, seq - n));
+                ids.extend_from_slice(e.ids());
+                mask.extend(std::iter::repeat_n(0u32, seq - n));
+                mask.extend(std::iter::repeat_n(1u32, n));
+            }
+            let input_ids = Tensor::from_vec(ids, (batch, seq), &self.device)?;
+            let attention_mask = Tensor::from_vec(mask, (batch, seq), &self.device)?;
+            let hidden = self
+                .model
+                .write()
+                .unwrap()
+                .forward(&input_ids, Some(&attention_mask))?
+                .to_dtype(DType::F32)?;
+            let pooled = masked_mean_pool(&hidden, &attention_mask)?;
+            let norm = pooled.sqr()?.sum_keepdim(D::Minus1)?.sqrt()?;
+            for (row, &i) in pooled
+                .broadcast_div(&norm)?
+                .to_vec2::<f32>()?
+                .iter()
+                .zip(chunk)
+            {
+                out[i] = row.clone();
+            }
+        }
+        Ok(out)
+    }
+}
+
+/// Masked mean over the sequence dim of a `[b, s, d]` hidden tensor with a
+/// `[b, s]` attention mask (1 = real token). Every row keeps at least one
+/// real token (the special tokens), so the count is never zero.
+fn masked_mean_pool(hidden: &Tensor, attention_mask: &Tensor) -> Result<Tensor> {
+    let mask = attention_mask.to_dtype(DType::F32)?.unsqueeze(D::Minus1)?;
+    let sums = hidden.broadcast_mul(&mask)?.sum(1)?;
+    let counts = mask.sum(1)?.squeeze(D::Minus1)?;
+    sums.broadcast_div(&counts.unsqueeze(1)?)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Loader smoke test: loads the real checkpoint once and forwards a
+    /// left-padded 2-sequence batch through `embed`, asserting the shape
+    /// and finite, unit-norm values. Also pins the V7 truncation-strategy
+    /// assumption: `common::truncation_to` must yield `LongestFirst` under
+    /// tokenizers 1.0.
+    #[cfg(feature = "hf-hub")]
+    #[test]
+    fn test_embeddinggemma2_loader_smoke() {
+        let embedder = EmbeddingGemma2TextEmbedding::from_hf(
+            "google/embeddinggemma-2",
+            &Device::Cpu,
+            DType::F32,
+            8192,
+        )
+        .expect("failed to load google/embeddinggemma-2");
+        assert_eq!(
+            embedder.truncation.strategy,
+            tokenizers::TruncationStrategy::LongestFirst
+        );
+        let embeddings = embedder
+            .embed(&["Hello, world!", "I am a rust programmer now"])
+            .unwrap();
+        assert_eq!(embeddings.len(), 2);
+        for emb in &embeddings {
+            assert_eq!(emb.len(), 768);
+            let norm: f32 = emb.iter().map(|v| v * v).sum::<f32>().sqrt();
+            assert!(emb.iter().all(|v| v.is_finite()));
+            assert!((norm - 1.0).abs() < 1e-5, "norm {norm}");
+        }
+    }
+
+    /// The dual-RoPE tables (theta=1e4 sliding vs theta=1e6 full) must
+    /// differ. Behavioral proxies don't actually exercise dual-theta RoPE;
+    /// the golden embedding tests are the real coverage.
+    #[test]
+    fn test_embeddinggemma2_dual_rope_tables_differ() {
+        let dev = Device::Cpu;
+        let sliding = RotaryEmbedding::new(DType::F32, 10_000.0, 256, 64, &dev).unwrap();
+        let full = RotaryEmbedding::new(DType::F32, 1_000_000.0, 256, 64, &dev).unwrap();
+        let sliding_cos = sliding.cos.to_vec2::<f32>().unwrap();
+        let full_cos = full.cos.to_vec2::<f32>().unwrap();
+        assert_ne!(sliding_cos, full_cos);
+    }
+
+    // EG2 architecture constants from config.json (`text_config`), used by
+    // the PLE shape test below.
+    const HIDDEN_SIZE: usize = 512; // == hidden_size_per_layer_input
+    const INTERMEDIATE_SIZE: usize = 2048;
+    const NUM_ATTENTION_HEADS: usize = 4;
+    const NUM_KV_HEADS: usize = 2;
+    const NUM_LAYERS: usize = 24;
+    const HEAD_DIM: usize = 256;
+    const RMS_NORM_EPS: f64 = 1e-6;
+    const VOCAB_SIZE: usize = 262_144; // max_position_embeddings is the same
+    const SLIDING_WINDOW: usize = 512;
+    const EMBEDDING_DIM: usize = 768;
+
+    /// PLE per-layer inputs have shape `[b, s, num_layers, hidden_per_layer]`
+    /// (here `[2, 4, 24, 512]` with random weights).
+    #[test]
+    fn test_embeddinggemma2_ple_shape() {
+        let dev = Device::Cpu;
+        let hidden = HIDDEN_SIZE;
+        let num_layers = NUM_LAYERS;
+        let mut tensors = std::collections::HashMap::new();
+        tensors.insert(
+            "per_layer_model_projection.weight".to_string(),
+            Tensor::rand(0f32, 1e-2, (num_layers * hidden, hidden), &dev).unwrap(),
+        );
+        tensors.insert(
+            "per_layer_projection_norm.weight".to_string(),
+            Tensor::ones(hidden, DType::F32, &dev).unwrap(),
+        );
+        let vb = VarBuilder::from_tensors(tensors, DType::F32, &dev);
+        let cfg = TextConfig {
+            attention_bias: false,
+            head_dim: HEAD_DIM,
+            hidden_activation: candle_nn::Activation::GeluPytorchTanh,
+            hidden_size: hidden,
+            intermediate_size: INTERMEDIATE_SIZE,
+            num_attention_heads: NUM_ATTENTION_HEADS,
+            num_hidden_layers: num_layers,
+            num_key_value_heads: NUM_KV_HEADS,
+            rms_norm_eps: RMS_NORM_EPS,
+            vocab_size: VOCAB_SIZE,
+            max_position_embeddings: VOCAB_SIZE,
+            sliding_window: SLIDING_WINDOW,
+            layer_types: vec!["sliding_attention".to_string(); num_layers],
+            per_layer_config: Default::default(),
+            rope_parameters: Default::default(),
+            hidden_size_per_layer_input: hidden,
+            embedding_dim: EMBEDDING_DIM,
+        };
+        let ple = PLE::new(&cfg, vb).unwrap();
+        let xs = Tensor::rand(0f32, 1.0, (2, 4, hidden), &dev).unwrap();
+        let per_layer = ple.forward(&xs).unwrap();
+        assert_eq!(per_layer.dims(), &[2, 4, num_layers, hidden]);
+    }
+}

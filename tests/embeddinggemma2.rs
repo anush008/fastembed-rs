@@ -1,0 +1,378 @@
+#![cfg(all(feature = "hf-hub", feature = "embeddinggemma-2"))]
+#![allow(clippy::excessive_precision)]
+
+#[cfg(feature = "metal")]
+use candle_core::backend::BackendDevice;
+use candle_core::{DType, Device};
+use fastembed::EmbeddingGemma2TextEmbedding;
+
+const REPO: &str = "google/embeddinggemma-2";
+const TOL: f32 = 1e-5;
+
+/// Held around every model download in this file. The tests run in parallel and several fetch
+/// the same repo; hf-hub 0.5 waits only about 5 seconds for another download's file lock and
+/// then fails with `LockAcquisition`, so on a cold cache all but the first would fail.
+static HF_DOWNLOAD: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+/// `f` with the download lock held. A test that panicked while holding it leaves nothing half
+/// done that the next load could see, so a poisoned lock is taken as it is.
+fn one_download_at_a_time<T>(f: impl FnOnce() -> T) -> T {
+    let _guard = HF_DOWNLOAD
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    f()
+}
+
+fn load(device: &Device, dtype: DType, max_length: usize) -> EmbeddingGemma2TextEmbedding {
+    one_download_at_a_time(|| {
+        EmbeddingGemma2TextEmbedding::from_hf(REPO, device, dtype, max_length)
+    })
+    .expect("failed to load google/embeddinggemma-2")
+}
+
+fn cpu_f32(max_length: usize) -> EmbeddingGemma2TextEmbedding {
+    load(&Device::Cpu, DType::F32, max_length)
+}
+
+#[cfg(feature = "metal")]
+fn gpu_device() -> Device {
+    Device::Metal(candle_core::MetalDevice::new(0).expect("Metal device 0"))
+}
+
+#[cfg(all(feature = "cuda", not(feature = "metal")))]
+fn gpu_device() -> Device {
+    Device::Cuda(0)
+}
+
+// The GPU-gated tests are `ignore`d without a GPU feature, but still compile.
+#[cfg(not(any(feature = "metal", feature = "cuda")))]
+fn gpu_device() -> Device {
+    Device::Cpu
+}
+
+fn assert_unit_norm_finite(v: &[f32]) {
+    assert_eq!(v.len(), 768);
+    assert!(v.iter().all(|x| x.is_finite()));
+    let norm: f32 = v.iter().map(|x| x * x).sum::<f32>().sqrt();
+    assert!((norm - 1.0).abs() < 1e-5, "norm {norm}");
+}
+
+fn assert_first_components(v: &[f32], reference: &[f32]) {
+    assert!(v[0..reference.len()]
+        .iter()
+        .zip(reference.iter())
+        .all(|(a, b)| (a - b).abs() < TOL));
+}
+
+/// Golden text embeddings vs the sentence-transformers fp32 reference
+/// (transformers 5.27.1, CPU). Checkpoint is BF16, so the reference was
+/// computed in fp32; observed delta is ~6e-8, tolerance 1e-5 leaves >100x
+/// headroom.
+#[test]
+fn test_embeddinggemma2_embed() {
+    let embedder = cpu_f32(8192);
+    let embeddings = embedder
+        .embed(&["Hello, world!", "I am a rust programmer now"])
+        .unwrap();
+
+    assert_eq!(embeddings.len(), 2);
+    assert_first_components(
+        &embeddings[0],
+        &[
+            -0.05569728,
+            0.03202830,
+            0.05533467,
+            -0.03140564,
+            -0.04464034,
+            0.03554319,
+        ],
+    );
+    assert_first_components(
+        &embeddings[1],
+        &[
+            -0.00905388,
+            0.01007264,
+            0.05969898,
+            0.00844468,
+            -0.00236878,
+            0.01198262,
+        ],
+    );
+}
+
+/// Prompted embeddings. Sentence-transformers reference similarity for
+/// this (SearchQuery, Document) pair is 0.8707.
+#[test]
+fn test_embeddinggemma2_embed_with_prompts() {
+    let embedder = cpu_f32(8192);
+    let query = embedder
+        .embed_with_prompt(&["What causes the northern lights?"], Some("SearchQuery"))
+        .unwrap();
+    let doc = embedder
+        .embed_with_prompt(
+            &["The northern lights are caused by charged particles from the sun."],
+            Some("Document"),
+        )
+        .unwrap();
+
+    let cosine: f32 = query[0].iter().zip(&doc[0]).map(|(a, b)| a * b).sum();
+    println!("prompted cosine: {cosine}");
+    assert!(cosine > 0.5);
+    assert!((cosine - 0.8707).abs() < 0.01);
+}
+
+/// Batch invariance — a single string's embedding must equal its row in a
+/// left-padded batch (validates padding mask + masked pooling).
+#[test]
+fn test_embeddinggemma2_batch_invariance() {
+    let embedder = cpu_f32(8192);
+    let single = embedder.embed(&["Hello, world!"]).unwrap();
+    let batched = embedder
+        .embed(&["I am a rust programmer now", "Hello, world!"])
+        .unwrap();
+
+    let max_diff = single[0]
+        .iter()
+        .zip(&batched[1])
+        .map(|(x, y)| (x - y).abs())
+        .fold(0.0f32, f32::max);
+    println!("batch invariance max diff: {max_diff}");
+    assert!(max_diff < TOL);
+}
+
+/// Deterministic 672-token passage (20 units of the base sentence, 3189
+/// chars) — byte-identical to the Python reference recipe used for the
+/// goldens. Shared by the long-input tests.
+fn long_passage() -> String {
+    let base = "The quick brown fox jumps over the lazy dog near the river bank on a bright summer morning.";
+    (0..20)
+        .map(|i| {
+            format!("{base} Sentence number {i} adds more context about the river and its banks.")
+        })
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+/// Long-input golden: 672 tokens cross the 512-token sliding-attention
+/// band (|i-j| <= 512) many times. Parity vs the fp32 reference: max abs
+/// diff ~2.3e-7 (no off-by-one at the 512/513 boundary). Reference:
+/// transformers 5.27.1 fp32 CPU, mean-pool + L2.
+#[test]
+fn test_embeddinggemma2_long_input() {
+    let embedder = cpu_f32(8192);
+    let passage = long_passage();
+    assert_eq!(passage.len(), 3189); // 672 tokens (verified vs reference tokenizer)
+
+    let embeddings = embedder.embed(&[passage.as_str()]).unwrap();
+    assert_eq!(embeddings.len(), 1);
+    assert_unit_norm_finite(&embeddings[0]);
+    assert_first_components(
+        &embeddings[0],
+        &[
+            -0.012263985,
+            0.004016365,
+            -0.021138510,
+            -0.003327390,
+            0.028995831,
+            0.009703708,
+        ],
+    );
+}
+
+/// Batch invariance at long length: the 672-token passage embedded alone
+/// must equal its row in a left-padded batch with a short text
+/// (padding mask + sliding-window band interaction).
+#[cfg_attr(
+    not(any(feature = "metal", feature = "cuda")),
+    ignore = "CPU-prohibitive; run with --features metal/cuda or --ignored"
+)]
+#[test]
+fn test_embeddinggemma2_long_batch_invariance() {
+    let embedder = load(&gpu_device(), DType::F32, 8192);
+    let passage = long_passage();
+
+    let single = embedder.embed(&[passage.as_str()]).unwrap();
+    let batched = embedder
+        .embed(&["I am a rust programmer now", passage.as_str()])
+        .unwrap();
+
+    let max_diff = single[0]
+        .iter()
+        .zip(&batched[1])
+        .map(|(x, y)| (x - y).abs())
+        .fold(0.0f32, f32::max);
+    println!("long batch invariance max diff: {max_diff}");
+    assert!(max_diff < TOL);
+}
+
+/// Deterministic 2032-token passage (60 units, 9589 chars) — same base
+/// sentence as `long_passage`, extended past the old 1024 truncation cap.
+fn long_context_passage() -> String {
+    let base = "The quick brown fox jumps over the lazy dog near the river bank on a bright summer morning.";
+    (0..60)
+        .map(|i| {
+            format!("{base} Sentence number {i} adds more context about the river and its banks.")
+        })
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+/// Long-context golden: a 2032-token passage exercising the full
+/// documented context path end to end (RoPE tables at 8192, sliding band
+/// crossed 4x) — well past the 1024-token truncation an earlier default
+/// used, which would have silently clipped it. Reference: transformers
+/// 5.27.1 fp32 CPU, mean-pool + L2.
+#[cfg_attr(
+    not(any(feature = "metal", feature = "cuda")),
+    ignore = "CPU-prohibitive; run with --features metal/cuda or --ignored"
+)]
+#[test]
+fn test_embeddinggemma2_long_context() {
+    let embedder = load(&gpu_device(), DType::F32, 8192);
+    let passage = long_context_passage();
+    assert_eq!(passage.len(), 9589); // 2032 tokens (verified vs reference tokenizer)
+
+    let embeddings = embedder.embed(&[passage.as_str()]).unwrap();
+    assert_eq!(embeddings.len(), 1);
+    assert_unit_norm_finite(&embeddings[0]);
+    assert_first_components(
+        &embeddings[0],
+        &[
+            -0.0073303, -0.0049475, -0.0277229, -0.0103680, 0.0314820, 0.0066110,
+        ],
+    );
+}
+
+/// Batch invariance across the old 1024 cap: the 2032-token passage alone
+/// must equal its row in a left-padded batch with the 672-token passage.
+#[cfg_attr(
+    not(any(feature = "metal", feature = "cuda")),
+    ignore = "CPU-prohibitive; run with --features metal/cuda or --ignored"
+)]
+#[test]
+fn test_embeddinggemma2_long_context_batch_invariance() {
+    let embedder = load(&gpu_device(), DType::F32, 8192);
+    let short = long_passage();
+    let long = long_context_passage();
+
+    let single = embedder.embed(&[long.as_str()]).unwrap();
+    let batched = embedder.embed(&[short.as_str(), long.as_str()]).unwrap();
+
+    let max_diff = single[0]
+        .iter()
+        .zip(&batched[1])
+        .map(|(x, y)| (x - y).abs())
+        .fold(0.0f32, f32::max);
+    println!("long-context batch invariance max diff: {max_diff}");
+    assert!(max_diff < TOL);
+}
+
+/// max_length configuration: explicit values are honored, a small value
+/// still embeds (and truncates), and out-of-range values are rejected
+/// before any download.
+#[test]
+fn test_embeddinggemma2_max_length_configurable() {
+    let embedder = cpu_f32(1024);
+    assert_eq!(embedder.max_length(), 1024);
+    let embeddings = embedder.embed(&["Hello, world!"]).unwrap();
+    assert_unit_norm_finite(&embeddings[0]);
+
+    // Small max_length exercises dynamically-sized RoPE tables.
+    let embedder = cpu_f32(64);
+    assert_eq!(embedder.max_length(), 64);
+    let passage = long_passage();
+    let embeddings = embedder.embed(&[passage.as_str()]).unwrap();
+    assert_unit_norm_finite(&embeddings[0]);
+
+    for bad in [0, 8193] {
+        let err = EmbeddingGemma2TextEmbedding::from_hf(REPO, &Device::Cpu, DType::F32, bad)
+            .err()
+            .unwrap_or_else(|| panic!("max_length {bad} must be rejected"));
+        assert!(err.to_string().contains("8192"), "unexpected error: {err}");
+    }
+}
+
+/// Model card: float16 is unsafe for EG2 (activations exceed its dynamic
+/// range -> NaN or silent degradation, no error raised). The loader must
+/// reject F16 instead of producing garbage.
+#[test]
+fn test_embeddinggemma2_rejects_f16() {
+    let err = EmbeddingGemma2TextEmbedding::from_hf(REPO, &Device::Cpu, DType::F16, 8192)
+        .err()
+        .expect("F16 should be rejected at load time");
+    assert!(
+        err.to_string().contains("float16"),
+        "unexpected error: {err}"
+    );
+}
+
+/// Per-layer attention shapes (layers 5/11/17/23 use head_dim 512 with
+/// 1 KV head). A wrong-shape load fails loudly anyway; this documents
+/// intent by running a mixed-length batch through the full stack.
+#[test]
+fn test_embeddinggemma2_per_layer_shapes() {
+    let embedder = cpu_f32(8192);
+    let embeddings = embedder
+        .embed(&[
+            "short",
+            "a much longer sequence with many more tokens in it than the others",
+        ])
+        .unwrap();
+    for emb in &embeddings {
+        assert_unit_norm_finite(emb);
+    }
+}
+
+/// Edge inputs: an empty batch embeds to an empty vec, and an empty
+/// string embeds to a finite, unit-norm vector (special-token-only
+/// encoding).
+#[test]
+fn test_embeddinggemma2_edge_inputs() {
+    let embedder = cpu_f32(8192);
+    assert!(embedder.embed::<&str>(&[]).unwrap().is_empty());
+    let embeddings = embedder.embed(&[""]).unwrap();
+    assert_eq!(embeddings.len(), 1);
+    assert_unit_norm_finite(&embeddings[0]);
+}
+
+/// Unknown prompt names are an error, not a silent raw embedding.
+#[test]
+fn test_embeddinggemma2_unknown_prompt() {
+    let embedder = cpu_f32(8192);
+    // No `expect_err`: the embedder is not `Debug`, so the `Ok` arm cannot be printed.
+    let err = match embedder.embed_with_prompt(&["Hello, world!"], Some("NotAPrompt")) {
+        Ok(_) => panic!("unknown prompt should be rejected"),
+        Err(err) => err,
+    };
+    assert!(
+        err.to_string().contains("unknown prompt name"),
+        "unexpected error: {err}"
+    );
+}
+
+/// BF16 (GPU) vs F32 agreement on the short golden pair: pins the known
+/// structural precision divergence — torch upcasts the attention softmax
+/// to fp32, while candle's `softmax_last_dim` runs in the model dtype
+/// (BF16). The Rust `RmsNorm` already upcasts internally (matching
+/// torch), so softmax is the only structural divergence beyond
+/// reduction-order noise.
+#[cfg_attr(
+    not(any(feature = "metal", feature = "cuda")),
+    ignore = "GPU-only; run with --features metal/cuda or --ignored"
+)]
+#[test]
+fn test_embeddinggemma2_bf16_agreement() {
+    let device = gpu_device();
+    let f32_model = load(&device, DType::F32, 8192);
+    let bf16_model = load(&device, DType::BF16, 8192);
+
+    let texts = ["Hello, world!", "I am a rust programmer now"];
+    let a = f32_model.embed(&texts).unwrap();
+    let b = bf16_model.embed(&texts).unwrap();
+
+    for (x, y) in a.iter().zip(&b) {
+        let cosine: f32 = x.iter().zip(y).map(|(p, q)| p * q).sum();
+        println!("bf16 vs f32 cosine: {cosine}");
+        assert!(cosine > 0.999, "BF16/F32 divergence too large: {cosine}");
+    }
+}
