@@ -18,9 +18,16 @@ pub mod text_embedding;
 
 #[cfg(feature = "qwen3-text")]
 pub mod qwen3;
-#[cfg(feature = "qwen3-text")]
+#[cfg(any(
+    feature = "qwen3-text",
+    all(feature = "embeddinggemma-2", feature = "metal")
+))]
 pub(crate) mod qwen3_qk_norm_rope;
-#[cfg(any(feature = "qwen3-text", feature = "bert-text"))]
+#[cfg(any(
+    feature = "qwen3-text",
+    feature = "bert-text",
+    all(feature = "embeddinggemma-2", feature = "metal")
+))]
 pub(crate) mod qwen3_sdpa_bthd;
 #[cfg(feature = "qwen3-text")]
 pub(crate) mod qwen3_silu_mul;
@@ -30,6 +37,8 @@ pub mod qwen3_vl;
 #[cfg(feature = "nomic-v2-moe")]
 pub mod nomic_v2_moe;
 
+#[cfg(all(feature = "embeddinggemma-2", feature = "metal"))]
+pub(crate) mod eg2_gelu_mul;
 #[cfg(feature = "embeddinggemma-2")]
 pub mod embeddinggemma2;
 

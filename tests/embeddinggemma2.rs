@@ -23,15 +23,58 @@ fn one_download_at_a_time<T>(f: impl FnOnce() -> T) -> T {
     f()
 }
 
-fn load(device: &Device, dtype: DType, max_length: usize) -> EmbeddingGemma2TextEmbedding {
+/// One load per (device, dtype, `max_length`) combination, shared by every
+/// test that needs it. Loading re-parses the safetensors file (~10 s in a
+/// debug build), so reloading per test dominated the suite's wall time.
+/// `embed` takes `&self` and the model is behind an `RwLock`, so sharing
+/// the embedder across test threads is safe. The download lock is held
+/// only while a combination is first initialized.
+fn load_once(device: &Device, dtype: DType, max_length: usize) -> EmbeddingGemma2TextEmbedding {
     one_download_at_a_time(|| {
         EmbeddingGemma2TextEmbedding::from_hf(REPO, device, dtype, max_length)
     })
     .expect("failed to load google/embeddinggemma-2")
 }
 
-fn cpu_f32(max_length: usize) -> EmbeddingGemma2TextEmbedding {
-    load(&Device::Cpu, DType::F32, max_length)
+static CPU_F32_8192: std::sync::OnceLock<EmbeddingGemma2TextEmbedding> = std::sync::OnceLock::new();
+static CPU_F32_1024: std::sync::OnceLock<EmbeddingGemma2TextEmbedding> = std::sync::OnceLock::new();
+static CPU_F32_64: std::sync::OnceLock<EmbeddingGemma2TextEmbedding> = std::sync::OnceLock::new();
+static GPU_F32_8192: std::sync::OnceLock<EmbeddingGemma2TextEmbedding> = std::sync::OnceLock::new();
+static GPU_BF16_8192: std::sync::OnceLock<EmbeddingGemma2TextEmbedding> =
+    std::sync::OnceLock::new();
+
+fn cpu_f32(max_length: usize) -> &'static EmbeddingGemma2TextEmbedding {
+    match max_length {
+        8192 => CPU_F32_8192.get_or_init(|| load_once(&Device::Cpu, DType::F32, 8192)),
+        1024 => CPU_F32_1024.get_or_init(|| load_once(&Device::Cpu, DType::F32, 1024)),
+        64 => CPU_F32_64.get_or_init(|| load_once(&Device::Cpu, DType::F32, 64)),
+        other => panic!("no shared CPU F32 embedder for max_length {other}"),
+    }
+}
+
+fn gpu_f32_8192() -> &'static EmbeddingGemma2TextEmbedding {
+    GPU_F32_8192.get_or_init(|| load_once(&gpu_device(), DType::F32, 8192))
+}
+
+/// Serialize embeds on the shared GPU embedders. Concurrent first-use
+/// Metal kernel compilation across the F32 and BF16 handles races and
+/// produced NaN embeddings in release builds (debug builds passed only
+/// because per-test loads staggered the first forwards). GPU forwards
+/// are fast, so the lost parallelism is cheap.
+static GPU_EMBED_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+fn gpu_embed<S: AsRef<str>>(
+    embedder: &'static EmbeddingGemma2TextEmbedding,
+    texts: &[S],
+) -> Vec<Vec<f32>> {
+    let _guard = GPU_EMBED_LOCK
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    embedder.embed(texts).unwrap()
+}
+
+fn gpu_bf16_8192() -> &'static EmbeddingGemma2TextEmbedding {
+    GPU_BF16_8192.get_or_init(|| load_once(&gpu_device(), DType::BF16, 8192))
 }
 
 #[cfg(feature = "metal")]
@@ -188,13 +231,11 @@ fn test_embeddinggemma2_long_input() {
 )]
 #[test]
 fn test_embeddinggemma2_long_batch_invariance() {
-    let embedder = load(&gpu_device(), DType::F32, 8192);
+    let embedder = gpu_f32_8192();
     let passage = long_passage();
 
-    let single = embedder.embed(&[passage.as_str()]).unwrap();
-    let batched = embedder
-        .embed(&["I am a rust programmer now", passage.as_str()])
-        .unwrap();
+    let single = gpu_embed(embedder, &[passage.as_str()]);
+    let batched = gpu_embed(embedder, &["I am a rust programmer now", passage.as_str()]);
 
     let max_diff = single[0]
         .iter()
@@ -228,11 +269,11 @@ fn long_context_passage() -> String {
 )]
 #[test]
 fn test_embeddinggemma2_long_context() {
-    let embedder = load(&gpu_device(), DType::F32, 8192);
+    let embedder = gpu_f32_8192();
     let passage = long_context_passage();
     assert_eq!(passage.len(), 9589); // 2032 tokens (verified vs reference tokenizer)
 
-    let embeddings = embedder.embed(&[passage.as_str()]).unwrap();
+    let embeddings = gpu_embed(embedder, &[passage.as_str()]);
     assert_eq!(embeddings.len(), 1);
     assert_unit_norm_finite(&embeddings[0]);
     assert_first_components(
@@ -251,12 +292,12 @@ fn test_embeddinggemma2_long_context() {
 )]
 #[test]
 fn test_embeddinggemma2_long_context_batch_invariance() {
-    let embedder = load(&gpu_device(), DType::F32, 8192);
+    let embedder = gpu_f32_8192();
     let short = long_passage();
     let long = long_context_passage();
 
-    let single = embedder.embed(&[long.as_str()]).unwrap();
-    let batched = embedder.embed(&[short.as_str(), long.as_str()]).unwrap();
+    let single = gpu_embed(embedder, &[long.as_str()]);
+    let batched = gpu_embed(embedder, &[short.as_str(), long.as_str()]);
 
     let max_diff = single[0]
         .iter()
@@ -362,13 +403,12 @@ fn test_embeddinggemma2_unknown_prompt() {
 )]
 #[test]
 fn test_embeddinggemma2_bf16_agreement() {
-    let device = gpu_device();
-    let f32_model = load(&device, DType::F32, 8192);
-    let bf16_model = load(&device, DType::BF16, 8192);
+    let f32_model = gpu_f32_8192();
+    let bf16_model = gpu_bf16_8192();
 
     let texts = ["Hello, world!", "I am a rust programmer now"];
-    let a = f32_model.embed(&texts).unwrap();
-    let b = bf16_model.embed(&texts).unwrap();
+    let a = gpu_embed(f32_model, &texts);
+    let b = gpu_embed(bf16_model, &texts);
 
     for (x, y) in a.iter().zip(&b) {
         let cosine: f32 = x.iter().zip(y).map(|(p, q)| p * q).sum();

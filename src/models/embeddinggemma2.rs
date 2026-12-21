@@ -19,6 +19,7 @@
 
 use std::collections::HashMap;
 use std::sync::Arc;
+use std::time::Instant;
 
 use candle_core::{DType, Device, Error, Module, Result, Tensor, D};
 use candle_nn::{linear_b as linear, Activation, Linear, VarBuilder};
@@ -28,6 +29,42 @@ use tokenizers::{Override, Tokenizer, TruncationParams};
 /// contiguously. Local duplicate of the private helper in `qwen3.rs` /
 /// `qwen3_sdpa_bthd.rs`, so the `embeddinggemma-2` feature does not depend
 /// on `qwen3-text` for one function.
+/// Phase-2 profiling switch (`EG2_PROFILE=1`): prints per-phase timings to
+/// stderr. No effect when unset or set to `0`. Used by
+/// `examples/eg2_profile.rs`.
+fn profile_enabled() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| std::env::var("EG2_PROFILE").is_ok_and(|v| v != "0"))
+}
+
+/// Additive band mask `[1, 1, qlen, klen]` (F32) for query positions
+/// `[a, a + qlen)` against kv positions `[k_start, k_start + klen)`:
+/// `0.0` where `|i - j| <= window`, `-inf` outside. Built with `arange` +
+/// broadcasting, like `Model::base_mask`.
+#[cfg(feature = "metal")]
+fn band_mask(
+    a: usize,
+    qlen: usize,
+    k_start: usize,
+    klen: usize,
+    window: usize,
+    dev: &Device,
+) -> Result<Tensor> {
+    let qi = Tensor::arange(a as i64, (a + qlen) as i64, dev)?
+        .to_dtype(DType::F32)?
+        .unsqueeze(1)?; // [qlen, 1]
+    let kj = Tensor::arange(k_start as i64, (k_start + klen) as i64, dev)?
+        .to_dtype(DType::F32)?
+        .unsqueeze(0)?; // [1, klen]
+    let in_band = qi.broadcast_sub(&kj)?.abs()?.lt((window + 1) as f64)?;
+    let zeros = Tensor::zeros((qlen, klen), DType::F32, dev)?;
+    let neg_inf = Tensor::full(f32::NEG_INFINITY, (qlen, klen), dev)?;
+    in_band
+        .where_cond(&zeros, &neg_inf)?
+        .unsqueeze(0)?
+        .unsqueeze(0)
+}
+
 fn repeat_kv(x: Tensor, groups: usize) -> Result<Tensor> {
     if groups == 1 {
         return Ok(x);
@@ -238,6 +275,14 @@ impl MLP {
 
 impl Module for MLP {
     fn forward(&self, xs: &Tensor) -> Result<Tensor> {
+        #[cfg(feature = "metal")]
+        if xs.device().is_metal() && self.act_fn == Activation::GeluPytorchTanh {
+            return crate::models::eg2_gelu_mul::gelu_mul(
+                &xs.apply(&self.gate_proj)?,
+                &xs.apply(&self.up_proj)?,
+            )?
+            .apply(&self.down_proj);
+        }
         let lhs = xs.apply(&self.gate_proj)?.apply(&self.act_fn)?;
         let rhs = xs.apply(&self.up_proj)?;
         (lhs * rhs)?.apply(&self.down_proj)
@@ -257,6 +302,8 @@ struct Attention {
     num_kv_heads: usize,
     num_kv_groups: usize,
     head_dim: usize,
+    #[cfg(feature = "metal")]
+    sliding_window: usize,
     rotary_emb: Arc<RotaryEmbedding>,
 }
 
@@ -293,11 +340,18 @@ impl Attention {
             num_kv_heads,
             num_kv_groups,
             head_dim,
+            #[cfg(feature = "metal")]
+            sliding_window: cfg.sliding_window,
             rotary_emb,
         })
     }
 
-    fn forward(&self, xs: &Tensor, attention_mask: Option<&Tensor>) -> Result<Tensor> {
+    fn forward(
+        &self,
+        xs: &Tensor,
+        attention_mask: Option<&Tensor>,
+        is_sliding: bool,
+    ) -> Result<Tensor> {
         let (b_sz, q_len, _) = xs.dims3()?;
 
         let query_states = self.q_proj.forward(xs)?;
@@ -313,6 +367,55 @@ impl Attention {
         let value_states = value_states
             .reshape((b_sz, q_len, self.num_kv_heads, self.head_dim))?
             .transpose(1, 2)?;
+        #[cfg(feature = "metal")]
+        // BF16 only, as with the SDPA path: the fused helper's Metal path
+        // fails on F32 at EG2's shapes, so Metal F32 keeps the eager
+        // norm+RoPE below.
+        if xs.device().is_metal() && xs.dtype() == DType::BF16 {
+            // Fused q/k norm+RoPE in `[B, T, H, D]` layout: one pass over
+            // each of q and k instead of a norm pass plus a RoPE pass. The
+            // transpose views cost nothing; the helper makes the one copy.
+            let cos = self.rotary_emb.cos.narrow(0, 0, q_len)?;
+            let sin = self.rotary_emb.sin.narrow(0, 0, q_len)?;
+            let q_weight = self
+                .q_norm
+                .weight
+                .as_ref()
+                .ok_or_else(|| candle_core::Error::Msg("q_norm has no weight".to_string()))?;
+            let k_weight = self
+                .k_norm
+                .weight
+                .as_ref()
+                .ok_or_else(|| candle_core::Error::Msg("k_norm has no weight".to_string()))?;
+            let query_states = crate::models::qwen3_qk_norm_rope::rms_norm_rope_thd(
+                &query_states.transpose(1, 2)?,
+                q_weight,
+                &cos,
+                &sin,
+                self.q_norm.eps as f32,
+            )?
+            .transpose(1, 2)?
+            .contiguous()?;
+            let key_states = crate::models::qwen3_qk_norm_rope::rms_norm_rope_thd(
+                &key_states.transpose(1, 2)?,
+                k_weight,
+                &cos,
+                &sin,
+                self.k_norm.eps as f32,
+            )?
+            .transpose(1, 2)?
+            .contiguous()?;
+            let value_states = self.v_norm.forward(&value_states)?;
+            return self.attend(
+                b_sz,
+                q_len,
+                query_states,
+                key_states,
+                value_states,
+                attention_mask,
+                is_sliding,
+            );
+        }
         let query_states = self.q_norm.forward(&query_states)?;
         let key_states = self.k_norm.forward(&key_states)?;
         let value_states = self.v_norm.forward(&value_states)?;
@@ -320,6 +423,72 @@ impl Attention {
         let (query_states, key_states) =
             self.rotary_emb
                 .apply_rotary_emb_qkv(&query_states, &key_states, 0)?;
+        self.attend(
+            b_sz,
+            q_len,
+            query_states,
+            key_states,
+            value_states,
+            attention_mask,
+            is_sliding,
+        )
+    }
+
+    /// Attention proper, after q/k norms and RoPE: fused SDPA on Metal
+    /// (BF16, sliding layers only), eager matmul + softmax elsewhere.
+    #[allow(clippy::too_many_arguments)]
+    fn attend(
+        &self,
+        b_sz: usize,
+        q_len: usize,
+        query_states: Tensor,
+        key_states: Tensor,
+        value_states: Tensor,
+        attention_mask: Option<&Tensor>,
+        _is_sliding: bool,
+    ) -> Result<Tensor> {
+        #[cfg(feature = "metal")]
+        // Padding-free only: `attend_banded` builds its own band mask and
+        // has no place for a padding bias, so padded calls fall through
+        // to the dense SDPA path below, which takes the mask.
+        if _is_sliding
+            && attention_mask.is_none()
+            && query_states.device().is_metal()
+            && query_states.dtype() == DType::BF16
+            && self.head_dim <= 256
+            && q_len > self.sliding_window + 1
+        {
+            return self.attend_banded(b_sz, q_len, query_states, key_states, value_states);
+        }
+        #[cfg(feature = "metal")]
+        // BF16, sliding layers only: candle's Metal SDPA kernel has no F32
+        // pipeline for EG2's head dims (D=256 fails, D=512 is explicitly
+        // unsupported), and its BF16 D=512 kernel is ~20x slower than the
+        // eager matmul at T=8192 (see the tests in `qwen3_sdpa_bthd`).
+        // Everything else keeps the eager path below.
+        if query_states.device().is_metal()
+            && query_states.dtype() == DType::BF16
+            && self.head_dim <= 256
+        {
+            // Fused SDPA: expands GQA heads internally and writes
+            // `[B, T, H, D]` directly. The mask is broadcast from
+            // `[B, 1, T, T]` to `[B, H, T, T]` as a stride-0 view, which
+            // is what the kernel's mask check accepts; no materialization.
+            // Bidirectional attention: no causal mask, scale fixed at 1.0.
+            let mask = match attention_mask {
+                Some(m) => Some(m.broadcast_as((b_sz, self.num_heads, q_len, q_len))?),
+                None => None,
+            };
+            let attn_output = crate::models::qwen3_sdpa_bthd::sdpa_bthd(
+                &query_states,
+                &key_states,
+                &value_states,
+                mask.as_ref(),
+                false,
+                1.0,
+            )?;
+            return attn_output.reshape((b_sz, q_len, ()))?.apply(&self.o_proj);
+        }
 
         let key_states = repeat_kv(key_states, self.num_kv_groups)?.contiguous()?;
         let value_states = repeat_kv(value_states, self.num_kv_groups)?.contiguous()?;
@@ -337,6 +506,47 @@ impl Attention {
 
         attn_output
             .transpose(1, 2)?
+            .reshape((b_sz, q_len, ()))?
+            .apply(&self.o_proj)
+    }
+    /// Sliding-window attention without the `[B, H, T, T]` mask and scores:
+    /// queries are processed in blocks of `sliding_window + 1`, each block
+    /// attending (via SDPA) to the gathered kv range
+    /// `[a - W, a + qlen - 1 + W]` with a small band mask. Every query still
+    /// attends to exactly `{j : |i - j| <= W}`. Metal BF16 sliding layers
+    /// only; callers keep the dense paths everywhere else.
+    #[cfg(feature = "metal")]
+    fn attend_banded(
+        &self,
+        b_sz: usize,
+        q_len: usize,
+        query_states: Tensor,
+        key_states: Tensor,
+        value_states: Tensor,
+    ) -> Result<Tensor> {
+        let w = self.sliding_window;
+        let tile = w + 1;
+        let mut outs = Vec::with_capacity(q_len.div_ceil(tile));
+        let mut a = 0;
+        while a < q_len {
+            let qlen = tile.min(q_len - a);
+            let k_start = a.saturating_sub(w);
+            let k_end = (a + qlen + w).min(q_len);
+            let klen = k_end - k_start;
+            let mask = band_mask(a, qlen, k_start, klen, w, query_states.device())?
+                .to_dtype(query_states.dtype())?;
+            let out = crate::models::qwen3_sdpa_bthd::sdpa_bthd(
+                &query_states.narrow(2, a, qlen)?,
+                &key_states.narrow(2, k_start, klen)?,
+                &value_states.narrow(2, k_start, klen)?,
+                Some(&mask.broadcast_as((b_sz, self.num_heads, qlen, klen))?),
+                false,
+                1.0,
+            )?;
+            outs.push(out);
+            a += qlen;
+        }
+        Tensor::cat(&outs, 1)?
             .reshape((b_sz, q_len, ()))?
             .apply(&self.o_proj)
     }
@@ -513,7 +723,9 @@ impl EncoderLayer {
     ) -> Result<Tensor> {
         let residual = xs;
         let xs = self.input_layernorm.forward(xs)?;
-        let xs = self.self_attn.forward(&xs, attention_mask)?;
+        let xs = self
+            .self_attn
+            .forward(&xs, attention_mask, self.is_sliding)?;
         let xs = xs.apply(&self.post_attention_layernorm)?;
         let xs = (xs + residual)?;
 
@@ -540,6 +752,8 @@ pub struct Model {
     dtype: DType,
     hidden_size: usize,
     sliding_window: usize,
+    /// Padding-free attention biases, keyed by `(tgt_len, window)`.
+    mask_cache: HashMap<(usize, Option<usize>), Tensor>,
 }
 
 impl Model {
@@ -640,45 +854,91 @@ impl Model {
             dtype: vb.dtype(),
             hidden_size: cfg.hidden_size,
             sliding_window: cfg.sliding_window,
+            mask_cache: HashMap::new(),
         })
     }
 
-    /// Builds an additive attention bias for EG2's bidirectional attention: a
-    /// token may attend to every non-padding token. Sliding-attention layers
-    /// are additionally restricted to a symmetric band `|i - j| <= window`.
+    /// Padding-free additive attention bias `[T, T]` for EG2's bidirectional
+    /// attention: `0.0` everywhere, or `-inf` outside the symmetric band
+    /// `|i - j| < window` for sliding-attention layers. Computed with
+    /// `arange` + broadcasting (no per-element host loop) and cached per
+    /// distinct sequence length; a cached hit is a plain clone.
     ///
     /// Note the window semantics: transformers masks when `|i - j| >
     /// sliding_window`, i.e. the band is inclusive of both edges. Callers pass
-    /// `sliding_window + 1` as `window` because this helper masks at `>= window`.
+    /// `sliding_window + 1` as `window` because this helper masks at
+    /// `|i - j| >= window`.
+    fn base_mask(&mut self, tgt_len: usize, window: Option<usize>) -> Result<Tensor> {
+        let key = (tgt_len, window);
+        if let Some(cached) = self.mask_cache.get(&key) {
+            // Cached in F32; convert on the way out, as the build path does.
+            return cached.to_dtype(self.dtype);
+        }
+        let q = Tensor::arange(0i64, tgt_len as i64, &self.device)?
+            .unsqueeze(1)?
+            .to_dtype(DType::F32)?; // [T, 1]
+        let k = Tensor::arange(0i64, tgt_len as i64, &self.device)?
+            .unsqueeze(0)?
+            .to_dtype(DType::F32)?; // [1, T]
+        let bias = match window {
+            Some(w) => {
+                let in_band = q.broadcast_sub(&k)?.abs()?.lt(w as f64)?;
+                let zeros = Tensor::zeros((tgt_len, tgt_len), DType::F32, &self.device)?;
+                let neg_inf = Tensor::full(f32::NEG_INFINITY, (tgt_len, tgt_len), &self.device)?;
+                in_band.where_cond(&zeros, &neg_inf)?
+            }
+            None => Tensor::zeros((tgt_len, tgt_len), DType::F32, &self.device)?,
+        };
+        // Bound the cache by bytes, not entries: a cached F32 bias is
+        // `4 * T^2` bytes (268 MB at T=8192), so an entry-count cap
+        // would still retain gigabytes over a long run of distinct
+        // lengths. Clear before inserting when over budget.
+        const MAX_MASK_CACHE_BYTES: usize = 1 << 30; // 1 GiB
+        let cached_bytes: usize = self
+            .mask_cache
+            .keys()
+            .map(|(len, _)| 4 * len.saturating_mul(*len))
+            .sum();
+        if cached_bytes + 4 * tgt_len.saturating_mul(tgt_len) > MAX_MASK_CACHE_BYTES {
+            self.mask_cache.clear();
+        }
+        self.mask_cache.insert(key, bias.clone());
+        bias.to_dtype(self.dtype)
+    }
+
+    /// Additive attention bias `[B, 1, T, T]` for EG2's bidirectional
+    /// attention: a token may attend to every non-padding token, and
+    /// sliding-attention layers are additionally restricted to the band
+    /// from [`Self::base_mask`]. The padding-free case is a broadcast view
+    /// of the cached base mask.
     fn bidirectional_mask(
-        &self,
+        &mut self,
         attention_mask: Option<&Tensor>,
         b_size: usize,
         tgt_len: usize,
         window: Option<usize>,
     ) -> Result<Tensor> {
-        let real: Vec<Vec<bool>> = match attention_mask {
-            Some(am) => am
-                .to_vec2::<u32>()?
-                .into_iter()
-                .map(|row| row.into_iter().map(|v| v != 0).collect())
-                .collect(),
-            None => vec![vec![true; tgt_len]; b_size],
-        };
-        let mut data = Vec::with_capacity(b_size * tgt_len * tgt_len);
-        for row in real.iter().take(b_size) {
-            for i in 0..tgt_len {
-                for (j, &is_real) in row.iter().enumerate() {
-                    let out_of_band = match window {
-                        Some(w) => ((i as i64) - (j as i64)).unsigned_abs() as usize >= w,
-                        None => false,
-                    };
-                    let masked = !is_real || out_of_band;
-                    data.push(if masked { f32::NEG_INFINITY } else { 0.0 });
-                }
+        let base = self.base_mask(tgt_len, window)?; // [T, T]
+        match attention_mask {
+            None => base
+                .unsqueeze(0)?
+                .unsqueeze(0)?
+                .broadcast_as((b_size, 1, tgt_len, tgt_len)),
+            Some(am) => {
+                // -inf on padding keys, broadcast over query positions.
+                let real = am.to_dtype(DType::F32)?.unsqueeze(1)?; // [B, 1, T]
+                let zeros = Tensor::zeros((1,), DType::F32, &self.device)?
+                    .broadcast_as((b_size, 1, tgt_len))?;
+                let neg_inf = Tensor::full(f32::NEG_INFINITY, (1,), &self.device)?
+                    .broadcast_as((b_size, 1, tgt_len))?;
+                let pad_bias = real.ne(0.0)?.where_cond(&zeros, &neg_inf)?; // [B, 1, T]
+                                                                            // `base` is in model dtype; binary ops require matching
+                                                                            // dtypes, so convert before adding (Phase 1 converted the
+                                                                            // finished mask instead).
+                base.broadcast_add(&pad_bias.to_dtype(self.dtype)?)?
+                    .unsqueeze(1)
             }
         }
-        Tensor::from_vec(data, (b_size, 1, tgt_len, tgt_len), &self.device)?.to_dtype(self.dtype)
     }
 
     /// Forward pass. Returns the projected hidden states `[b, s, embedding_dim]`
@@ -689,6 +949,7 @@ impl Model {
         attention_mask: Option<&Tensor>,
     ) -> Result<Tensor> {
         let (b_size, seq_len) = input_ids.dims2()?;
+        let mask_t0 = Instant::now();
         let (full_mask, sliding_mask) = if seq_len <= 1 {
             (None, None)
         } else {
@@ -702,6 +963,13 @@ impl Model {
                 )?),
             )
         };
+        if profile_enabled() {
+            let _ = self.device.synchronize();
+            eprintln!(
+                "EG2_PROFILE mask_ms={:.1} b={b_size} seq={seq_len}",
+                mask_t0.elapsed().as_secs_f64() * 1e3
+            );
+        }
         let xs = self.embed_tokens.forward(input_ids)?;
         // EG2 scales token embeddings by sqrt(hidden_size).
         let mut xs = (xs * (self.hidden_size as f64).sqrt())?;
@@ -759,7 +1027,6 @@ pub struct EmbeddingGemma2TextEmbedding {
     max_length: usize,
     truncation: TruncationParams,
     batch_size: usize,
-    pad_id: u32,
     /// Task prompt map from `config_sentence_transformers.json` (empty if the
     /// repo does not ship one).
     prompts: HashMap<String, String>,
@@ -809,7 +1076,6 @@ impl EmbeddingGemma2TextEmbedding {
         let tok_path = repo.get("tokenizer.json").map_err(map_err)?;
         let tokenizer = tokenizers::from_file(&tok_path).map_err(map_err)?;
         let truncation = crate::common::truncation_to(&tokenizer, max_length).map_err(map_err)?;
-        let pad_id = tokenizer.token_to_id("<pad>").unwrap_or(0);
 
         Ok(Self {
             model: std::sync::RwLock::new(model),
@@ -819,7 +1085,6 @@ impl EmbeddingGemma2TextEmbedding {
             max_length,
             truncation,
             batch_size: 32,
-            pad_id,
             prompts: Self::load_prompts(&repo, repo_id)?,
         })
     }
@@ -855,7 +1120,9 @@ impl EmbeddingGemma2TextEmbedding {
         Ok(prompts)
     }
 
-    /// Texts embedded per forward pass (padded to the batch's longest row).
+    /// Texts embedded per forward pass. Texts are grouped by exact token
+    /// length (no padding), so each forward pass sees at most this many
+    /// texts, all of the same length.
     pub fn with_batch_size(mut self, batch_size: usize) -> Self {
         self.batch_size = batch_size.max(1);
         self
@@ -913,69 +1180,80 @@ impl EmbeddingGemma2TextEmbedding {
         // Padding is handled manually below, so the tokenizer's own padding is off.
         let options =
             crate::common::encode_options(Override::Off, Override::With(self.truncation.clone()));
+        let tok_t0 = Instant::now();
         let encodings = self
             .tokenizer
             .encode(inputs, &options)
             .wait()
             .map_err(map_err)?;
-        let mut order: Vec<usize> = (0..encodings.len()).collect();
-        order.sort_by_key(|&i| encodings[i].ids().len());
+        let profile = profile_enabled();
+        if profile {
+            eprintln!(
+                "EG2_PROFILE tokenize_ms={:.1} n={}",
+                tok_t0.elapsed().as_secs_f64() * 1e3,
+                encodings.len()
+            );
+        }
+        // Group by exact token length: every row in a forward pass has the
+        // same length, so no padding is needed and the model takes
+        // `attention_mask: None` (all-real). RoPE scores depend only on
+        // relative positions, so this is equivalent to the left-padded
+        // Phase 1 batches; the batch-invariance goldens guard the claim.
+        let mut groups: std::collections::BTreeMap<usize, Vec<usize>> =
+            std::collections::BTreeMap::new();
+        for (i, e) in encodings.iter().enumerate() {
+            groups.entry(e.ids().len()).or_default().push(i);
+        }
         let mut out: Vec<Vec<f32>> = vec![Vec::new(); encodings.len()];
-        for chunk in order.chunks(self.batch_size) {
-            let seq = chunk
-                .iter()
-                .map(|&i| encodings[i].ids().len())
-                .max()
-                .unwrap_or(0);
-            if seq == 0 {
+        for (seq, idxs) in &groups {
+            if *seq == 0 {
                 continue;
             }
-            let batch = chunk.len();
-            let mut ids = Vec::with_capacity(batch * seq);
-            let mut mask = Vec::with_capacity(batch * seq);
-            for &i in chunk {
-                let e = &encodings[i];
-                let n = e.ids().len();
-                // Left padding: the goldens this port is validated against
-                // were generated with it. The bidirectional mask and masked
-                // pooling make right padding equivalent in principle, but
-                // that equivalence is unvalidated.
-                ids.extend(std::iter::repeat_n(self.pad_id, seq - n));
-                ids.extend_from_slice(e.ids());
-                mask.extend(std::iter::repeat_n(0u32, seq - n));
-                mask.extend(std::iter::repeat_n(1u32, n));
-            }
-            let input_ids = Tensor::from_vec(ids, (batch, seq), &self.device)?;
-            let attention_mask = Tensor::from_vec(mask, (batch, seq), &self.device)?;
-            let hidden = self
-                .model
-                .write()
-                .unwrap()
-                .forward(&input_ids, Some(&attention_mask))?
-                .to_dtype(DType::F32)?;
-            let pooled = masked_mean_pool(&hidden, &attention_mask)?;
-            let norm = pooled.sqr()?.sum_keepdim(D::Minus1)?.sqrt()?;
-            for (row, &i) in pooled
-                .broadcast_div(&norm)?
-                .to_vec2::<f32>()?
-                .iter()
-                .zip(chunk)
-            {
-                out[i] = row.clone();
+            for chunk in idxs.chunks(self.batch_size) {
+                let batch = chunk.len();
+                let mut ids = Vec::with_capacity(batch * seq);
+                for &i in chunk {
+                    ids.extend_from_slice(encodings[i].ids());
+                }
+                let input_ids = Tensor::from_vec(ids, (batch, *seq), &self.device)?;
+                let fwd_t0 = Instant::now();
+                let hidden = self
+                    .model
+                    .write()
+                    .unwrap()
+                    .forward(&input_ids, None)?
+                    .to_dtype(DType::F32)?;
+                // Metal ops enqueue asynchronously; sync so forward_ms
+                // measures executed work, not enqueue time (no-op on CPU).
+                let _ = self.device.synchronize();
+                if profile {
+                    eprintln!(
+                        "EG2_PROFILE forward_ms={:.1} b={batch} seq={seq}",
+                        fwd_t0.elapsed().as_secs_f64() * 1e3
+                    );
+                }
+                let pool_t0 = Instant::now();
+                let pooled = hidden.mean(1)?;
+                let norm = pooled.sqr()?.sum_keepdim(D::Minus1)?.sqrt()?;
+                for (row, &i) in pooled
+                    .broadcast_div(&norm)?
+                    .to_vec2::<f32>()?
+                    .iter()
+                    .zip(chunk)
+                {
+                    out[i] = row.clone();
+                }
+                let _ = self.device.synchronize();
+                if profile {
+                    eprintln!(
+                        "EG2_PROFILE pool_ms={:.1} b={batch} seq={seq}",
+                        pool_t0.elapsed().as_secs_f64() * 1e3
+                    );
+                }
             }
         }
         Ok(out)
     }
-}
-
-/// Masked mean over the sequence dim of a `[b, s, d]` hidden tensor with a
-/// `[b, s]` attention mask (1 = real token). Every row keeps at least one
-/// real token (the special tokens), so the count is never zero.
-fn masked_mean_pool(hidden: &Tensor, attention_mask: &Tensor) -> Result<Tensor> {
-    let mask = attention_mask.to_dtype(DType::F32)?.unsqueeze(D::Minus1)?;
-    let sums = hidden.broadcast_mul(&mask)?.sum(1)?;
-    let counts = mask.sum(1)?.squeeze(D::Minus1)?;
-    sums.broadcast_div(&counts.unsqueeze(1)?)
 }
 
 #[cfg(test)]
@@ -1079,5 +1357,77 @@ mod tests {
         let xs = Tensor::rand(0f32, 1.0, (2, 4, hidden), &dev).unwrap();
         let per_layer = ple.forward(&xs).unwrap();
         assert_eq!(per_layer.dims(), &[2, 4, num_layers, hidden]);
+    }
+
+    /// Regression test for the Phase 2 padding path: `Model::forward` with
+    /// a padding mask on Metal BF16 must (a) not error on the mask dtype
+    /// and (b) not take the banded path, which builds its own band mask
+    /// and has no place for padding. Real positions of a padded row must
+    /// match the same row forwarded with an all-real mask. T=600 is past
+    /// the `T > sliding_window + 1` banded gate.
+    #[cfg(all(feature = "metal", feature = "hf-hub"))]
+    #[test]
+    fn test_embeddinggemma2_padded_forward_matches_all_real() {
+        let device = Device::new_metal(0).unwrap();
+        let embedder = EmbeddingGemma2TextEmbedding::from_hf(
+            "google/embeddinggemma-2",
+            &device,
+            DType::BF16,
+            8192,
+        )
+        .expect("failed to load google/embeddinggemma-2");
+        let (seq, real) = (600usize, 500usize);
+        let mut ids = Vec::with_capacity(2 * seq);
+        let mut mask = Vec::with_capacity(2 * seq);
+        for row in 0..2 {
+            for j in 0..seq {
+                let padded = row == 1 && j >= real;
+                ids.push(if padded {
+                    0
+                } else {
+                    ((j * 17 + 31) % 100_000) as u32
+                });
+                mask.push(if padded { 0u32 } else { 1 });
+            }
+        }
+        let input_ids = Tensor::from_vec(ids.clone(), (2, seq), &device).unwrap();
+        let attention_mask = Tensor::from_vec(mask, (2, seq), &device).unwrap();
+        let padded = embedder
+            .model
+            .write()
+            .unwrap()
+            .forward(&input_ids, Some(&attention_mask))
+            .unwrap()
+            .to_dtype(DType::F32)
+            .unwrap()
+            .reshape((2, seq * 768))
+            .unwrap()
+            .to_vec2::<f32>()
+            .unwrap();
+        // The real prefix alone, forwarded with no mask: same RoPE
+        // positions, same PLE, and the same attended key set.
+        let prefix_ids = Tensor::from_vec(ids[..real].to_vec(), (1, real), &device).unwrap();
+        let all_real = embedder
+            .model
+            .write()
+            .unwrap()
+            .forward(&prefix_ids, None)
+            .unwrap()
+            .to_dtype(DType::F32)
+            .unwrap()
+            .reshape((1, real * 768))
+            .unwrap()
+            .to_vec2::<f32>()
+            .unwrap();
+        assert!(padded[1].iter().all(|v| v.is_finite()));
+        let (a, b) = (&padded[1][..real * 768], &all_real[0]);
+        let dot: f32 = a.iter().zip(b).map(|(x, y)| x * y).sum();
+        let na: f32 = a.iter().map(|x| x * x).sum::<f32>().sqrt();
+        let nb: f32 = b.iter().map(|x| x * x).sum::<f32>().sqrt();
+        let cosine = dot / (na * nb);
+        // BF16 hidden states across batch shapes and attention paths
+        // (dense SDPA vs banded) agree to ~0.998; attending to the pad
+        // keys would shift the outputs far more than that.
+        assert!(cosine > 0.998, "padded vs prefix-only cosine {cosine}");
     }
 }
