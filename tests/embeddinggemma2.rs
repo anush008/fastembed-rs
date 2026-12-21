@@ -416,3 +416,27 @@ fn test_embeddinggemma2_bf16_agreement() {
         assert!(cosine > 0.999, "BF16/F32 divergence too large: {cosine}");
     }
 }
+
+/// BF16 (GPU) vs F32 agreement at long context: the 2032-token passage
+/// stresses RoPE positions where BF16 quantization of the position
+/// vector is coarsest. With RoPE tables built in F32 (matching HF)
+/// this measures 0.99989 on Apple M4 Max / Metal; before that fix it
+/// was 0.9882, so the threshold pins the F32-table behavior.
+#[cfg_attr(
+    not(any(feature = "metal", feature = "cuda")),
+    ignore = "GPU-only; run with --features metal/cuda or --ignored"
+)]
+#[test]
+fn test_embeddinggemma2_bf16_long_context_agreement() {
+    let f32_model = gpu_f32_8192();
+    let bf16_model = gpu_bf16_8192();
+
+    let passage = long_context_passage();
+    assert_eq!(passage.len(), 9589); // 2032 tokens
+    let a = gpu_embed(f32_model, &[passage.as_str()]);
+    let b = gpu_embed(bf16_model, &[passage.as_str()]);
+
+    let cosine: f32 = a[0].iter().zip(&b[0]).map(|(p, q)| p * q).sum();
+    println!("bf16 vs f32 long-context cosine: {cosine}");
+    assert!(cosine > 0.999, "BF16/F32 long-context divergence: {cosine}");
+}
