@@ -257,6 +257,43 @@ fn test_embeddinggemma2_all_shipped_prompts() {
     }
 }
 
+/// Semantic sanity: the inference guide's high/medium/low similarity
+/// pairs (0.9184 / 0.7835 / 0.6880 unprompted; 0.9555 / 0.8628 / 0.7340
+/// with the STS prompt) must keep their ordering. Goldens pin numerics;
+/// this pins that the embeddings still mean something. Margins are
+/// generous because the guide's scores came from CUDA/BF16 runs.
+#[test]
+fn test_embeddinggemma2_similarity_ordering() {
+    let embedder = cpu_f32(8192);
+    let pairs = [
+        (
+            "The chef prepared a delicious meal for the guests.",
+            "A tasty dinner was cooked by the chef for the visitors.",
+        ),
+        (
+            "She is an expert in machine learning.",
+            "He has a deep interest in artificial intelligence.",
+        ),
+        (
+            "The weather in Tokyo is sunny today.",
+            "I need to buy groceries for the week.",
+        ),
+    ];
+    let cosine = |a: &[f32], b: &[f32]| a.iter().zip(b).map(|(x, y)| x * y).sum::<f32>();
+    for prompt in [None, Some("STS")] {
+        let scores: Vec<f32> = pairs
+            .iter()
+            .map(|(a, b)| {
+                let v = embedder.embed_with_prompt(&[*a, *b], prompt).unwrap();
+                cosine(&v[0], &v[1])
+            })
+            .collect();
+        assert!(scores[0] > 0.85, "{prompt:?}: high pair cosine {scores:?}");
+        assert!(scores[0] > scores[1] + 0.05, "{prompt:?}: {scores:?}");
+        assert!(scores[1] > scores[2] + 0.05, "{prompt:?}: {scores:?}");
+    }
+}
+
 /// `embed_with_prompt_text` must agree with manually pre-formatting
 /// the text and calling `embed` (the titled-document pattern from the
 /// model card), and an empty prefix must equal raw embedding.

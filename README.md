@@ -418,7 +418,7 @@ println!("Embeddings length: {}", embeddings.len());
 println!("Dimensions: {}", embeddings[0].len());
 ```
 
-`max_length` must be in `1..=8192` (the documented context window). Float16 is rejected at load time: the model's activation range exceeds float16's dynamic range, so use BF16 (GPU) or F32.
+`max_length` must be in `1..=8192` (the documented context window). Float16 is rejected at load time: the model's activation range exceeds float16's dynamic range, so use BF16 where natively supported (GPUs and Apple Silicon CPUs) or F32 elsewhere.
 
 The model was trained with task prompts. `embed` embeds raw text (no prompt, matching the model's `default_prompt_name: null`); use `embed_with_prompt` to prepend a named prompt from the repo's `config_sentence_transformers.json` before tokenization, e.g. `"SearchQuery"` for queries and `"Document"` for documents:
 
