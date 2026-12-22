@@ -12,7 +12,9 @@ Environment (see README.md next to this script):
     uv venv /tmp/eg2-ref-fastembed --python 3.13
     uv pip install --python /tmp/eg2-ref-fastembed/bin/python \
         "transformers==5.27.1" "sentence-transformers==6.3.0" \
-        "torch==2.16.0" "tokenizers==0.23.3" "numpy==2.5.5"
+        "torch==2.16.0" "tokenizers==0.23.3" "numpy==2.5.5" \
+        "torchvision==0.29.2" "Pillow==13.0.0" \
+        "huggingface-hub==2.8.0" "scipy==1.18.1"
 
 Run from anywhere:
 
@@ -35,6 +37,11 @@ import torch
 from sentence_transformers import SentenceTransformer
 
 MODEL = "google/embeddinggemma-2"
+# Pinned checkpoint revision (Hub HEAD when the goldens were generated).
+# Regenerating against a different revision would silently change the
+# reference values, so the pin is enforced below and recorded in
+# goldens.json; bump it deliberately when regenerating on purpose.
+MODEL_REVISION = "f9972ac22e696a105c482202646979e33e4b5a1e"
 HERE = Path(__file__).resolve().parent
 OUT = HERE / "goldens.json"
 
@@ -54,20 +61,27 @@ def passage(units: int) -> str:
 
 
 def _local_snapshot() -> str:
-    """Repo-local snapshot dir, if the Rust tests have downloaded it."""
+    """The pinned repo-local snapshot dir, if the Rust tests downloaded it.
+
+    Only the exact pinned revision qualifies: taking the first cached
+    snapshot by directory order could silently pick an older checkpoint
+    than the one the goldens are supposed to describe.
+    """
     cache = Path(os.environ.get("FASTEMBED_CACHE_DIR", ".fastembed_cache"))
-    snapshots = cache / "models--google--embeddinggemma-2" / "snapshots"
-    if snapshots.is_dir():
-        found = sorted(p for p in snapshots.iterdir() if p.is_dir())
-        if found:
-            return str(found[0])
+    pinned = cache / "models--google--embeddinggemma-2" / "snapshots" / MODEL_REVISION
+    if pinned.is_dir():
+        return str(pinned)
     return MODEL
 
 
 def main() -> None:
+    source = _local_snapshot()
     model = SentenceTransformer(
-        _local_snapshot(),
+        source,
         device="cpu",
+        # A local snapshot is already the pinned revision; the Hub
+        # fallback must be pinned explicitly rather than floating.
+        revision=MODEL_REVISION if source == MODEL else None,
         model_kwargs={"torch_dtype": torch.float32},
     )
 
@@ -109,12 +123,17 @@ def main() -> None:
 
     payload = {
         "model": MODEL,
+        "revision": MODEL_REVISION,
         "pins": {
             "transformers": "5.27.1",
             "sentence-transformers": "6.3.0",
             "torch": "2.16.0",
+            "torchvision": "0.29.2",
             "tokenizers": "0.23.3",
             "numpy": "2.5.5",
+            "pillow": "13.0.0",
+            "huggingface-hub": "2.8.0",
+            "scipy": "1.18.1",
             "python": "3.13",
         },
         "dtype": "fp32",

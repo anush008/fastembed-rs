@@ -116,6 +116,9 @@ fn golden(key: &str) -> Vec<f32> {
 }
 
 fn assert_golden(v: &[f32], key: &str) {
+    // Finite + unit-norm first: the `f32::max` fold below ignores NaN,
+    // so an all-NaN vector would otherwise pass with max_diff == 0.
+    assert_unit_norm_finite(v);
     let reference = golden(key);
     assert_eq!(v.len(), reference.len(), "{key}: dim");
     let max_diff = v
@@ -177,6 +180,25 @@ fn test_embeddinggemma2_with_output_dim() {
         }
     }
     assert_eq!(cpu_f32(8192).output_dim(), 768);
+}
+
+/// `with_output_dim` may be chained: shrinking then growing again on
+/// the same embedder must work, since the check is against the full
+/// embedding dimension, not the current size.
+#[test]
+fn test_embeddinggemma2_with_output_dim_can_grow_back() {
+    let embedder = load_once(&Device::Cpu, DType::F32, 8192)
+        .with_output_dim(128)
+        .unwrap()
+        .with_output_dim(512)
+        .unwrap();
+    assert_eq!(embedder.output_dim(), 512);
+    let embeddings = embedder
+        .embed(&["Hello, world!", "I am a rust programmer now"])
+        .unwrap();
+    assert_eq!(embeddings.len(), 2);
+    assert!(embeddings.iter().all(|v| v.len() == 512));
+    assert_eq!(embedder.with_output_dim(768).unwrap().output_dim(), 768);
 }
 
 /// `with_output_dim` rejects dims below 128 and above the embedding

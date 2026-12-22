@@ -1,11 +1,16 @@
 {
  "model": "google/embeddinggemma-2",
+ "revision": "f9972ac22e696a105c482202646979e33e4b5a1e",
  "pins": {
   "transformers": "5.27.1",
   "sentence-transformers": "6.3.0",
   "torch": "2.16.0",
+  "torchvision": "0.29.2",
   "tokenizers": "0.23.3",
   "numpy": "2.5.5",
+  "pillow": "13.0.0",
+  "huggingface-hub": "2.8.0",
+  "scipy": "1.18.1",
   "python": "3.13"
  },
  "dtype": "fp32",

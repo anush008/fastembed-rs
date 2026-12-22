@@ -1096,8 +1096,37 @@ impl Model {
         // this flag carries that fact down to `attend`, where
         // `attend_banded` may ignore the synthesized mask.
         let padding_free = attention_mask.is_none();
+        // Padding-free only: the full-attention bias is all zeros, a no-op
+        // in every attention path, so skip building it. The sliding bias
+        // is skipped only when every sliding layer takes the banded path
+        // (same gate as `attend`, derived from the layers themselves);
+        // other paths still need it. Padded calls build both masks as
+        // before, since the bias carries the padding information.
+        let sliding_banded = padding_free
+            && self.device.is_metal()
+            && self.dtype == DType::BF16
+            && seq_len > self.sliding_window + 1
+            && self
+                .layers
+                .iter()
+                .filter(|layer| layer.is_sliding)
+                .all(|layer| layer.self_attn.head_dim <= 256);
         let (full_mask, sliding_mask) = if seq_len <= 1 {
             (None, None)
+        } else if padding_free {
+            (
+                None,
+                if sliding_banded {
+                    None
+                } else {
+                    Some(self.bidirectional_mask(
+                        None,
+                        b_size,
+                        seq_len,
+                        Some(self.sliding_window + 1),
+                    )?)
+                },
+            )
         } else {
             (
                 Some(self.bidirectional_mask(attention_mask, b_size, seq_len, None)?),
@@ -1327,10 +1356,13 @@ impl EmbeddingGemma2TextEmbedding {
     /// (768) gives the full vectors unchanged. Queries and documents must
     /// share a dimension.
     pub fn with_output_dim(mut self, dim: usize) -> Result<Self> {
-        if !(128..=self.output_dim).contains(&dim) {
+        // Check against the full embedding dimension, not the current
+        // `output_dim`: callers may shrink and later grow the size again
+        // without reloading the model.
+        if !(128..=self.cfg.text_config.embedding_dim).contains(&dim) {
             return Err(Error::Msg(format!(
                 "output dim {dim} must be between 128 and the embedding dimension {}",
-                self.output_dim
+                self.cfg.text_config.embedding_dim
             )));
         }
         self.output_dim = dim;
@@ -1556,7 +1588,6 @@ mod tests {
         assert_eq!(prompts.len(), 1);
         assert_eq!(prompts["Good"], "prefix: ");
 
-        // Malformed JSON is an error.
         assert!(EmbeddingGemma2TextEmbedding::parse_prompts(b"{not json").is_err());
     }
 
@@ -1620,11 +1651,13 @@ mod tests {
         }
     }
 
-    /// `attend_banded` (padding-free, T=600 > 513, two tiles) must agree
-    /// with dense SDPA under the explicit band mask for the same
-    /// random-weight sliding layer, exercising the `padding_free` gate,
-    /// the fused norm+RoPE path, and `attend_banded`'s `narrow` views
-    /// into `sdpa_bthd`. No model download.
+    /// `attend_banded` must agree with dense SDPA under the explicit
+    /// band mask for the same random-weight sliding layer, exercising
+    /// the `padding_free` gate, the fused norm+RoPE path, and
+    /// `attend_banded`'s `narrow` views into `sdpa_bthd`. No model
+    /// download. The (1, 600) case is two edge tiles; (2, 2048) adds
+    /// interior tiles (gathered from both sides) and a second batch
+    /// row, exercising the per-batch strides.
     #[cfg(feature = "metal")]
     #[test]
     fn test_embeddinggemma2_banded_matches_dense_sdpa() {
@@ -1680,43 +1713,47 @@ mod tests {
             hidden_size_per_layer_input: HIDDEN_SIZE,
             embedding_dim: EMBEDDING_DIM,
         };
-        let rotary_emb = Arc::new(RotaryEmbedding::new(10_000.0, HEAD_DIM, 1024, &dev).unwrap());
+        let rotary_emb = Arc::new(RotaryEmbedding::new(10_000.0, HEAD_DIM, 2048, &dev).unwrap());
         let attn = Attention::new(rotary_emb, &cfg, HEAD_DIM, NUM_KV_HEADS, vb).unwrap();
-        let seq = 600usize;
-        let xs = Tensor::rand(0f32, 1.0, (1, seq, HIDDEN_SIZE), &dev)
-            .unwrap()
-            .to_dtype(DType::BF16)
-            .unwrap();
-        // Padding-free: `attend_banded` builds the band per tile.
-        let banded = attn.forward(&xs, None, true, true).unwrap();
-        // Explicit band mask, not padding-free: dense SDPA path.
-        let mask = band_mask(0, seq, 0, seq, SLIDING_WINDOW, &dev)
-            .unwrap()
-            .to_dtype(DType::BF16)
-            .unwrap()
-            .broadcast_as((1, 1, seq, seq))
-            .unwrap();
-        let dense = attn.forward(&xs, Some(&mask), true, false).unwrap();
-        assert_eq!(banded.dims(), dense.dims());
-        let a = banded
-            .to_dtype(DType::F32)
-            .unwrap()
-            .flatten_all()
-            .unwrap()
-            .to_vec1::<f32>()
-            .unwrap();
-        let b = dense
-            .to_dtype(DType::F32)
-            .unwrap()
-            .flatten_all()
-            .unwrap()
-            .to_vec1::<f32>()
-            .unwrap();
-        let dot: f32 = a.iter().zip(&b).map(|(x, y)| x * y).sum();
-        let na: f32 = a.iter().map(|x| x * x).sum::<f32>().sqrt();
-        let nb: f32 = b.iter().map(|x| x * x).sum::<f32>().sqrt();
-        let cosine = dot / (na * nb);
-        assert!(cosine > 0.999, "banded vs dense SDPA cosine {cosine}");
+        for (batch, seq) in [(1usize, 600usize), (2usize, 2048usize)] {
+            let xs = Tensor::rand(0f32, 1.0, (batch, seq, HIDDEN_SIZE), &dev)
+                .unwrap()
+                .to_dtype(DType::BF16)
+                .unwrap();
+            // Padding-free: `attend_banded` builds the band per tile.
+            let banded = attn.forward(&xs, None, true, true).unwrap();
+            // Explicit band mask, not padding-free: dense SDPA path.
+            let mask = band_mask(0, seq, 0, seq, SLIDING_WINDOW, &dev)
+                .unwrap()
+                .to_dtype(DType::BF16)
+                .unwrap()
+                .broadcast_as((batch, 1, seq, seq))
+                .unwrap();
+            let dense = attn.forward(&xs, Some(&mask), true, false).unwrap();
+            assert_eq!(banded.dims(), dense.dims());
+            let a = banded
+                .to_dtype(DType::F32)
+                .unwrap()
+                .flatten_all()
+                .unwrap()
+                .to_vec1::<f32>()
+                .unwrap();
+            let b = dense
+                .to_dtype(DType::F32)
+                .unwrap()
+                .flatten_all()
+                .unwrap()
+                .to_vec1::<f32>()
+                .unwrap();
+            let dot: f32 = a.iter().zip(&b).map(|(x, y)| x * y).sum();
+            let na: f32 = a.iter().map(|x| x * x).sum::<f32>().sqrt();
+            let nb: f32 = b.iter().map(|x| x * x).sum::<f32>().sqrt();
+            let cosine = dot / (na * nb);
+            assert!(
+                cosine > 0.999,
+                "banded vs dense SDPA cosine {cosine} at batch {batch}, seq {seq}"
+            );
+        }
     }
 
     /// Pins the `FULL_ATTENTION_CHUNK` (256) seam: `attend_chunked` must
