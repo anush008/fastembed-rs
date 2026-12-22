@@ -4,7 +4,8 @@
         feature = "onnx",
         feature = "qwen3-text",
         feature = "nomic-v2-moe",
-        feature = "bert-text"
+        feature = "bert-text",
+        feature = "embeddinggemma-2"
     )
 ))]
 use hf_hub::api::sync::{ApiBuilder, ApiError, ApiRepo};
@@ -28,7 +29,8 @@ use std::borrow::Cow;
         feature = "onnx",
         feature = "qwen3-text",
         feature = "nomic-v2-moe",
-        feature = "bert-text"
+        feature = "bert-text",
+        feature = "embeddinggemma-2"
     )
 ))]
 use std::path::PathBuf;
@@ -41,14 +43,16 @@ use tokenizers::Inputs;
 #[cfg(any(
     feature = "qwen3-text",
     feature = "nomic-v2-moe",
-    feature = "bert-text"
+    feature = "bert-text",
+    feature = "embeddinggemma-2"
 ))]
 use tokenizers::PaddingParams;
 #[cfg(any(
     feature = "onnx",
     feature = "qwen3-text",
     feature = "nomic-v2-moe",
-    feature = "bert-text"
+    feature = "bert-text",
+    feature = "embeddinggemma-2"
 ))]
 use tokenizers::{EncodeOptions, Tokenizer, TruncationParams};
 #[cfg(feature = "qwen3-text")]
@@ -170,7 +174,8 @@ pub fn load_tokenizer_hf_hub(model_repo: HubRepo, max_length: usize) -> Result<T
     feature = "onnx",
     feature = "qwen3-text",
     feature = "nomic-v2-moe",
-    feature = "bert-text"
+    feature = "bert-text",
+    feature = "embeddinggemma-2"
 ))]
 pub(crate) fn truncation_to(tokenizer: &Tokenizer, max_length: usize) -> Result<TruncationParams> {
     check_special_tokens(tokenizer, max_length, false)?;
@@ -182,7 +187,8 @@ pub(crate) fn truncation_to(tokenizer: &Tokenizer, max_length: usize) -> Result<
     feature = "onnx",
     feature = "qwen3-text",
     feature = "nomic-v2-moe",
-    feature = "bert-text"
+    feature = "bert-text",
+    feature = "embeddinggemma-2"
 ))]
 pub(crate) fn truncation_at(max_length: usize) -> TruncationParams {
     // `TruncationParams` is non-exhaustive, so its fields are set one by one.
@@ -195,7 +201,8 @@ pub(crate) fn truncation_at(max_length: usize) -> TruncationParams {
     feature = "onnx",
     feature = "qwen3-text",
     feature = "nomic-v2-moe",
-    feature = "bert-text"
+    feature = "bert-text",
+    feature = "embeddinggemma-2"
 ))]
 fn check_special_tokens(tokenizer: &Tokenizer, max_length: usize, pair: bool) -> Result<()> {
     let post_processor = tokenizer.get_post_processor();
@@ -357,7 +364,8 @@ pub fn load_tokenizer(tokenizer_files: TokenizerFiles, max_length: usize) -> Res
 #[cfg(any(
     feature = "qwen3-text",
     feature = "nomic-v2-moe",
-    feature = "bert-text"
+    feature = "bert-text",
+    feature = "embeddinggemma-2"
 ))]
 pub(crate) fn encode_options(
     padding: tokenizers::Override<PaddingParams>,
@@ -572,7 +580,8 @@ pub fn normalize(v: &[f32]) -> Vec<f32> {
         feature = "onnx",
         feature = "qwen3-text",
         feature = "nomic-v2-moe",
-        feature = "bert-text"
+        feature = "bert-text",
+        feature = "embeddinggemma-2"
     )
 ))]
 pub fn pull_from_hf(
@@ -616,7 +625,8 @@ pub fn pull_from_hf(
         feature = "onnx",
         feature = "qwen3-text",
         feature = "nomic-v2-moe",
-        feature = "bert-text"
+        feature = "bert-text",
+        feature = "embeddinggemma-2"
     )
 ))]
 pub struct HubRepo {
@@ -630,7 +640,8 @@ pub struct HubRepo {
         feature = "onnx",
         feature = "qwen3-text",
         feature = "nomic-v2-moe",
-        feature = "bert-text"
+        feature = "bert-text",
+        feature = "embeddinggemma-2"
     )
 ))]
 impl HubRepo {
@@ -657,7 +668,8 @@ impl HubRepo {
         feature = "onnx",
         feature = "qwen3-text",
         feature = "nomic-v2-moe",
-        feature = "bert-text"
+        feature = "bert-text",
+        feature = "embeddinggemma-2"
     )
 ))]
 fn wait_for_download<T>(
@@ -708,7 +720,8 @@ fn wait_for_download<T>(
         feature = "onnx",
         feature = "qwen3-text",
         feature = "nomic-v2-moe",
-        feature = "bert-text"
+        feature = "bert-text",
+        feature = "embeddinggemma-2"
     )
 ))]
 fn partial_file_changed(lock: &std::path::Path, size: &mut Option<u64>) -> bool {
@@ -727,7 +740,8 @@ fn partial_file_changed(lock: &std::path::Path, size: &mut Option<u64>) -> bool 
         feature = "onnx",
         feature = "qwen3-text",
         feature = "nomic-v2-moe",
-        feature = "bert-text"
+        feature = "bert-text",
+        feature = "embeddinggemma-2"
     )
 ))]
 fn hf_endpoint(value: Option<String>) -> String {
@@ -745,7 +759,8 @@ fn hf_endpoint(value: Option<String>) -> String {
         feature = "onnx",
         feature = "qwen3-text",
         feature = "nomic-v2-moe",
-        feature = "bert-text"
+        feature = "bert-text",
+        feature = "embeddinggemma-2"
     )
 ))]
 fn default_hf_token() -> Option<String> {
@@ -765,7 +780,8 @@ fn default_hf_token() -> Option<String> {
         feature = "onnx",
         feature = "qwen3-text",
         feature = "nomic-v2-moe",
-        feature = "bert-text"
+        feature = "bert-text",
+        feature = "embeddinggemma-2"
     )
 ))]
 fn hf_home_token(hf_home: &std::path::Path) -> Option<String> {
@@ -778,7 +794,8 @@ fn hf_home_token(hf_home: &std::path::Path) -> Option<String> {
     any(
         feature = "qwen3-text",
         feature = "nomic-v2-moe",
-        feature = "bert-text"
+        feature = "bert-text",
+        feature = "embeddinggemma-2"
     )
 ))]
 pub(crate) fn safetensors_weight_files(repo: &HubRepo) -> Result<Vec<PathBuf>> {
@@ -818,7 +835,8 @@ pub(crate) fn safetensors_weight_files(repo: &HubRepo) -> Result<Vec<PathBuf>> {
     any(
         feature = "qwen3-text",
         feature = "nomic-v2-moe",
-        feature = "bert-text"
+        feature = "bert-text",
+        feature = "embeddinggemma-2"
     )
 ))]
 pub(crate) fn error_with_cause(err: Error) -> String {
@@ -834,7 +852,8 @@ pub(crate) fn error_with_cause(err: Error) -> String {
     any(
         feature = "qwen3-text",
         feature = "nomic-v2-moe",
-        feature = "bert-text"
+        feature = "bert-text",
+        feature = "embeddinggemma-2"
     )
 ))]
 fn shard_files(index: &serde_json::Value, index_file: &str) -> Result<Vec<String>> {

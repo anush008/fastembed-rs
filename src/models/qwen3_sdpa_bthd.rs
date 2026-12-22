@@ -262,6 +262,52 @@ mod metal {
 }
 
 #[cfg(all(test, feature = "metal"))]
+/// EG2's head dims / dtypes against the Metal SDPA kernel: BF16 works for
+/// both sliding (D=256, Hkv=2) and full-attention (D=512, Hkv=1) layers;
+/// the F32 kernel supports only D in {32, 64, 72, 80, 96, 128, 256} and
+/// the D=256 pipeline fails to build, so EG2 uses the fused path for
+/// BF16 only. This pins that boundary so a candle upgrade that widens
+/// F32 support is noticed.
+mod eg2_shapes {
+    use super::sdpa_bthd;
+    use candle_core::{DType, Device, Tensor};
+
+    #[test]
+    fn eg2_head_dims_and_dtypes() {
+        let device = Device::new_metal(0).unwrap();
+        for (h, hkv, d, dtype) in [
+            (4usize, 2usize, 256usize, DType::BF16),
+            (4, 2, 256, DType::F32),
+            (4, 1, 512, DType::BF16),
+            (4, 1, 512, DType::F32),
+            (4, 2, 128, DType::F32),
+        ] {
+            let t = 64usize;
+            let mk = |heads: usize| {
+                Tensor::randn(0f32, 1.0, (1, t, heads, d), &device)
+                    .unwrap()
+                    .to_dtype(dtype)
+                    .unwrap()
+                    .transpose(1, 2)
+                    .unwrap()
+            };
+            let (q, k, v) = (mk(h), mk(hkv), mk(hkv));
+            let mask = Tensor::zeros((1, 1, t, t), dtype, &device)
+                .unwrap()
+                .broadcast_as((1, h, t, t))
+                .unwrap();
+            let r = sdpa_bthd(&q, &k, &v, Some(&mask), false, 1.0);
+            match (dtype, d) {
+                (DType::F32, d) if d >= 256 => {
+                    assert!(r.is_err(), "F32 D={d} unexpectedly built")
+                }
+                _ => assert!(r.is_ok(), "h={h} hkv={hkv} d={d} {dtype:?}: {r:?}"),
+            }
+        }
+    }
+}
+
+#[cfg(all(test, feature = "metal"))]
 mod tests {
     use super::sdpa_bthd;
     use candle_core::{DType, Device, Tensor};

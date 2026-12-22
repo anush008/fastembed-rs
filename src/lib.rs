@@ -13,8 +13,9 @@
 //! and which every `ort-*` feature turns on. [`ImageEmbedding`] also needs the
 //! `image-models` feature, which is on by default too.
 //!
-//! Qwen3 and Nomic v2 MoE embeddings are available behind the `qwen3` and
-//! `nomic-v2-moe` feature flags (candle backend). A build with
+//! Qwen3, Nomic v2 MoE and EmbeddingGemma 2 embeddings are available
+//! behind the `qwen3`, `nomic-v2-moe` and `embeddinggemma-2` feature flags
+//! (candle backend). A build with
 //! `default-features = false` and only those features compiles no ONNX Runtime.
 //! `qwen3` is `qwen3-text` (the text embedding model and the reranker, loaded from
 //! local files or GGUF) plus `qwen3-vl` (the Qwen3-VL image and text model) plus
@@ -202,3 +203,9 @@ pub use crate::models::bert_embedding::BertTextEmbedding;
 // For Nomic Embed Text v2 MoE (candle backend)
 #[cfg(feature = "nomic-v2-moe")]
 pub use crate::models::nomic_v2_moe::{NomicBertModel, NomicConfig, NomicV2MoeTextEmbedding};
+
+// For EmbeddingGemma 2 (candle backend)
+#[cfg(feature = "embeddinggemma-2")]
+pub use crate::models::embeddinggemma2::{
+    Config as EmbeddingGemma2Config, EmbeddingGemma2TextEmbedding,
+};

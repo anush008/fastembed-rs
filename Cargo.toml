@@ -25,7 +25,7 @@ categories = ["artificial-intelligence", "text-processing", "computer-vision"]
 include = ["src/**/*", "tests/**/*", "Cargo.toml", "README.md", "LICENSE"]
 
 [package.metadata.docs.rs]
-features = ["qwen3", "nomic-v2-moe", "bert-text"]
+features = ["qwen3", "nomic-v2-moe", "bert-text", "embeddinggemma-2"]
 rustdoc-args = ["--cfg", "docsrs"]
 
 # See more keys and their definitions at https://doc.rust-lang.org/cargo/reference/manifest.html
@@ -83,6 +83,7 @@ qwen3-text = ["dep:candle-core", "dep:candle-nn"]
 qwen3-vl = ["qwen3-text", "dep:image", "hf-hub"]
 bert-text = ["dep:candle-core", "dep:candle-nn", "hf-hub"]
 nomic-v2-moe = ["dep:candle-core", "dep:candle-nn", "hf-hub"]
+embeddinggemma-2 = ["dep:candle-core", "dep:candle-nn", "hf-hub"]
 
 image-models = ["onnx", "dep:image"]
 mkl = ["qwen3", "nomic-v2-moe", "dep:intel-mkl-src", "candle-nn/mkl", "candle-core/mkl"]
@@ -91,7 +92,7 @@ directml = ["onnx", "ort/directml"]
 webgpu = ["onnx", "ort/webgpu"]
 cuda = ["qwen3", "nomic-v2-moe", "bert-text", "candle-core/cuda", "candle-nn/cuda"]
 cudnn = ["qwen3", "nomic-v2-moe", "candle-core/cudnn", "candle-nn/cudnn", "cuda"]
-metal = ["qwen3", "nomic-v2-moe", "bert-text", "candle-core/metal", "candle-nn/metal", "dep:candle-metal-kernels"]
+metal = ["qwen3", "nomic-v2-moe", "bert-text", "embeddinggemma-2", "candle-core/metal", "candle-nn/metal", "dep:candle-metal-kernels"]
 
 # This feature does not change any code, but is used to limit tests if
 # the user does not have `optimum-cli` or even python installed.
