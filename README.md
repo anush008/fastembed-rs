@@ -429,7 +429,7 @@ let doc = model.embed_with_prompt(&["The northern lights are caused by charged p
 
 An unknown prompt name is an error. Prompted embeddings are only reachable through this concrete type, not through any generic interface.
 
-On Apple silicon, enable `metal` instead (it enables `embeddinggemma-2`) and pass `&Device::new_metal(0)?`. On NVIDIA GPUs enable `cuda` and pass `&Device::new_cuda(0)?`. CUDA and CPU use plain eager attention.
+On Apple silicon, enable `metal` instead (it enables `embeddinggemma-2`) and pass `&Device::new_metal(0)?`. On other platforms, CPU uses plain eager attention.
 
 ### BGE-M3 Joint Embeddings
 

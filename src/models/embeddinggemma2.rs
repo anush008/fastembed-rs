@@ -19,23 +19,10 @@
 
 use std::collections::HashMap;
 use std::sync::Arc;
-use std::time::Instant;
 
 use candle_core::{D, DType, Device, Error, Module, Result, Tensor};
 use candle_nn::{Activation, Linear, VarBuilder, linear_b as linear};
 use tokenizers::{Override, Tokenizer, TruncationParams};
-
-/// `[B, Hkv, S, D]` -> `[B, Hkv * groups, S, D]` by repeating each kv head
-/// contiguously. Local duplicate of the private helper in `qwen3.rs` /
-/// `qwen3_sdpa_bthd.rs`, so the `embeddinggemma-2` feature does not depend
-/// on `qwen3-text` for one function.
-/// Phase-2 profiling switch (`EG2_PROFILE=1`): prints per-phase timings to
-/// stderr. No effect when unset or set to `0`. Used by
-/// `examples/eg2_profile.rs`.
-fn profile_enabled() -> bool {
-    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *ON.get_or_init(|| std::env::var("EG2_PROFILE").is_ok_and(|v| v != "0"))
-}
 
 /// A zero-token encoding has no embedding to pool: error instead of
 /// silently leaving an empty row. Unreachable with the shipped
@@ -78,6 +65,10 @@ fn band_mask(
         .unsqueeze(0)
 }
 
+/// `[B, Hkv, S, D]` -> `[B, Hkv * groups, S, D]` by repeating each kv head
+/// contiguously. Local duplicate of the private helper in `qwen3.rs` /
+/// `qwen3_sdpa_bthd.rs`, so the `embeddinggemma-2` feature does not depend
+/// on `qwen3-text` for one function.
 fn repeat_kv(x: Tensor, groups: usize) -> Result<Tensor> {
     if groups == 1 {
         return Ok(x);
@@ -154,6 +145,20 @@ impl TextConfig {
             .get(layer_type)
             .map(|p| p.rope_theta)
             .unwrap_or(DEFAULT_ROPE_THETA)
+    }
+
+    /// Whether `layer_type` is a sliding-window layer. Only the two types
+    /// the checkpoint uses are accepted; anything else (typo, or a future
+    /// variant this port does not implement) errors at load time instead
+    /// of silently falling through to full attention.
+    fn is_sliding_layer(layer_type: &str) -> candle_core::Result<bool> {
+        match layer_type {
+            "sliding_attention" => Ok(true),
+            "full_attention" => Ok(false),
+            other => Err(candle_core::Error::Msg(format!(
+                "unknown layer_type {other:?}; expected \"sliding_attention\" or \"full_attention\""
+            ))),
+        }
     }
 }
 
@@ -552,8 +557,28 @@ impl Attention {
             );
         }
 
-        // EG2 attention uses a fixed scaling of 1.0 (q/k are pre-normalized),
-        // not head_dim**-0.5.
+        self.attend_dense(
+            b_sz,
+            q_len,
+            query_states,
+            key_states,
+            value_states,
+            attention_mask,
+        )
+    }
+
+    /// Dense full attention: eager matmul + softmax over all keys. EG2
+    /// attention uses a fixed scaling of 1.0 (q/k are pre-normalized),
+    /// not head_dim**-0.5.
+    fn attend_dense(
+        &self,
+        b_sz: usize,
+        q_len: usize,
+        query_states: Tensor,
+        key_states: Tensor,
+        value_states: Tensor,
+        attention_mask: Option<&Tensor>,
+    ) -> Result<Tensor> {
         let attn_weights = query_states.matmul(&key_states.transpose(2, 3)?)?;
 
         let attn_weights = match attention_mask {
@@ -932,7 +957,7 @@ impl Model {
         for (layer_idx, (layer_type, head_dim, num_kv_heads)) in
             layer_shapes.into_iter().enumerate()
         {
-            let is_sliding = layer_type == "sliding_attention";
+            let is_sliding = TextConfig::is_sliding_layer(&layer_type)?;
             let rotary_emb = rotary_embs
                 .get(&(layer_type.clone(), head_dim))
                 .cloned()
@@ -1049,8 +1074,8 @@ impl Model {
                     .broadcast_as((b_size, 1, tgt_len))?;
                 let pad_bias = real.ne(0.0)?.where_cond(&zeros, &neg_inf)?; // [B, 1, T]
                 // `base` is in model dtype; binary ops require matching
-                // dtypes, so convert before adding (Phase 1 converted the
-                // finished mask instead).
+                // dtypes, so convert before adding rather than
+                // converting the finished mask.
                 base.broadcast_add(&pad_bias.to_dtype(self.dtype)?)?
                     .unsqueeze(1)
             }
@@ -1071,7 +1096,6 @@ impl Model {
         // this flag carries that fact down to `attend`, where
         // `attend_banded` may ignore the synthesized mask.
         let padding_free = attention_mask.is_none();
-        let mask_t0 = Instant::now();
         let (full_mask, sliding_mask) = if seq_len <= 1 {
             (None, None)
         } else {
@@ -1085,13 +1109,6 @@ impl Model {
                 )?),
             )
         };
-        if profile_enabled() {
-            let _ = self.device.synchronize();
-            eprintln!(
-                "EG2_PROFILE mask_ms={:.1} b={b_size} seq={seq_len}",
-                mask_t0.elapsed().as_secs_f64() * 1e3
-            );
-        }
         let xs = self.embed_tokens.forward(input_ids)?;
         // EG2 scales token embeddings by sqrt(hidden_size).
         let mut xs = (xs * (self.hidden_size as f64).sqrt())?;
@@ -1165,8 +1182,11 @@ fn map_err<E: std::fmt::Display>(err: E) -> candle_core::Error {
 /// float16's dynamic range, producing NaN or silently degraded
 /// embeddings. Use BF16 or F32 instead.
 ///
-/// Embeddings are the masked mean of the per-token projected states,
-/// L2-normalized, so each vector has unit length.
+/// Embeddings are the mean of the per-token projected states, grouped
+/// by exact token length so no padding is ever pooled, L2-normalized,
+/// so each vector has unit length. `embed` / `embed_with_prompt` take
+/// `&self` and serialize on the model's `RwLock`, so concurrent calls
+/// on one embedder are safe.
 pub struct EmbeddingGemma2TextEmbedding {
     /// `Model::forward` takes `&mut self` while `embed` takes `&self`.
     model: std::sync::RwLock<Model>,
@@ -1192,13 +1212,21 @@ impl EmbeddingGemma2TextEmbedding {
         dtype: DType,
         max_length: usize,
     ) -> Result<Self> {
-        if dtype == DType::F16 {
-            return Err(Error::Msg(
-                "EmbeddingGemma 2 does not support float16: activations exceed float16's \
-                 dynamic range, producing NaN or silently degraded embeddings. \
-                 Use BF16 or F32 instead."
-                    .into(),
-            ));
+        match dtype {
+            DType::F32 | DType::BF16 => {}
+            DType::F16 => {
+                return Err(Error::Msg(
+                    "EmbeddingGemma 2 does not support float16: activations exceed float16's \
+                     dynamic range, producing NaN or silently degraded embeddings. \
+                     Use BF16 or F32 instead."
+                        .into(),
+                ));
+            }
+            other => {
+                return Err(Error::Msg(format!(
+                    "EmbeddingGemma 2 only supports BF16 or F32, got {other:?}"
+                )));
+            }
         }
         if !(1..=CONTEXT_WINDOW).contains(&max_length) {
             return Err(Error::Msg(format!(
@@ -1256,8 +1284,17 @@ impl EmbeddingGemma2TextEmbedding {
                 return Ok(HashMap::new());
             }
         };
+        let bytes = std::fs::read(&path).map_err(map_err)?;
+        Self::parse_prompts(&bytes)
+    }
+
+    /// Parse the `prompts` map from a `config_sentence_transformers.json`
+    /// payload. Non-string prompt values are skipped (the loader is
+    /// lenient here by design); a missing `prompts` key yields an empty
+    /// map, while malformed JSON is an error.
+    fn parse_prompts(bytes: &[u8]) -> Result<HashMap<String, String>> {
         let json: serde_json::Value =
-            serde_json::from_slice(&std::fs::read(&path).map_err(map_err)?).map_err(map_err)?;
+            serde_json::from_slice(bytes).map_err(map_err)?;
         let mut prompts = HashMap::new();
         if let Some(map) = json.get("prompts").and_then(|p| p.as_object()) {
             for (name, prefix) in map {
@@ -1271,7 +1308,7 @@ impl EmbeddingGemma2TextEmbedding {
 
     /// Texts embedded per forward pass. Texts are grouped by exact token
     /// length (no padding), so each forward pass sees at most this many
-    /// texts, all of the same length.
+    /// texts, all of the same length. Values below 1 are clamped to 1.
     pub fn with_batch_size(mut self, batch_size: usize) -> Self {
         self.batch_size = batch_size.max(1);
         self
@@ -1329,25 +1366,17 @@ impl EmbeddingGemma2TextEmbedding {
         // Padding is handled manually below, so the tokenizer's own padding is off.
         let options =
             crate::common::encode_options(Override::Off, Override::With(self.truncation.clone()));
-        let tok_t0 = Instant::now();
         let encodings = self
             .tokenizer
             .encode(inputs, &options)
             .wait()
             .map_err(map_err)?;
-        let profile = profile_enabled();
-        if profile {
-            eprintln!(
-                "EG2_PROFILE tokenize_ms={:.1} n={}",
-                tok_t0.elapsed().as_secs_f64() * 1e3,
-                encodings.len()
-            );
-        }
         // Group by exact token length: every row in a forward pass has the
         // same length, so no padding is needed and the model takes
         // `attention_mask: None` (all-real). RoPE scores depend only on
-        // relative positions, so this is equivalent to the left-padded
-        // Phase 1 batches; the batch-invariance goldens guard the claim.
+        // relative positions, so this is equivalent to a left-padded
+        // batch of the same texts; the batch-invariance goldens guard
+        // the claim.
         let mut groups: std::collections::BTreeMap<usize, Vec<usize>> =
             std::collections::BTreeMap::new();
         for (i, e) in encodings.iter().enumerate() {
@@ -1363,23 +1392,12 @@ impl EmbeddingGemma2TextEmbedding {
                     ids.extend_from_slice(encodings[i].ids());
                 }
                 let input_ids = Tensor::from_vec(ids, (batch, *seq), &self.device)?;
-                let fwd_t0 = Instant::now();
                 let hidden = self
                     .model
                     .write()
-                    .unwrap()
+                    .map_err(|_| Error::Msg("model lock poisoned".into()))?
                     .forward(&input_ids, None)?
                     .to_dtype(DType::F32)?;
-                // Metal ops enqueue asynchronously; sync so forward_ms
-                // measures executed work, not enqueue time (no-op on CPU).
-                let _ = self.device.synchronize();
-                if profile {
-                    eprintln!(
-                        "EG2_PROFILE forward_ms={:.1} b={batch} seq={seq}",
-                        fwd_t0.elapsed().as_secs_f64() * 1e3
-                    );
-                }
-                let pool_t0 = Instant::now();
                 let pooled = hidden.mean(1)?;
                 let norm = pooled.sqr()?.sum_keepdim(D::Minus1)?.sqrt()?;
                 for (row, &i) in pooled
@@ -1389,13 +1407,6 @@ impl EmbeddingGemma2TextEmbedding {
                     .zip(chunk)
                 {
                     out[i] = row.clone();
-                }
-                let _ = self.device.synchronize();
-                if profile {
-                    eprintln!(
-                        "EG2_PROFILE pool_ms={:.1} b={batch} seq={seq}",
-                        pool_t0.elapsed().as_secs_f64() * 1e3
-                    );
                 }
             }
         }
@@ -1456,6 +1467,39 @@ mod tests {
         let sliding_cos = sliding.cos.to_vec2::<f32>().unwrap();
         let full_cos = full.cos.to_vec2::<f32>().unwrap();
         assert_ne!(sliding_cos, full_cos);
+    }
+
+    #[test]
+    fn test_embeddinggemma2_is_sliding_layer_rejects_unknown() {
+        assert!(TextConfig::is_sliding_layer("sliding_attention").unwrap());
+        assert!(!TextConfig::is_sliding_layer("full_attention").unwrap());
+        for unknown in ["sliding-attention", "chunked_attention", "", "SLIDING_ATTENTION"] {
+            assert!(
+                TextConfig::is_sliding_layer(unknown).is_err(),
+                "{unknown:?} must be rejected"
+            );
+        }
+    }
+
+    #[test]
+    fn test_embeddinggemma2_parse_prompts() {
+        let valid = br#"{"prompts": {"SearchQuery": "task: search result | query: ", "Document": "title: none | text: "}, "default_prompt_name": null}"#;
+        let prompts = EmbeddingGemma2TextEmbedding::parse_prompts(valid).unwrap();
+        assert_eq!(prompts["SearchQuery"], "task: search result | query: ");
+        assert_eq!(prompts["Document"], "title: none | text: ");
+
+        // Missing `prompts` key -> empty map (no prompts available).
+        let none = EmbeddingGemma2TextEmbedding::parse_prompts(br#"{"default_prompt_name": null}"#).unwrap();
+        assert!(none.is_empty());
+
+        // Non-string values are skipped, not fatal.
+        let mixed = br#"{"prompts": {"Good": "prefix: ", "Bad": 42, "AlsoBad": null}}"#;
+        let prompts = EmbeddingGemma2TextEmbedding::parse_prompts(mixed).unwrap();
+        assert_eq!(prompts.len(), 1);
+        assert_eq!(prompts["Good"], "prefix: ");
+
+        // Malformed JSON is an error.
+        assert!(EmbeddingGemma2TextEmbedding::parse_prompts(b"{not json").is_err());
     }
 
     // EG2 architecture constants from config.json (`text_config`), used by
@@ -1617,7 +1661,90 @@ mod tests {
         assert!(cosine > 0.999, "banded vs dense SDPA cosine {cosine}");
     }
 
-    /// Regression test for the Phase 2 padding path: `Model::forward` with
+    /// Pins the `FULL_ATTENTION_CHUNK` (256) seam: `attend_chunked` must
+    /// match `attend_dense` at and around the block boundary (255/256/257,
+    /// two blocks 512/513, and a multi-block 600). Both paths are plain
+    /// tensor ops, so this runs on CPU under the bare `embeddinggemma-2`
+    /// feature. q/k/v are fed already head-repeated, as `attend` passes
+    /// them after `repeat_kv`.
+    #[test]
+    fn test_embeddinggemma2_chunked_matches_dense() {
+        let dev = Device::Cpu;
+        for dtype in [DType::F32, DType::BF16] {
+            let rand_in = |shape: &[usize]| {
+                Tensor::rand(0f32, 1e-2, shape, &dev).unwrap().to_dtype(dtype).unwrap()
+            };
+            let mut tensors = std::collections::HashMap::new();
+            tensors.insert(
+                "q_proj.weight".to_string(),
+                rand_in(&[NUM_ATTENTION_HEADS * HEAD_DIM, HIDDEN_SIZE]),
+            );
+            tensors.insert(
+                "k_proj.weight".to_string(),
+                rand_in(&[NUM_KV_HEADS * HEAD_DIM, HIDDEN_SIZE]),
+            );
+            tensors.insert(
+                "v_proj.weight".to_string(),
+                rand_in(&[NUM_KV_HEADS * HEAD_DIM, HIDDEN_SIZE]),
+            );
+            tensors.insert(
+                "o_proj.weight".to_string(),
+                rand_in(&[HIDDEN_SIZE, NUM_ATTENTION_HEADS * HEAD_DIM]),
+            );
+            tensors.insert(
+                "q_norm.weight".to_string(),
+                Tensor::ones(HEAD_DIM, dtype, &dev).unwrap(),
+            );
+            tensors.insert(
+                "k_norm.weight".to_string(),
+                Tensor::ones(HEAD_DIM, dtype, &dev).unwrap(),
+            );
+            let vb = VarBuilder::from_tensors(tensors, dtype, &dev);
+            let cfg = TextConfig {
+                attention_bias: false,
+                head_dim: HEAD_DIM,
+                hidden_activation: candle_nn::Activation::GeluPytorchTanh,
+                hidden_size: HIDDEN_SIZE,
+                intermediate_size: INTERMEDIATE_SIZE,
+                num_attention_heads: NUM_ATTENTION_HEADS,
+                num_hidden_layers: NUM_LAYERS,
+                num_key_value_heads: NUM_KV_HEADS,
+                rms_norm_eps: RMS_NORM_EPS,
+                vocab_size: VOCAB_SIZE,
+                max_position_embeddings: VOCAB_SIZE,
+                sliding_window: SLIDING_WINDOW,
+                layer_types: vec!["full_attention".to_string(); NUM_LAYERS],
+                per_layer_config: Default::default(),
+                rope_parameters: Default::default(),
+                hidden_size_per_layer_input: HIDDEN_SIZE,
+                embedding_dim: EMBEDDING_DIM,
+            };
+            let rotary_emb = Arc::new(RotaryEmbedding::new(1_000_000.0, HEAD_DIM, 1024, &dev).unwrap());
+            let attn = Attention::new(rotary_emb, &cfg, HEAD_DIM, NUM_KV_HEADS, vb).unwrap();
+            let tol = match dtype {
+                DType::BF16 => 1e-2,
+                _ => 1e-5,
+            };
+            for q_len in [255usize, 256, 257, 512, 513, 600] {
+                let q = rand_in(&[1, NUM_ATTENTION_HEADS, q_len, HEAD_DIM]);
+                let k = rand_in(&[1, NUM_ATTENTION_HEADS, q_len, HEAD_DIM]);
+                let v = rand_in(&[1, NUM_ATTENTION_HEADS, q_len, HEAD_DIM]);
+                let chunked = attn
+                    .attend_chunked(1, q_len, q.clone(), k.clone(), v.clone(), None)
+                    .unwrap();
+                let dense = attn
+                    .attend_dense(1, q_len, q, k, v, None)
+                    .unwrap();
+                assert_eq!(chunked.dims(), dense.dims(), "{dtype:?} q_len {q_len}");
+                let a = chunked.to_dtype(DType::F32).unwrap().flatten_all().unwrap().to_vec1::<f32>().unwrap();
+                let b = dense.to_dtype(DType::F32).unwrap().flatten_all().unwrap().to_vec1::<f32>().unwrap();
+                let max_diff = a.iter().zip(&b).map(|(x, y)| (x - y).abs()).fold(0f32, f32::max);
+                assert!(max_diff < tol, "{dtype:?} q_len {q_len}: max abs diff {max_diff} >= {tol}");
+            }
+        }
+    }
+
+    /// Regression test for the padding path: `Model::forward` with
     /// a padding mask on Metal BF16 must (a) not error on the mask dtype
     /// and (b) not take the banded path, which builds its own band mask
     /// and has no place for padding. Real positions of a padded row must
