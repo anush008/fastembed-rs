@@ -20,8 +20,8 @@
 use std::collections::HashMap;
 use std::sync::Arc;
 
-use candle_core::{D, DType, Device, Error, Module, Result, Tensor};
-use candle_nn::{Activation, Linear, VarBuilder, linear_b as linear};
+use candle_core::{DType, Device, Error, Module, Result, Tensor, D};
+use candle_nn::{linear_b as linear, Activation, Linear, VarBuilder};
 use tokenizers::{Override, Tokenizer, TruncationParams};
 
 /// A zero-token encoding has no embedding to pool: error instead of
@@ -1073,9 +1073,9 @@ impl Model {
                 let neg_inf = Tensor::full(f32::NEG_INFINITY, (1,), &self.device)?
                     .broadcast_as((b_size, 1, tgt_len))?;
                 let pad_bias = real.ne(0.0)?.where_cond(&zeros, &neg_inf)?; // [B, 1, T]
-                // `base` is in model dtype; binary ops require matching
-                // dtypes, so convert before adding rather than
-                // converting the finished mask.
+                                                                            // `base` is in model dtype; binary ops require matching
+                                                                            // dtypes, so convert before adding rather than
+                                                                            // converting the finished mask.
                 base.broadcast_add(&pad_bias.to_dtype(self.dtype)?)?
                     .unsqueeze(1)
             }
@@ -1298,8 +1298,7 @@ impl EmbeddingGemma2TextEmbedding {
     /// lenient here by design); a missing `prompts` key yields an empty
     /// map, while malformed JSON is an error.
     fn parse_prompts(bytes: &[u8]) -> Result<HashMap<String, String>> {
-        let json: serde_json::Value =
-            serde_json::from_slice(bytes).map_err(map_err)?;
+        let json: serde_json::Value = serde_json::from_slice(bytes).map_err(map_err)?;
         let mut prompts = HashMap::new();
         if let Some(map) = json.get("prompts").and_then(|p| p.as_object()) {
             for (name, prefix) in map {
@@ -1455,8 +1454,7 @@ impl EmbeddingGemma2TextEmbedding {
                         // re-normalize; slicing a unit vector does not
                         // preserve unit length.
                         let truncated = &row[..self.output_dim];
-                        let norm: f32 =
-                            truncated.iter().map(|x| x * x).sum::<f32>().sqrt();
+                        let norm: f32 = truncated.iter().map(|x| x * x).sum::<f32>().sqrt();
                         truncated.iter().map(|x| x / norm).collect()
                     } else {
                         row.clone()
@@ -1527,7 +1525,12 @@ mod tests {
     fn test_embeddinggemma2_is_sliding_layer_rejects_unknown() {
         assert!(TextConfig::is_sliding_layer("sliding_attention").unwrap());
         assert!(!TextConfig::is_sliding_layer("full_attention").unwrap());
-        for unknown in ["sliding-attention", "chunked_attention", "", "SLIDING_ATTENTION"] {
+        for unknown in [
+            "sliding-attention",
+            "chunked_attention",
+            "",
+            "SLIDING_ATTENTION",
+        ] {
             assert!(
                 TextConfig::is_sliding_layer(unknown).is_err(),
                 "{unknown:?} must be rejected"
@@ -1543,7 +1546,8 @@ mod tests {
         assert_eq!(prompts["Document"], "title: none | text: ");
 
         // Missing `prompts` key -> empty map (no prompts available).
-        let none = EmbeddingGemma2TextEmbedding::parse_prompts(br#"{"default_prompt_name": null}"#).unwrap();
+        let none = EmbeddingGemma2TextEmbedding::parse_prompts(br#"{"default_prompt_name": null}"#)
+            .unwrap();
         assert!(none.is_empty());
 
         // Non-string values are skipped, not fatal.
@@ -1726,7 +1730,10 @@ mod tests {
         let dev = Device::Cpu;
         for dtype in [DType::F32, DType::BF16] {
             let rand_in = |shape: &[usize]| {
-                Tensor::rand(0f32, 1e-2, shape, &dev).unwrap().to_dtype(dtype).unwrap()
+                Tensor::rand(0f32, 1e-2, shape, &dev)
+                    .unwrap()
+                    .to_dtype(dtype)
+                    .unwrap()
             };
             let mut tensors = std::collections::HashMap::new();
             tensors.insert(
@@ -1773,7 +1780,8 @@ mod tests {
                 hidden_size_per_layer_input: HIDDEN_SIZE,
                 embedding_dim: EMBEDDING_DIM,
             };
-            let rotary_emb = Arc::new(RotaryEmbedding::new(1_000_000.0, HEAD_DIM, 1024, &dev).unwrap());
+            let rotary_emb =
+                Arc::new(RotaryEmbedding::new(1_000_000.0, HEAD_DIM, 1024, &dev).unwrap());
             let attn = Attention::new(rotary_emb, &cfg, HEAD_DIM, NUM_KV_HEADS, vb).unwrap();
             let tol = match dtype {
                 DType::BF16 => 1e-2,
@@ -1786,14 +1794,31 @@ mod tests {
                 let chunked = attn
                     .attend_chunked(1, q_len, q.clone(), k.clone(), v.clone(), None)
                     .unwrap();
-                let dense = attn
-                    .attend_dense(1, q_len, q, k, v, None)
-                    .unwrap();
+                let dense = attn.attend_dense(1, q_len, q, k, v, None).unwrap();
                 assert_eq!(chunked.dims(), dense.dims(), "{dtype:?} q_len {q_len}");
-                let a = chunked.to_dtype(DType::F32).unwrap().flatten_all().unwrap().to_vec1::<f32>().unwrap();
-                let b = dense.to_dtype(DType::F32).unwrap().flatten_all().unwrap().to_vec1::<f32>().unwrap();
-                let max_diff = a.iter().zip(&b).map(|(x, y)| (x - y).abs()).fold(0f32, f32::max);
-                assert!(max_diff < tol, "{dtype:?} q_len {q_len}: max abs diff {max_diff} >= {tol}");
+                let a = chunked
+                    .to_dtype(DType::F32)
+                    .unwrap()
+                    .flatten_all()
+                    .unwrap()
+                    .to_vec1::<f32>()
+                    .unwrap();
+                let b = dense
+                    .to_dtype(DType::F32)
+                    .unwrap()
+                    .flatten_all()
+                    .unwrap()
+                    .to_vec1::<f32>()
+                    .unwrap();
+                let max_diff = a
+                    .iter()
+                    .zip(&b)
+                    .map(|(x, y)| (x - y).abs())
+                    .fold(0f32, f32::max);
+                assert!(
+                    max_diff < tol,
+                    "{dtype:?} q_len {q_len}: max abs diff {max_diff} >= {tol}"
+                );
             }
         }
     }

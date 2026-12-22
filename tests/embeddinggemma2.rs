@@ -36,7 +36,8 @@ fn load_once(device: &Device, dtype: DType, max_length: usize) -> EmbeddingGemma
     .expect("failed to load google/embeddinggemma-2")
 }
 
-static CPU_BF16_8192: std::sync::OnceLock<EmbeddingGemma2TextEmbedding> = std::sync::OnceLock::new();
+static CPU_BF16_8192: std::sync::OnceLock<EmbeddingGemma2TextEmbedding> =
+    std::sync::OnceLock::new();
 static CPU_F32_8192: std::sync::OnceLock<EmbeddingGemma2TextEmbedding> = std::sync::OnceLock::new();
 static CPU_F32_1024: std::sync::OnceLock<EmbeddingGemma2TextEmbedding> = std::sync::OnceLock::new();
 static CPU_F32_64: std::sync::OnceLock<EmbeddingGemma2TextEmbedding> = std::sync::OnceLock::new();
@@ -252,7 +253,11 @@ fn test_embeddinggemma2_all_shipped_prompts() {
             .clone();
         assert_eq!(v.len(), 768, "{name}");
         assert_unit_norm_finite(&v);
-        let max_diff = v.iter().zip(&raw).map(|(a, b)| (a - b).abs()).fold(0.0f32, f32::max);
+        let max_diff = v
+            .iter()
+            .zip(&raw)
+            .map(|(a, b)| (a - b).abs())
+            .fold(0.0f32, f32::max);
         assert!(max_diff > 1e-3, "{name}: prompt had no effect");
     }
 }
@@ -601,7 +606,10 @@ fn test_embeddinggemma2_cpu_bf16_agreement() {
     for (x, y) in a.iter().zip(&b) {
         let cosine: f32 = x.iter().zip(y).map(|(p, q)| p * q).sum();
         println!("CPU BF16 vs F32 cosine: {cosine}");
-        assert!(cosine > 0.999, "CPU BF16/F32 divergence too large: {cosine}");
+        assert!(
+            cosine > 0.999,
+            "CPU BF16/F32 divergence too large: {cosine}"
+        );
     }
 }
 
