@@ -1380,12 +1380,26 @@ impl EmbeddingGemma2TextEmbedding {
                 .clone(),
             None => String::new(),
         };
+        self.embed_with_prompt_text(texts, &prefix)
+    }
+
+    /// Embed texts with a raw prompt `prefix` prepended to every text
+    /// before tokenization, mirroring sentence-transformers' `prompt=`
+    /// argument. Use this for document variants the prompt map cannot
+    /// express, e.g. titled documents: `title: {title} | text: ` (the
+    /// named `"Document"` prompt always uses `title: none`). An empty
+    /// prefix embeds raw text.
+    pub fn embed_with_prompt_text<S: AsRef<str>>(
+        &self,
+        texts: &[S],
+        prefix: &str,
+    ) -> Result<Vec<Vec<f32>>> {
         if prefix.is_empty() {
             return self.embed_inner(texts);
         }
         let prefixed: Vec<String> = texts
             .iter()
-            .map(|t| format!("{}{}", prefix, t.as_ref()))
+            .map(|t| format!("{prefix}{}", t.as_ref()))
             .collect();
         let refs: Vec<&str> = prefixed.iter().map(String::as_str).collect();
         self.embed_inner(&refs)

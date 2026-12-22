@@ -214,6 +214,75 @@ fn test_embeddinggemma2_embed_with_prompts() {
     assert!((cosine - 0.8707).abs() < 0.01);
 }
 
+/// Every prompt name shipped in the checkpoint's
+/// `config_sentence_transformers.json` (as listed in the inference
+/// guide) must load and actually change the embedding — a dropped or
+/// misparsed prompt must fail here, not silently embed raw text.
+#[test]
+fn test_embeddinggemma2_all_shipped_prompts() {
+    let embedder = cpu_f32(8192);
+    let text = "Hello, world!";
+    let raw = embedder.embed(&[text]).unwrap()[0].clone();
+    let names = [
+        "query",
+        "document",
+        "BitextMining",
+        "Classification",
+        "Clustering",
+        "CodeRetrieval",
+        "Document",
+        "FactChecking",
+        "InstructionRetrieval",
+        "MultilabelClassification",
+        "PairClassification",
+        "QuestionAnswering",
+        "Reranking",
+        "Retrieval",
+        "Retrieval-document",
+        "Retrieval-query",
+        "STS",
+        "SearchQuery",
+        "SentenceSimilarity",
+        "Summarization",
+    ];
+    for name in names {
+        let v = embedder
+            .embed_with_prompt(&[text], Some(name))
+            .unwrap_or_else(|e| panic!("prompt {name} should load: {e}"))[0]
+            .clone();
+        assert_eq!(v.len(), 768, "{name}");
+        assert_unit_norm_finite(&v);
+        let max_diff = v.iter().zip(&raw).map(|(a, b)| (a - b).abs()).fold(0.0f32, f32::max);
+        assert!(max_diff > 1e-3, "{name}: prompt had no effect");
+    }
+}
+
+/// `embed_with_prompt_text` must agree with manually pre-formatting
+/// the text and calling `embed` (the titled-document pattern from the
+/// model card), and an empty prefix must equal raw embedding.
+#[test]
+fn test_embeddinggemma2_custom_prompt_prefix() {
+    let embedder = cpu_f32(8192);
+    let text = "The northern lights are caused by charged particles from the sun.";
+    let prefix = "title: Aurora | text: ";
+    let via_api = embedder.embed_with_prompt_text(&[text], prefix).unwrap();
+    let manual = embedder.embed(&[format!("{prefix}{text}")]).unwrap();
+    let max_diff = via_api[0]
+        .iter()
+        .zip(&manual[0])
+        .map(|(a, b)| (a - b).abs())
+        .fold(0.0f32, f32::max);
+    assert!(max_diff < TOL, "custom prefix mismatch: {max_diff}");
+    let empty = embedder.embed_with_prompt_text(&[text], "").unwrap();
+    let raw = embedder.embed(&[text]).unwrap();
+    let max_diff = empty[0]
+        .iter()
+        .zip(&raw[0])
+        .map(|(a, b)| (a - b).abs())
+        .fold(0.0f32, f32::max);
+    assert!(max_diff < TOL, "empty prefix mismatch: {max_diff}");
+}
+
 /// Batch invariance — a single string's embedding must equal its row in
 /// a length-grouped batch with a short text (no padding is ever used).
 /// The padded `Model::forward` path is covered separately by
