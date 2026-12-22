@@ -1196,6 +1196,9 @@ pub struct EmbeddingGemma2TextEmbedding {
     max_length: usize,
     truncation: TruncationParams,
     batch_size: usize,
+    /// Length of the vectors `embed` returns; `embedding_dim` (768)
+    /// unless shortened with `with_output_dim` (MRL truncation).
+    output_dim: usize,
     /// Task prompt map from `config_sentence_transformers.json` (empty if the
     /// repo does not ship one).
     prompts: HashMap<String, String>,
@@ -1253,6 +1256,7 @@ impl EmbeddingGemma2TextEmbedding {
         let tok_path = repo.get("tokenizer.json").map_err(map_err)?;
         let tokenizer = tokenizers::from_file(&tok_path).map_err(map_err)?;
         let truncation = crate::common::truncation_to(&tokenizer, max_length).map_err(map_err)?;
+        let embedding_dim = cfg.text_config.embedding_dim;
 
         Ok(Self {
             model: std::sync::RwLock::new(model),
@@ -1262,6 +1266,7 @@ impl EmbeddingGemma2TextEmbedding {
             max_length,
             truncation,
             batch_size: 32,
+            output_dim: embedding_dim,
             prompts: Self::load_prompts(&repo, repo_id)?,
         })
     }
@@ -1314,6 +1319,30 @@ impl EmbeddingGemma2TextEmbedding {
         self
     }
 
+    /// Return vectors of `dim` numbers: each vector's leading `dim`
+    /// dimensions, L2-normalized again. EmbeddingGemma 2 is trained with
+    /// Matryoshka Representation Learning, so shorter prefixes still work;
+    /// the model card lists 768, 512, 256 and 128 as the supported
+    /// dimensions, and any `dim` in `128..=768` is accepted but other
+    /// values are unbenchmarked. `dim` equal to the embedding dimension
+    /// (768) gives the full vectors unchanged. Queries and documents must
+    /// share a dimension.
+    pub fn with_output_dim(mut self, dim: usize) -> Result<Self> {
+        if !(128..=self.output_dim).contains(&dim) {
+            return Err(Error::Msg(format!(
+                "output dim {dim} must be between 128 and the embedding dimension {}",
+                self.output_dim
+            )));
+        }
+        self.output_dim = dim;
+        Ok(self)
+    }
+
+    /// The length of the vectors `embed` returns.
+    pub fn output_dim(&self) -> usize {
+        self.output_dim
+    }
+
     pub fn config(&self) -> &Config {
         &self.cfg
     }
@@ -1326,8 +1355,9 @@ impl EmbeddingGemma2TextEmbedding {
         self.max_length
     }
 
-    /// Embed texts in order, returning unit-norm vectors of `embedding_dim`
-    /// floats. No task prompt is applied.
+    /// Embed texts in order, returning unit-norm vectors of
+    /// [`Self::output_dim`] floats (768 unless shortened with
+    /// [`Self::with_output_dim`]). No task prompt is applied.
     pub fn embed<S: AsRef<str>>(&self, texts: &[S]) -> Result<Vec<Vec<f32>>> {
         self.embed_with_prompt(texts, None)
     }
@@ -1406,7 +1436,17 @@ impl EmbeddingGemma2TextEmbedding {
                     .iter()
                     .zip(chunk)
                 {
-                    out[i] = row.clone();
+                    out[i] = if self.output_dim < row.len() {
+                        // MRL truncation: keep the leading dimensions and
+                        // re-normalize; slicing a unit vector does not
+                        // preserve unit length.
+                        let truncated = &row[..self.output_dim];
+                        let norm: f32 =
+                            truncated.iter().map(|x| x * x).sum::<f32>().sqrt();
+                        truncated.iter().map(|x| x / norm).collect()
+                    } else {
+                        row.clone()
+                    };
                 }
             }
         }

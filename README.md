@@ -429,6 +429,18 @@ let doc = model.embed_with_prompt(&["The northern lights are caused by charged p
 
 An unknown prompt name is an error. Prompted embeddings are only reachable through this concrete type, not through any generic interface.
 
+The model is trained with Matryoshka Representation Learning, so vectors can be shortened with `with_output_dim`: the leading dimensions are kept and the result is re-normalized. The model card lists 768, 512, 256 and 128 as the supported dimensions; any dimension in `128..=768` is accepted, but other values are unbenchmarked. Queries and documents must share a dimension.
+
+```rust
+let model = EmbeddingGemma2TextEmbedding::from_hf(
+    "google/embeddinggemma-2",
+    &device,
+    DType::BF16,
+    8192,
+)?
+.with_output_dim(256)?;
+```
+
 On Apple silicon, enable `metal` instead (it enables `embeddinggemma-2`) and pass `&Device::new_metal(0)?`. On other platforms, CPU uses plain eager attention.
 
 ### BGE-M3 Joint Embeddings

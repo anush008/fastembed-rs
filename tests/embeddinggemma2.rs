@@ -94,7 +94,7 @@ fn gpu_device() -> Device {
 }
 
 fn assert_unit_norm_finite(v: &[f32]) {
-    assert_eq!(v.len(), 768);
+    assert!(!v.is_empty());
     assert!(v.iter().all(|x| x.is_finite()));
     let norm: f32 = v.iter().map(|x| x * x).sum::<f32>().sqrt();
     assert!((norm - 1.0).abs() < 1e-5, "norm {norm}");
@@ -139,6 +139,56 @@ fn test_embeddinggemma2_embed() {
     assert_eq!(embeddings.len(), 2);
     assert_golden(&embeddings[0], "short_hello");
     assert_golden(&embeddings[1], "short_rust");
+}
+
+/// MRL truncation: `with_output_dim` must return the leading `dim`
+/// components of the full vector, re-normalized. Expectations are
+/// derived from the full-vector goldens (truncation is pure
+/// post-processing), so no separate truncated references are needed.
+/// 357 pins that any dim in 128..=768 is accepted, not only the four
+/// benchmarked sizes.
+#[test]
+fn test_embeddinggemma2_with_output_dim() {
+    let texts = ["Hello, world!", "I am a rust programmer now"];
+    let keys = ["short_hello", "short_rust"];
+    for dim in [128usize, 256, 357, 512, 768] {
+        let embedder = load_once(&Device::Cpu, DType::F32, 8192)
+            .with_output_dim(dim)
+            .unwrap();
+        assert_eq!(embedder.output_dim(), dim);
+        let embeddings = embedder.embed(&texts).unwrap();
+        assert_eq!(embeddings.len(), 2);
+        for (v, key) in embeddings.iter().zip(keys) {
+            assert_eq!(v.len(), dim, "{key} at dim {dim}");
+            assert_unit_norm_finite(v);
+            let full = golden(key);
+            let truncated = &full[..dim];
+            let norm: f32 = truncated.iter().map(|x| x * x).sum::<f32>().sqrt();
+            let max_diff = v
+                .iter()
+                .zip(truncated)
+                .map(|(a, b)| (a - b / norm).abs())
+                .fold(0.0f32, f32::max);
+            assert!(
+                max_diff < TOL,
+                "{key} at dim {dim}: max abs diff {max_diff} >= {TOL}"
+            );
+        }
+    }
+    assert_eq!(cpu_f32(8192).output_dim(), 768);
+}
+
+/// `with_output_dim` rejects dims below 128 and above the embedding
+/// dimension, before any embedding is produced.
+#[test]
+fn test_embeddinggemma2_with_output_dim_rejects_out_of_range() {
+    for dim in [0usize, 127, 769] {
+        let embedder = load_once(&Device::Cpu, DType::F32, 8192);
+        assert!(
+            embedder.with_output_dim(dim).is_err(),
+            "dim {dim} should be rejected"
+        );
+    }
 }
 
 /// Prompted embeddings. Sentence-transformers reference similarity for
