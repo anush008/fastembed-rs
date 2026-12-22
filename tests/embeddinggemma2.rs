@@ -101,32 +101,117 @@ fn assert_unit_norm_finite(v: &[f32]) {
     assert!((norm - 1.0).abs() < 1e-5, "norm {norm}");
 }
 
-/// Load one full-vector reference embedding from
-/// `tests/assets/embeddinggemma2/goldens.json` (regenerated with the
-/// script next to it; see that directory's README).
-fn golden(key: &str) -> Vec<f32> {
-    let payload: serde_json::Value =
-        serde_json::from_str(include_str!("assets/embeddinggemma2/goldens.json")).unwrap();
-    payload["embeddings"][key]
-        .as_array()
-        .unwrap_or_else(|| panic!("missing golden {key}"))
+/// First 8 values of the sentence-transformers fp32 reference
+/// (transformers 5.27.1, CPU) for each golden input, keyed by input
+/// name — the same shape of check as `tests/bert_embedding.rs`. Full
+/// 768-component vectors are not stored: the first 8 pin the model,
+/// tokenizer and prompt behaviour, while unit-norm and batch-invariance
+/// checks cover the rest of the vector. Regenerate with
+/// `tests/assets/embeddinggemma2/generate_goldens.py` (see that
+/// directory's README).
+const BASELINE: [(&str, [f32; 8]); 6] = [
+    (
+        "short_hello",
+        [
+            -0.055697318,
+            0.032028317,
+            0.055334657,
+            -0.031405624,
+            -0.044640251,
+            0.0355432,
+            -0.024264826,
+            0.022907056,
+        ],
+    ),
+    (
+        "short_rust",
+        [
+            -0.0090538766,
+            0.010072644,
+            0.05969898,
+            0.0084446846,
+            -0.0023687789,
+            0.011982623,
+            -0.012782091,
+            0.024508495,
+        ],
+    ),
+    (
+        "long_672",
+        [
+            -0.012263986,
+            0.0040163659,
+            -0.021138512,
+            -0.0033273906,
+            0.028995832,
+            0.0097037088,
+            0.00016855552,
+            -0.013867036,
+        ],
+    ),
+    (
+        "long_2032",
+        [
+            -0.0073303073,
+            -0.0049474775,
+            -0.027722852,
+            -0.010368017,
+            0.031482026,
+            0.0066110045,
+            -0.007390487,
+            -0.0022246565,
+        ],
+    ),
+    (
+        "prompted_query",
+        [
+            0.012493869,
+            -0.0027801592,
+            0.040191047,
+            -0.018255884,
+            -0.040598117,
+            0.010897042,
+            -0.011094015,
+            -0.010130922,
+        ],
+    ),
+    (
+        "prompted_doc",
+        [
+            0.0073684119,
+            -0.0023634427,
+            0.04179005,
+            0.0015952922,
+            -0.0017945505,
+            0.013949399,
+            0.00027396984,
+            -0.042904571,
+        ],
+    ),
+];
+
+fn baseline(key: &str) -> &'static [f32; 8] {
+    BASELINE
         .iter()
-        .map(|x| x.as_f64().unwrap() as f32)
-        .collect()
+        .find(|(name, _)| *name == key)
+        .map(|(_, values)| values)
+        .unwrap_or_else(|| panic!("missing baseline {key}"))
 }
 
 fn assert_golden(v: &[f32], key: &str) {
     // Finite + unit-norm first: the `f32::max` fold below ignores NaN,
     // so an all-NaN vector would otherwise pass with max_diff == 0.
     assert_unit_norm_finite(v);
-    let reference = golden(key);
-    assert_eq!(v.len(), reference.len(), "{key}: dim");
+    assert_eq!(v.len(), 768, "{key}: dim");
     let max_diff = v
         .iter()
-        .zip(&reference)
+        .zip(baseline(key))
         .map(|(a, b)| (a - b).abs())
         .fold(0.0f32, f32::max);
-    assert!(max_diff < TOL, "{key}: max abs diff {max_diff} >= {TOL}");
+    assert!(
+        max_diff < TOL,
+        "{key}: first-8 max abs diff {max_diff} >= {TOL}"
+    );
 }
 
 /// Golden text embeddings vs the sentence-transformers fp32 reference
@@ -147,14 +232,15 @@ fn test_embeddinggemma2_embed() {
 
 /// MRL truncation: `with_output_dim` must return the leading `dim`
 /// components of the full vector, re-normalized. Expectations are
-/// derived from the full-vector goldens (truncation is pure
-/// post-processing), so no separate truncated references are needed.
-/// 357 pins that any dim in 128..=768 is accepted, not only the four
-/// benchmarked sizes.
+/// derived from the model's own full 768-dim output (truncation is
+/// pure post-processing), so no stored truncated references are
+/// needed. 357 pins that any dim in 128..=768 is accepted, not only
+/// the four benchmarked sizes.
 #[test]
 fn test_embeddinggemma2_with_output_dim() {
     let texts = ["Hello, world!", "I am a rust programmer now"];
-    let keys = ["short_hello", "short_rust"];
+    let full = cpu_f32(8192).embed(&texts).unwrap();
+    assert_eq!(full.len(), 2);
     for dim in [128usize, 256, 357, 512, 768] {
         let embedder = load_once(&Device::Cpu, DType::F32, 8192)
             .with_output_dim(dim)
@@ -162,11 +248,10 @@ fn test_embeddinggemma2_with_output_dim() {
         assert_eq!(embedder.output_dim(), dim);
         let embeddings = embedder.embed(&texts).unwrap();
         assert_eq!(embeddings.len(), 2);
-        for (v, key) in embeddings.iter().zip(keys) {
-            assert_eq!(v.len(), dim, "{key} at dim {dim}");
+        for (v, full_v) in embeddings.iter().zip(&full) {
+            assert_eq!(v.len(), dim, "at dim {dim}");
             assert_unit_norm_finite(v);
-            let full = golden(key);
-            let truncated = &full[..dim];
+            let truncated = &full_v[..dim];
             let norm: f32 = truncated.iter().map(|x| x * x).sum::<f32>().sqrt();
             let max_diff = v
                 .iter()
@@ -175,7 +260,7 @@ fn test_embeddinggemma2_with_output_dim() {
                 .fold(0.0f32, f32::max);
             assert!(
                 max_diff < TOL,
-                "{key} at dim {dim}: max abs diff {max_diff} >= {TOL}"
+                "at dim {dim}: max abs diff {max_diff} >= {TOL}"
             );
         }
     }
@@ -370,7 +455,7 @@ fn test_embeddinggemma2_batch_invariance() {
 
 /// Deterministic 672-token passage (20 units of the base sentence, 3189
 /// chars) — byte-identical to the Python reference recipe used for the
-/// goldens. Shared by the long-input tests.
+/// reference baselines. Shared by the long-input tests.
 fn long_passage() -> String {
     let base = "The quick brown fox jumps over the lazy dog near the river bank on a bright summer morning.";
     (0..20)

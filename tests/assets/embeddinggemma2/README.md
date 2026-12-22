@@ -1,16 +1,17 @@
 # EmbeddingGemma 2 golden references
 
-`goldens.json` holds full 768-component reference embeddings for the
-golden tests in `tests/embeddinggemma2.rs`. The tests load it with
-`include_str!` and assert full-vector max abs diff (TOL = 1e-5). Do not
-hand-edit the JSON — regenerate it with `generate_goldens.py` (below)
-whenever the pins or the inputs change.
+The golden tests in `tests/embeddinggemma2.rs` check the first 8
+components of each embedding against the `BASELINE` table in that file
+(the same shape of check as `tests/bert_embedding.rs`), plus unit-norm
+and batch-invariance checks over the full vector. Full reference vectors
+are not stored in the repo.
 
 ## How the values were created
 
 `generate_goldens.py` loads `google/embeddinggemma-2` with
 sentence-transformers in **fp32 on CPU** and encodes the deterministic
-inputs used by the Rust tests:
+inputs used by the Rust tests, printing the first 8 values of each
+embedding as Rust literals:
 
 | Key | Input | Encoding |
 | --- | --- | --- |
@@ -43,10 +44,6 @@ uv pip install --python /tmp/eg2-ref-fastembed/bin/python \
 multimodal config makes sentence-transformers try to build the image /
 video processors; they do not affect the text embeddings.
 
-Resolved on 2026-12-21 (aarch64-apple-darwin): `torch==2.16.0`,
-`torchvision==0.29.2`, `pillow==13.0.0`, `huggingface-hub==2.8.0`,
-`scipy==1.18.1`.
-
 ## Regenerating
 
 ```sh
@@ -55,20 +52,18 @@ Resolved on 2026-12-21 (aarch64-apple-darwin): `torch==2.16.0`,
 ```
 
 The script loads the checkpoint pinned to revision
-`f9972ac22e696a105c482202646979e33e4b5a1e` (recorded in `goldens.json`
-under `revision`), from the repo-local `./.fastembed_cache` snapshot
-(the Rust tests download it on first run) when present, and falls back
-to that pinned revision on the Hub otherwise. The Rust loader itself
-loads the latest Hub revision, so golden failures after an upstream
-checkpoint change are expected until the goldens are deliberately
-regenerated against a new pin. It
-fetches only the files it needs, so a local snapshot may lack
+`f9972ac22e696a105c482202646979e33e4b5a1e` from the repo-local
+`./.fastembed_cache` snapshot (the Rust tests download it on first run)
+when present, and falls back to that pinned revision on the Hub
+otherwise. The Rust loader itself loads the latest Hub revision, so
+golden failures after an upstream checkpoint change are expected until
+the baselines are deliberately regenerated against a new pin. The Rust
+loader fetches only the files it needs, so a local snapshot may lack
 small config files (`preprocessor_config.json`, `modules.json`, …);
 those are fetched from the Hub on demand — the weights are never
 re-downloaded.
 
-After regenerating, confirm the first 6 components still match the
-values previously hardcoded in the tests (they should agree to ~1e-7),
+Paste the printed table into `BASELINE` in `tests/embeddinggemma2.rs`,
 then re-run the goldens:
 
 ```sh

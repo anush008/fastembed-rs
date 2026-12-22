@@ -1101,8 +1101,13 @@ impl Model {
         // is skipped only when every sliding layer takes the banded path
         // (same gate as `attend`, derived from the layers themselves);
         // other paths still need it. Padded calls build both masks as
-        // before, since the bias carries the padding information.
-        let sliding_banded = padding_free
+        // before, since the bias carries the padding information. The
+        // `cfg!` mirrors `attend`'s `#[cfg(feature = "metal")]` gate:
+        // without it, candle Metal enabled directly (without this
+        // crate's `metal` feature) would drop the mask while
+        // `attend_banded` is compiled out.
+        let sliding_banded = cfg!(feature = "metal")
+            && padding_free
             && self.device.is_metal()
             && self.dtype == DType::BF16
             && seq_len > self.sliding_window + 1

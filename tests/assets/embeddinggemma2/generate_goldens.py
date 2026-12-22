@@ -1,11 +1,10 @@
 #!/usr/bin/env python3
-"""Regenerate full-vector golden embeddings for `tests/embeddinggemma2.rs`.
+"""Regenerate the first-8 reference baselines for `tests/embeddinggemma2.rs`.
 
 Loads `google/embeddinggemma-2` with sentence-transformers in fp32 on CPU
-and encodes the deterministic inputs used by the Rust golden tests, writing
-`goldens.json` next to this script. The Rust tests load that file with
-`include_str!` and assert full-vector max abs diff (TOL = 1e-5) against
-these values.
+and encodes the deterministic inputs used by the Rust golden tests, then
+prints the first 8 values of each embedding as Rust literals to paste
+into the `BASELINE` table in that file. No file is written.
 
 Environment (see README.md next to this script):
 
@@ -29,7 +28,6 @@ small config files (`preprocessor_config.json`, …); those are fetched
 from the Hub on demand — the weights are never re-downloaded.
 """
 
-import json
 import os
 from pathlib import Path
 
@@ -37,13 +35,11 @@ import torch
 from sentence_transformers import SentenceTransformer
 
 MODEL = "google/embeddinggemma-2"
-# Pinned checkpoint revision (Hub HEAD when the goldens were generated).
-# Regenerating against a different revision would silently change the
-# reference values, so the pin is enforced below and recorded in
-# goldens.json; bump it deliberately when regenerating on purpose.
+# Pinned checkpoint revision (Hub HEAD when the baselines were
+# generated). Regenerating against a different revision would silently
+# change the reference values, so the pin is enforced below; bump it
+# deliberately when regenerating on purpose.
 MODEL_REVISION = "f9972ac22e696a105c482202646979e33e4b5a1e"
-HERE = Path(__file__).resolve().parent
-OUT = HERE / "goldens.json"
 
 BASE = (
     "The quick brown fox jumps over the lazy dog near the river bank "
@@ -115,42 +111,18 @@ def main() -> None:
         normalize_embeddings=True,
     )[0].tolist()
 
+    print(
+        f"// {MODEL} @ {MODEL_REVISION}, sentence-transformers fp32 CPU "
+        "(transformers 5.27.1, sentence-transformers 6.3.0, torch 2.16.0)"
+    )
     for key, vec in embeddings.items():
         assert len(vec) == 768, f"{key}: {len(vec)} dims"
         norm = sum(x * x for x in vec) ** 0.5
         assert abs(norm - 1.0) < 1e-5, f"{key}: norm {norm}"
-        print(f"{key}: first 6 = {[round(x, 8) for x in vec[:6]]}")
-
-    payload = {
-        "model": MODEL,
-        "revision": MODEL_REVISION,
-        "pins": {
-            "transformers": "5.27.1",
-            "sentence-transformers": "6.3.0",
-            "torch": "2.16.0",
-            "torchvision": "0.29.2",
-            "tokenizers": "0.23.3",
-            "numpy": "2.5.5",
-            "pillow": "13.0.0",
-            "huggingface-hub": "2.8.0",
-            "scipy": "1.18.1",
-            "python": "3.13",
-        },
-        "dtype": "fp32",
-        "device": "cpu",
-        "inputs": {
-            "short_hello": "Hello, world! (no prompt)",
-            "short_rust": "I am a rust programmer now (no prompt)",
-            "long_672": "passage(20) — 672 tokens, no prompt",
-            "long_2032": "passage(60) — 2032 tokens, no prompt",
-            "prompted_query": "'What causes the northern lights?' with SearchQuery prompt",
-            "prompted_doc": "'The northern lights are caused by charged particles from the sun.' with Document prompt",
-        },
-        "embeddings": embeddings,
-    }
-    with OUT.open("w", encoding="utf-8") as f:
-        json.dump(payload, f, indent=1)
-    print(f"wrote {OUT}")
+        print(f'    ("{key}", [')
+        for value in vec[:8]:
+            print(f"        {format(value, '.8g')},")
+        print("    ]),")
 
 
 if __name__ == "__main__":
