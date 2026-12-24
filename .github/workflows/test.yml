@@ -152,7 +152,7 @@ jobs:
           - os: windows-latest
             name: directml
             features: "directml,hf-hub-native-tls,image-models,onig"
-          - os: macos-15
+          - os: macos-latest
             name: metal
             features: "qwen3,nomic-v2-moe,metal,hf-hub-native-tls,ort-download-binaries-native-tls,onig"
     steps:
@@ -168,7 +168,7 @@ jobs:
   # Metal checks. They build random weights, so nothing is downloaded but ONNX Runtime,
   # which `ort-download-binaries-native-tls` adds so that the ONNX unit tests run here too.
   test-metal:
-    runs-on: macos-15
+    runs-on: macos-latest
     permissions:
       contents: read
     steps:
