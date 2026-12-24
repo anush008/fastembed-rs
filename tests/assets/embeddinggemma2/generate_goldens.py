@@ -1,6 +1,9 @@
 #!/usr/bin/env python3
 """Prints the `BASELINE` table of `tests/embeddinggemma2.rs`. See README.md."""
 
+import os
+from pathlib import Path
+
 import torch
 from sentence_transformers import SentenceTransformer
 
@@ -20,10 +23,18 @@ def passage(units: int) -> str:
     )
 
 
+def source() -> tuple[str, str | None]:
+    """The pinned snapshot the Rust tests downloaded, if present, so its weights are reused."""
+    cache = Path(os.environ.get("FASTEMBED_CACHE_DIR", ".fastembed_cache"))
+    snapshot = cache / "models--google--embeddinggemma-2" / "snapshots" / REVISION
+    return (str(snapshot), None) if snapshot.is_dir() else (MODEL, REVISION)
+
+
 def main() -> None:
+    path, revision = source()
     model = SentenceTransformer(
-        MODEL,
-        revision=REVISION,
+        path,
+        revision=revision,
         device="cpu",
         model_kwargs={"torch_dtype": torch.float32},
     )

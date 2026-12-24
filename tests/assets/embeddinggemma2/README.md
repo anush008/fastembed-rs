@@ -15,5 +15,6 @@ uv pip install --python /tmp/eg2-ref/bin/python \
 /tmp/eg2-ref/bin/python tests/assets/embeddinggemma2/generate_goldens.py
 ```
 
+Run it from the repo root to reuse the weights the Rust tests put in `.fastembed_cache`.
 torchvision and Pillow are only there because sentence-transformers builds the checkpoint's
 image processor.

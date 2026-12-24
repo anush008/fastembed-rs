@@ -378,13 +378,17 @@ fn long_context_matches_reference() {
     assert!(max_diff(&single[0], &batched[1]) < TOL);
 }
 
-/// BF16 attention softmax runs in BF16, unlike torch, so the bound is a cosine.
+/// Metal F32 against the reference, and BF16 against F32. BF16 runs the attention softmax in
+/// BF16, unlike torch, so its bound is a cosine.
 #[cfg(feature = "metal")]
 #[test]
-fn metal_bf16_agrees_with_f32() {
+fn metal_matches_reference() {
     let long = passage(60);
     let texts = ["Hello, world!", "I am a rust programmer now", long.as_str()];
     let a = gpu_embed(DType::F32, &texts);
+    assert_golden(&a[0], "short_hello");
+    assert_golden(&a[1], "short_rust");
+    assert_golden(&a[2], "long_2032");
     let b = gpu_embed(DType::BF16, &texts);
     for (x, y) in a.iter().zip(&b) {
         assert!(dot(x, y) > 0.999, "cosine {}", dot(x, y));

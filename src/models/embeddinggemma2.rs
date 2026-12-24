@@ -6,6 +6,7 @@
 //! `models/embedding_gemma2/modeling_embedding_gemma2.py`. The vision and audio towers are
 //! never loaded.
 
+use std::borrow::Cow;
 use std::collections::{hash_map::Entry, BTreeMap, HashMap};
 use std::sync::Arc;
 
@@ -428,7 +429,7 @@ impl PLE {
     }
 }
 
-/// `xs + norm(projection(gelu(gate(xs)) * per_layer_input))`.
+/// The third residual block of each layer, after attention and the MLP.
 #[derive(Debug, Clone)]
 struct PleBlock {
     per_layer_input_gate: Linear,
@@ -619,7 +620,7 @@ impl Model {
             let per_layer_input = self.ple.forward_layer(&inputs_embeds, i)?;
             let mask = if sliding { sliding_mask.as_ref() } else { None };
             xs = layer.forward(&xs, &per_layer_input, mask)?;
-            if !sliding {
+            if !sliding && self.device.is_metal() {
                 // Lets candle's Metal pool drop the large full-attention buffers.
                 self.device.synchronize()?;
             }
@@ -780,16 +781,19 @@ impl EmbeddingGemma2TextEmbedding {
         texts: &[S],
         prefix: &str,
     ) -> Result<Vec<Vec<f32>>> {
-        let inputs: Vec<String> = texts
+        let inputs: Vec<Cow<str>> = texts
             .iter()
-            .map(|t| format!("{prefix}{}", t.as_ref()))
+            .map(|t| match prefix {
+                "" => Cow::Borrowed(t.as_ref()),
+                _ => Cow::Owned(format!("{prefix}{}", t.as_ref())),
+            })
             .collect();
         let options =
             crate::common::encode_options(Override::Off, Override::With(self.truncation.clone()));
         let encodings = self
             .tokenizer
             .encode(
-                inputs.iter().map(String::as_str).collect::<Vec<_>>(),
+                inputs.iter().map(AsRef::as_ref).collect::<Vec<&str>>(),
                 &options,
             )
             .wait()
