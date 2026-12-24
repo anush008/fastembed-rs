@@ -393,7 +393,7 @@ On Apple silicon, enable `metal` instead (it enables `bert-text`) and pass `&Dev
 
 ### EmbeddingGemma 2
 
-[google/embeddinggemma-2](https://huggingface.co/google/embeddinggemma-2) is available behind the `embeddinggemma-2` feature flag (candle backend). `EmbeddingGemma2TextEmbedding` mean-pools the per-token projected states and returns L2-normalized 768-dim vectors.
+[google/embeddinggemma-2](https://huggingface.co/google/embeddinggemma-2) is available behind the `embeddinggemma-2` feature flag (candle backend). `EmbeddingGemma2TextEmbedding` returns mean-pooled, L2-normalized 768-dim vectors.
 
 ```toml
 [dependencies]
@@ -405,43 +405,23 @@ candle-core = "0.11"
 use candle_core::{DType, Device};
 use fastembed::EmbeddingGemma2TextEmbedding;
 
-let device = Device::Cpu;
 let model = EmbeddingGemma2TextEmbedding::from_hf(
     "google/embeddinggemma-2",
-    &device,
-    DType::BF16, // float16 is not supported for this model
+    &Device::Cpu,
+    DType::BF16, // BF16 or F32: activations overflow float16
     8192,        // max_length, 1..=8192
 )?;
 
 let embeddings = model.embed(&["Hello, world!", "I am a rust programmer now"])?;
-println!("Embeddings length: {}", embeddings.len());
-println!("Dimensions: {}", embeddings[0].len());
-```
 
-`max_length` must be in `1..=8192` (the documented context window). Float16 is rejected at load time: the model's activation range exceeds float16's dynamic range, so use BF16 where natively supported (GPUs and Apple Silicon CPUs) or F32 elsewhere.
-
-The model was trained with task prompts. `embed` embeds raw text (no prompt, matching the model's `default_prompt_name: null`); use `embed_with_prompt` to prepend a named prompt from the repo's `config_sentence_transformers.json` before tokenization, e.g. `"SearchQuery"` for queries and `"Document"` for documents:
-
-```rust
+// Task prompts from the repo's config_sentence_transformers.json.
 let query = model.embed_with_prompt(&["What causes the northern lights?"], Some("SearchQuery"))?;
 let doc = model.embed_with_prompt(&["The northern lights are caused by charged particles from the sun."], Some("Document"))?;
 ```
 
-An unknown prompt name is an error. Prompted embeddings are only reachable through this concrete type, not through any generic interface.
+`embed` uses no prompt, and an unknown prompt name is an error. `with_output_dim(dim)` shortens the vectors (Matryoshka): any `dim` in `128..=768` works, and the model card benchmarks 768, 512, 256 and 128.
 
-The model is trained with Matryoshka Representation Learning, so vectors can be shortened with `with_output_dim`: the leading dimensions are kept and the result is re-normalized. The model card lists 768, 512, 256 and 128 as the supported dimensions; any dimension in `128..=768` is accepted, but other values are unbenchmarked. Queries and documents must share a dimension.
-
-```rust
-let model = EmbeddingGemma2TextEmbedding::from_hf(
-    "google/embeddinggemma-2",
-    &device,
-    DType::BF16,
-    8192,
-)?
-.with_output_dim(256)?;
-```
-
-On Apple silicon, enable `metal` instead (it enables `embeddinggemma-2`) and pass `&Device::new_metal(0)?`. On other platforms, CPU uses plain eager attention.
+On Apple silicon, enable `metal` instead (it enables `embeddinggemma-2`) and pass `&Device::new_metal(0)?`.
 
 ### BGE-M3 Joint Embeddings
 

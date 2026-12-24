@@ -262,12 +262,8 @@ mod metal {
 }
 
 #[cfg(all(test, feature = "metal"))]
-/// EG2's head dims / dtypes against the Metal SDPA kernel: BF16 works for
-/// both sliding (D=256, Hkv=2) and full-attention (D=512, Hkv=1) layers;
-/// the F32 kernel supports only D in {32, 64, 72, 80, 96, 128, 256} and
-/// the D=256 pipeline fails to build, so EG2 uses the fused path for
-/// BF16 only. This pins that boundary so a candle upgrade that widens
-/// F32 support is noticed.
+/// The SDPA kernel builds for EmbeddingGemma 2's BF16 head dims (256 and 512) but not for F32
+/// at D >= 256, which is why that model takes this path in BF16 only.
 mod eg2_shapes {
     use super::sdpa_bthd;
     use candle_core::{DType, Device, Tensor};
