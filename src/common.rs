@@ -41,6 +41,7 @@ use tokenizers::Encoding;
 #[cfg(feature = "onnx")]
 use tokenizers::Inputs;
 #[cfg(any(
+    feature = "onnx",
     feature = "qwen3-text",
     feature = "nomic-v2-moe",
     feature = "bert-text",
@@ -362,6 +363,7 @@ pub fn load_tokenizer(tokenizer_files: TokenizerFiles, max_length: usize) -> Res
 /// `EncodeOptions` with the given padding and truncation. The struct is non-exhaustive, so it
 /// cannot be built with a struct expression.
 #[cfg(any(
+    feature = "onnx",
     feature = "qwen3-text",
     feature = "nomic-v2-moe",
     feature = "bert-text",
@@ -913,6 +915,26 @@ impl EncodedBatch {
         }
         Ok(inputs)
     }
+}
+
+/// The number of tokens in each text, special tokens included, with truncation and padding off:
+/// a count above the tokenizer's truncation length means the model sees only the start of the
+/// text.
+#[cfg(feature = "onnx")]
+pub(crate) fn token_counts<S: AsRef<str>>(
+    tokenizer: &Tokenizer,
+    texts: &[S],
+) -> Result<Vec<usize>> {
+    if texts.is_empty() {
+        return Ok(Vec::new());
+    }
+    let inputs: Vec<&str> = texts.iter().map(|text| text.as_ref()).collect();
+    let options = encode_options(tokenizers::Override::Off, tokenizers::Override::Off);
+    let encodings = tokenizer
+        .encode(inputs, &options)
+        .wait()
+        .map_err(|e| Error::Tokenization(format!("Failed to encode the texts: {e}")))?;
+    Ok(encodings.iter().map(Encoding::len).collect())
 }
 
 /// Tokenize a batch into padded `[batch, sequence]` tensors.

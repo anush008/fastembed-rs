@@ -5,7 +5,7 @@ use crate::common::{init_session_builder, load_tokenizer_hf_hub};
 #[cfg(feature = "hf-hub")]
 use crate::models::sparse::IDF_FILE;
 use crate::{
-    common::{encode_batch, load_tokenizer, Error, Result},
+    common::{encode_batch, load_tokenizer, token_counts, Error, Result},
     models::sparse::{models_list, SparseModel},
     text_embedding::InitOptionsUserDefined,
     ModelInfo, SparseEmbedding,
@@ -173,10 +173,45 @@ impl SparseTextEmbedding {
             .expect("Model not found in supported models list. This is a bug - please report it.")
     }
 
+    /// The most tokens of one text that the model sees, special tokens included. Tokens past it
+    /// are dropped before the model runs, so the embedding of a longer text covers only its
+    /// start. Compare it with [`Self::token_counts`] to find the texts that get cut. `None` when
+    /// the tokenizer truncates nothing.
+    pub fn max_length(&self) -> Option<usize> {
+        self.tokenizer
+            .get_truncation()
+            .map(|truncation| truncation.max_length)
+    }
+
+    /// The number of tokens in each text, special tokens included, before truncation. A text
+    /// whose count is above [`Self::max_length`] is cut to that many tokens when it is
+    /// embedded, and the rest of it is left out of its embedding: split such a text into
+    /// smaller chunks to embed all of it.
+    ///
+    /// ```no_run
+    /// # fn demo(model: &fastembed::SparseTextEmbedding) -> fastembed::Result<()> {
+    /// let texts = ["a short text", "a very long document ..."];
+    /// let max_length = model.max_length().unwrap_or(usize::MAX);
+    /// for (text, tokens) in texts.iter().zip(model.token_counts(&texts)?) {
+    ///     if tokens > max_length {
+    ///         println!("only the first {max_length} of {tokens} tokens are embedded: {text}");
+    ///     }
+    /// }
+    /// # Ok(())
+    /// # }
+    /// ```
+    pub fn token_counts<S: AsRef<str>>(&self, texts: impl AsRef<[S]>) -> Result<Vec<usize>> {
+        token_counts(&self.tokenizer, texts.as_ref())
+    }
+
     /// Method to generate sentence embeddings for a collection of texts.
     ///
     /// Accepts anything that can be referenced as a slice of elements implementing
     /// [`AsRef<str>`], such as `Vec<String>`, `Vec<&str>`, `&[String]`, or `&[&str]`.
+    ///
+    /// A text longer than [`SparseTextEmbedding::max_length`] tokens is cut to that length, and
+    /// its embedding covers only its start. [`SparseTextEmbedding::token_counts`] finds such
+    /// texts.
     pub fn embed<S: AsRef<str> + Send + Sync>(
         &mut self,
         texts: impl AsRef<[S]>,
