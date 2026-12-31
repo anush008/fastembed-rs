@@ -625,6 +625,15 @@ mod tests {
         }
     }
 
+    #[test]
+    fn dynamic_models_default_to_the_usual_batch_size() {
+        let model = model(QuantizationMode::Dynamic);
+        assert_eq!(
+            model.batch_size_for(DEFAULT_BATCH_SIZE + 1, None).unwrap(),
+            Some(DEFAULT_BATCH_SIZE)
+        );
+    }
+
     /// A model that embeds each text to its token ids: `[0, 2, .., 1]`, one 2 for each word.
     fn token_ids_model(tokens: Option<u8>, output_key: Option<OutputKey>) -> TextEmbedding {
         use crate::common::tests::{bert_tokenizer_files, token_ids_model_bytes};
