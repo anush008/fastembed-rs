@@ -3,13 +3,12 @@ use crate::common::HubRepo;
 #[cfg(feature = "hf-hub")]
 use crate::common::{init_session_builder, load_tokenizer_hf_hub};
 use crate::{
-    common::{encode_batch, load_tokenizer, Error, Result},
+    common::{encode_batch, load_tokenizer, Error, Result, SessionPool},
     models::bgem3::{models_list, Bgem3Model},
     text_embedding::InitOptionsUserDefined,
     ModelInfo, SparseEmbedding, TokenizerFiles,
 };
 use ndarray::{Array2, ArrayViewD};
-use ort::session::Session;
 use std::collections::HashMap;
 #[cfg(feature = "hf-hub")]
 use std::path::PathBuf;
@@ -39,6 +38,7 @@ impl Bgem3Embedding {
             intra_threads,
             session_config,
             auto_device,
+            sessions,
         } = options;
 
         let model_repo = Bgem3Embedding::retrieve_model(
@@ -65,14 +65,17 @@ impl Bgem3Embedding {
             })?;
         }
 
-        let session = init_session_builder(
+        let mut session_builder = init_session_builder(
             environment,
             execution_providers,
             intra_threads,
             session_config,
             auto_device,
-        )?
-        .commit_from_file(model_file_reference)?;
+            sessions,
+        )?;
+        let session = SessionPool::build(sessions, || {
+            Ok(session_builder.commit_from_file(&model_file_reference)?)
+        })?;
 
         let tokenizer = load_tokenizer_hf_hub(model_repo, max_length)?;
         Ok(Self::new(tokenizer, session, model_name))
@@ -83,8 +86,10 @@ impl Bgem3Embedding {
         model: UserDefinedBgem3Model,
         options: InitOptionsUserDefined,
     ) -> Result<Self> {
-        let (mut session_builder, max_length) = options.into_session_builder()?;
-        let session = session_builder.commit_from_memory(&model.onnx_file)?;
+        let (mut session_builder, max_length, sessions) = options.into_session_builder()?;
+        let session = SessionPool::build(sessions, || {
+            Ok(session_builder.commit_from_memory(&model.onnx_file)?)
+        })?;
 
         let tokenizer = load_tokenizer(model.tokenizer_files, max_length)?;
         Ok(Self::new(tokenizer, session, Bgem3Model::default()))
@@ -106,19 +111,21 @@ impl Bgem3Embedding {
             model_path.to_path_buf()
         };
 
-        let (mut session_builder, max_length) = options.into_session_builder()?;
-        let session = session_builder.commit_from_file(model_file)?;
+        let (mut session_builder, max_length, sessions) = options.into_session_builder()?;
+        let session = SessionPool::build(sessions, || {
+            Ok(session_builder.commit_from_file(&model_file)?)
+        })?;
 
         let tokenizer = load_tokenizer(tokenizer_files, max_length)?;
         Ok(Self::new(tokenizer, session, Bgem3Model::default()))
     }
 
     /// Private method to return an instance
-    fn new(tokenizer: Tokenizer, session: Session, model: Bgem3Model) -> Self {
+    fn new(tokenizer: Tokenizer, session: SessionPool, model: Bgem3Model) -> Self {
         let need_token_type_ids = session
-            .inputs()
+            .input_names()
             .iter()
-            .any(|input| input.name() == "token_type_ids");
+            .any(|name| name == "token_type_ids");
         Self {
             tokenizer,
             session,
@@ -157,7 +164,7 @@ impl Bgem3Embedding {
     /// `Bgem3Model::BGEM3Q` is dynamically quantized, so the vectors of a text vary slightly
     /// with the other texts in its batch.
     pub fn embed<S: AsRef<str> + Send + Sync>(
-        &mut self,
+        &self,
         texts: impl AsRef<[S]>,
         batch_size: Option<usize>,
     ) -> Result<Bgem3EmbeddingOutput> {
@@ -179,8 +186,8 @@ impl Bgem3Embedding {
             let session_inputs = encoded.session_inputs(self.need_token_type_ids)?;
             let current_batch_size = encoded.input_ids.nrows();
 
-            let outputs = self
-                .session
+            let mut session = self.session.get();
+            let outputs = session
                 .run(session_inputs)
                 .map_err(|e| Error::OrtSession(e.to_string()))?;
             if outputs.len() < 3 {

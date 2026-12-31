@@ -2,13 +2,13 @@
 use crate::common::HubRepo;
 use image::DynamicImage;
 use ndarray::{Array3, ArrayView3};
-use ort::{session::Session, value::Value};
+use ort::value::Value;
 #[cfg(feature = "hf-hub")]
 use std::path::PathBuf;
 use std::{io::Cursor, path::Path};
 
 use crate::{
-    common::{decode_image, init_session_builder, normalize, Error, Result},
+    common::{decode_image, init_session_builder, normalize, Error, Result, SessionPool},
     models::image_embedding::models_list,
     Embedding, ImageEmbeddingModel, ModelInfo,
 };
@@ -40,6 +40,7 @@ impl ImageEmbedding {
             intra_threads,
             session_config,
             auto_device,
+            sessions,
         } = options;
 
         let model_repo = ImageEmbedding::retrieve_model(
@@ -66,14 +67,17 @@ impl ImageEmbedding {
                     source: Box::new(e),
                 })?;
 
-        let session = init_session_builder(
+        let mut session_builder = init_session_builder(
             environment,
             execution_providers,
             intra_threads,
             session_config,
             auto_device,
-        )?
-        .commit_from_file(model_file_reference)?;
+            sessions,
+        )?;
+        let session = SessionPool::build(sessions, || {
+            Ok(session_builder.commit_from_file(&model_file_reference)?)
+        })?;
 
         Ok(Self::new(preprocessor, session))
     }
@@ -91,24 +95,28 @@ impl ImageEmbedding {
             intra_threads,
             session_config,
             auto_device,
+            sessions,
         } = options;
 
         let preprocessor = ImagePreprocessor::new(Compose::from_bytes(model.preprocessor_file)?);
 
-        let session = init_session_builder(
+        let mut session_builder = init_session_builder(
             environment,
             execution_providers,
             intra_threads,
             session_config,
             auto_device,
-        )?
-        .commit_from_memory(&model.onnx_file)?;
+            sessions,
+        )?;
+        let session = SessionPool::build(sessions, || {
+            Ok(session_builder.commit_from_memory(&model.onnx_file)?)
+        })?;
 
         Ok(Self::new(preprocessor, session))
     }
 
     /// Private method to return an instance
-    fn new(preprocessor: ImagePreprocessor, session: Session) -> Self {
+    fn new(preprocessor: ImagePreprocessor, session: SessionPool) -> Self {
         Self {
             preprocessor,
             session,
@@ -150,7 +158,7 @@ impl ImageEmbedding {
 
     /// Method to generate image embeddings for a Vec of image bytes
     pub fn embed_bytes(
-        &mut self,
+        &self,
         images: &[&[u8]],
         batch_size: Option<usize>,
     ) -> Result<Vec<Embedding>> {
@@ -186,7 +194,7 @@ impl ImageEmbedding {
     /// Accepts anything that can be referenced as a slice of elements implementing
     /// [`AsRef<Path>`], such as `Vec<String>`, `Vec<PathBuf>`, `&[&str]`, or `&[&Path]`.
     pub fn embed<S: AsRef<Path> + Send + Sync>(
-        &mut self,
+        &self,
         images: impl AsRef<[S]>,
         batch_size: Option<usize>,
     ) -> Result<Vec<Embedding>> {
@@ -243,7 +251,7 @@ impl ImageEmbedding {
     }
 
     /// Embed DynamicImages
-    pub fn embed_images(&mut self, imgs: Vec<DynamicImage>) -> Result<Vec<Embedding>> {
+    pub fn embed_images(&self, imgs: Vec<DynamicImage>) -> Result<Vec<Embedding>> {
         let inputs = imgs
             .into_iter()
             .map(|img| self.preprocessor.preprocess(img))
@@ -253,9 +261,9 @@ impl ImageEmbedding {
 
     /// Embed images already prepared by this model's [`ImagePreprocessor`].
     ///
-    /// This separates CPU image preprocessing from mutable ONNX Runtime inference, allowing
+    /// This separates CPU image preprocessing from ONNX Runtime inference, allowing
     /// callers to prepare later batches while the accelerator processes the current batch.
-    pub fn embed_preprocessed(&mut self, inputs: Vec<Array3<f32>>) -> Result<Vec<Embedding>> {
+    pub fn embed_preprocessed(&self, inputs: Vec<Array3<f32>>) -> Result<Vec<Embedding>> {
         if inputs.is_empty() {
             return Ok(Vec::new());
         }
@@ -264,14 +272,14 @@ impl ImageEmbedding {
         let pixel_values_array = ndarray::stack(ndarray::Axis(0), &inputs_view)
             .map_err(|e| Error::InvalidShape(e.to_string()))?;
 
-        let input_name = self.session.inputs()[0].name().to_string();
+        let input_name = self.session.input_names()[0].clone();
         let session_inputs = ort::inputs![
             input_name => Value::from_array(pixel_values_array)
                 .map_err(|e| Error::OrtSession(e.to_string()))?,
         ];
 
-        let outputs = self
-            .session
+        let mut session = self.session.get();
+        let outputs = session
             .run(session_inputs)
             .map_err(|e| Error::OrtSession(e.to_string()))?;
 
@@ -352,8 +360,7 @@ mod tests {
             crate::common::tests::relu_model_bytes(),
             br#"{"do_resize": false}"#.to_vec(),
         );
-        let mut model =
-            ImageEmbedding::try_new_from_user_defined(model, Default::default()).unwrap();
+        let model = ImageEmbedding::try_new_from_user_defined(model, Default::default()).unwrap();
         assert!(model.embed_preprocessed(Vec::new()).unwrap().is_empty());
         assert!(model.embed_images(Vec::new()).unwrap().is_empty());
     }
@@ -366,8 +373,7 @@ mod tests {
             crate::common::tests::relu_model_bytes(),
             br#"{"do_resize": false}"#.to_vec(),
         );
-        let mut model =
-            ImageEmbedding::try_new_from_user_defined(model, Default::default()).unwrap();
+        let model = ImageEmbedding::try_new_from_user_defined(model, Default::default()).unwrap();
         let files = Files::new("embed");
         let png_as_jpg = files.write("image.jpg", &png());
         let garbage = files.write("garbage.jpg", b"not an image");
@@ -394,8 +400,7 @@ mod tests {
             crate::common::tests::relu_model_bytes(),
             config.to_vec(),
         );
-        let mut model =
-            ImageEmbedding::try_new_from_user_defined(model, Default::default()).unwrap();
+        let model = ImageEmbedding::try_new_from_user_defined(model, Default::default()).unwrap();
         let files = Files::new("precedence");
         let valid = files.write("valid.png", &png());
         let garbage = files.write("garbage.png", b"not an image");
