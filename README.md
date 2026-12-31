@@ -45,6 +45,12 @@
 - [**Qdrant/clip-ViT-B-32-text**](https://huggingface.co/Qdrant/clip-ViT-B-32-text) `EmbeddingModel::ClipVitB32` - pairs with `clip-ViT-B-32-vision` for image-to-text search
 - [**jinaai/jina-embeddings-v2-base-code**](https://huggingface.co/jinaai/jina-embeddings-v2-base-code) `EmbeddingModel::JinaEmbeddingsV2BaseCode`
 - [**jinaai/jina-embeddings-v2-base-en**](https://huggingface.co/jinaai/jina-embeddings-v2-base-en) `EmbeddingModel::JinaEmbeddingsV2BaseEN`
+- [**jinaai/jina-embeddings-v2-small-en**](https://huggingface.co/Xenova/jina-embeddings-v2-small-en) `EmbeddingModel::JinaEmbeddingsV2SmallEN`
+- [**jinaai/jina-embeddings-v2-base-de**](https://huggingface.co/jinaai/jina-embeddings-v2-base-de) `EmbeddingModel::JinaEmbeddingsV2BaseDE`
+- [**jinaai/jina-embeddings-v2-base-zh**](https://huggingface.co/jinaai/jina-embeddings-v2-base-zh) `EmbeddingModel::JinaEmbeddingsV2BaseZH`
+- [**jinaai/jina-embeddings-v2-base-es**](https://huggingface.co/jinaai/jina-embeddings-v2-base-es) `EmbeddingModel::JinaEmbeddingsV2BaseES`
+- [**thenlper/gte-base**](https://huggingface.co/thenlper/gte-base) `EmbeddingModel::GTEBase`
+- [**thenlper/gte-large**](https://huggingface.co/Qdrant/gte-large-onnx) `EmbeddingModel::GTELarge`
 - [**google/embeddinggemma-300m**](https://huggingface.co/google/embeddinggemma-300m) `EmbeddingModel::EmbeddingGemma300M`
 - [**nomic-ai/nomic-embed-text-v2-moe**](https://huggingface.co/nomic-ai/nomic-embed-text-v2-moe) - requires `nomic-v2-moe` feature (candle backend)
 - [**google/embeddinggemma-2**](https://huggingface.co/google/embeddinggemma-2) - requires `embeddinggemma-2` feature (candle backend)

@@ -236,6 +236,12 @@ impl TextEmbedding {
 
             EmbeddingModel::JinaEmbeddingsV2BaseCode => Some(Pooling::Mean),
             EmbeddingModel::JinaEmbeddingsV2BaseEN => Some(Pooling::Mean),
+            EmbeddingModel::JinaEmbeddingsV2SmallEN => Some(Pooling::Mean),
+            EmbeddingModel::JinaEmbeddingsV2BaseDE => Some(Pooling::Mean),
+            EmbeddingModel::JinaEmbeddingsV2BaseZH => Some(Pooling::Mean),
+            EmbeddingModel::JinaEmbeddingsV2BaseES => Some(Pooling::Mean),
+            EmbeddingModel::GTEBase => Some(Pooling::Mean),
+            EmbeddingModel::GTELarge => Some(Pooling::Mean),
 
             EmbeddingModel::EmbeddingGemma300M => Some(Pooling::Mean),
             EmbeddingModel::EmbeddingGemma300MQ4 => Some(Pooling::Mean),
@@ -312,6 +318,12 @@ impl TextEmbedding {
             | EmbeddingModel::ClipVitB32
             | EmbeddingModel::JinaEmbeddingsV2BaseCode
             | EmbeddingModel::JinaEmbeddingsV2BaseEN
+            | EmbeddingModel::JinaEmbeddingsV2SmallEN
+            | EmbeddingModel::JinaEmbeddingsV2BaseDE
+            | EmbeddingModel::JinaEmbeddingsV2BaseZH
+            | EmbeddingModel::JinaEmbeddingsV2BaseES
+            | EmbeddingModel::GTEBase
+            | EmbeddingModel::GTELarge
             | EmbeddingModel::EmbeddingGemma300M
             | EmbeddingModel::SnowflakeArcticEmbedXS
             | EmbeddingModel::SnowflakeArcticEmbedS
