@@ -315,16 +315,8 @@ fn test_user_defined_embedding_model() {
     .expect("Could not read onnx file");
 
     // Load the tokenizer files
-    let tokenizer_files = TokenizerFiles {
-        tokenizer_file: std::fs::read(model_files_dir.join("tokenizer.json"))
-            .expect("Could not read tokenizer.json"),
-        config_file: std::fs::read(model_files_dir.join("config.json"))
-            .expect("Could not read config.json"),
-        special_tokens_map_file: std::fs::read(model_files_dir.join("special_tokens_map.json"))
-            .expect("Could not read special_tokens_map.json"),
-        tokenizer_config_file: std::fs::read(model_files_dir.join("tokenizer_config.json"))
-            .expect("Could not read tokenizer_config.json"),
-    };
+    let tokenizer_files =
+        TokenizerFiles::from_dir(&model_files_dir).expect("Could not read tokenizer files");
     // Create a UserDefinedEmbeddingModel
     let user_defined_model =
         UserDefinedEmbeddingModel::new(onnx_file, tokenizer_files).with_pooling(Pooling::Mean);
@@ -552,16 +544,8 @@ fn test_user_defined_reranking_model() {
     .expect("Could not read onnx file");
 
     // Load the tokenizer files
-    let tokenizer_files = TokenizerFiles {
-        tokenizer_file: std::fs::read(model_files_dir.join("tokenizer.json"))
-            .expect("Could not read tokenizer.json"),
-        config_file: std::fs::read(model_files_dir.join("config.json"))
-            .expect("Could not read config.json"),
-        special_tokens_map_file: std::fs::read(model_files_dir.join("special_tokens_map.json"))
-            .expect("Could not read special_tokens_map.json"),
-        tokenizer_config_file: std::fs::read(model_files_dir.join("tokenizer_config.json"))
-            .expect("Could not read tokenizer_config.json"),
-    };
+    let tokenizer_files =
+        TokenizerFiles::from_dir(&model_files_dir).expect("Could not read tokenizer files");
     // Create a UserDefinedEmbeddingModel
     let user_defined_model = UserDefinedRerankingModel::new(onnx_file, tokenizer_files);
 
