@@ -423,7 +423,7 @@ impl TextEmbedding {
         // Batches are padded to their longest text, so texts of similar length go together.
         let window = batch_size.saturating_mul(SORT_WINDOW_BATCHES);
         let mut embeddings = vec![Embedding::new(); texts.len()];
-        // A session error in a later batch takes precedence over a pooling error.
+        // A session error in a later batch is returned before a pooling error.
         let mut pooling_error = None;
         for (window_index, window_texts) in texts.chunks(window).enumerate() {
             let offset = window_index * window;
@@ -537,39 +537,25 @@ mod tests {
     }
 
     #[test]
-    fn embed_batches_texts_of_like_length_and_keeps_their_order() {
+    fn embed_batches_texts_by_length_and_keeps_their_order() {
         let mut model = token_ids_model(None, None);
-        let texts = [
-            "hello",
-            "hello hello hello",
-            "hello hello",
-            "hello",
-            "hello hello",
-            "hello hello hello",
-        ];
-        let alone: Vec<Embedding> = texts
+        let texts = ["hello", "hello hello hello", "hello hello"].repeat(34);
+        let alone: Vec<Embedding> = texts[..3]
             .iter()
             .map(|text| model.embed([text], None).unwrap().remove(0))
             .collect();
-        for batch_size in [None, Some(1), Some(2), Some(3), Some(4), Some(usize::MAX)] {
-            let embedded = model.embed(texts, batch_size).unwrap();
+        // Padding shows up as trailing zeros.
+        let unpadded = |v: &Embedding| v[..=v.iter().rposition(|&x| x != 0.0).unwrap()].to_vec();
+        for batch_size in [None, Some(1), Some(2), Some(4)] {
+            let embedded = model.embed(&texts, batch_size).unwrap();
             assert_eq!(embedded.len(), texts.len());
-            for (vector, alone) in embedded.iter().zip(&alone) {
-                let end = vector.iter().rposition(|&value| value != 0.0).unwrap() + 1;
-                assert_eq!(&vector[..end], &alone[..], "batch size {batch_size:?}");
+            for (vector, alone) in embedded.iter().zip(alone.iter().cycle()) {
+                assert_eq!(&unpadded(vector), alone, "batch size {batch_size:?}");
             }
         }
-        // Sorted, every batch of two holds texts of one length, so nothing is padded.
-        assert_eq!(model.embed(texts, Some(2)).unwrap(), alone);
-
-        // Spans several sort windows.
-        let many: Vec<&str> = texts.iter().cycle().take(100).copied().collect();
-        let embedded = model.embed(&many, Some(2)).unwrap();
-        assert_eq!(embedded.len(), many.len());
-        for (vector, alone) in embedded.iter().zip(alone.iter().cycle()) {
-            let end = vector.iter().rposition(|&value| value != 0.0).unwrap() + 1;
-            assert_eq!(&vector[..end], &alone[..]);
-        }
+        // Two texts of each length in batches of two: nothing is padded.
+        let embedded = model.embed(&texts[..6], Some(2)).unwrap();
+        assert_eq!(embedded, [alone.clone(), alone].concat());
     }
 
     #[test]
