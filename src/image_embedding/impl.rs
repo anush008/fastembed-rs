@@ -257,15 +257,9 @@ impl ImageEmbedding {
             ));
         }
 
-        let mut output = Vec::with_capacity(images.len());
-        let mut images = images.into_iter();
-        loop {
-            let batch: Vec<DynamicImage> = images.by_ref().take(batch_size).collect();
-            if batch.is_empty() {
-                return Ok(output);
-            }
-            output.extend(self.embed_preprocessed(self.preprocess_batch(batch, Ok)?)?);
-        }
+        in_batches(images, batch_size, |batch| {
+            self.embed_preprocessed(self.preprocess_batch(batch, Ok)?)
+        })
     }
 
     /// Embed images already prepared by this model's [`ImagePreprocessor`].
@@ -356,6 +350,23 @@ impl ImageEmbedding {
         };
 
         Ok(embeddings)
+    }
+}
+
+/// `embed` run on `items` in batches of at most `batch_size`, the outputs joined in order.
+fn in_batches<T, O>(
+    items: Vec<T>,
+    batch_size: usize,
+    mut embed: impl FnMut(Vec<T>) -> Result<Vec<O>>,
+) -> Result<Vec<O>> {
+    let mut output = Vec::with_capacity(items.len());
+    let mut items = items.into_iter();
+    loop {
+        let batch: Vec<T> = items.by_ref().take(batch_size).collect();
+        if batch.is_empty() {
+            return Ok(output);
+        }
+        output.extend(embed(batch)?);
     }
 }
 
@@ -531,6 +542,17 @@ mod tests {
         );
         assert!(result.is_err());
         assert_eq!(decoded.load(Ordering::Relaxed), 1);
+    }
+
+    #[test]
+    fn in_batches_runs_full_batches_then_the_rest() {
+        let mut sizes = Vec::new();
+        let output = in_batches((0..5).collect(), 2, |batch| {
+            sizes.push(batch.len());
+            Ok(batch)
+        });
+        assert_eq!(output.unwrap(), [0, 1, 2, 3, 4]);
+        assert_eq!(sizes, [2, 2, 1]);
     }
 
     #[test]
