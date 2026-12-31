@@ -438,57 +438,37 @@ impl TextEmbedding {
         Ok(embeddings)
     }
 
-    /// Embed search queries, with the query prompt of the model put before each one.
-    ///
-    /// Retrieval models such as E5, nomic-embed-text, ModernBERT Embed, EmbeddingGemma,
-    /// BGE, mxbai-embed and snowflake-arctic-embed were trained with a prompt before the
-    /// query, and their search quality drops without it. [`ModelInfo::query_prompt`]
-    /// holds the prompt of each model, as its model card gives it. With no prompt, such as
-    /// for a model brought with [`TextEmbedding::try_new_from_user_defined`], this is the
-    /// same as [`TextEmbedding::embed`].
-    ///
-    /// Embed the documents to search with [`TextEmbedding::passage_embed`].
+    /// Like [`TextEmbedding::embed`], with [`ModelInfo::query_prompt`] put before each text.
     pub fn query_embed<S: AsRef<str> + Send + Sync>(
         &mut self,
         texts: impl AsRef<[S]>,
         batch_size: Option<usize>,
     ) -> Result<Vec<Embedding>> {
-        let prompt = self.query_prompt.clone();
-        self.embed_with_prompt(prompt.as_deref(), texts.as_ref(), batch_size)
+        let prompt = self.query_prompt.clone().unwrap_or_default();
+        self.embed_with_prompt(&prompt, texts.as_ref(), batch_size)
     }
 
-    /// Embed documents to search, with the passage prompt of the model put before each one.
-    ///
-    /// Some models, such as E5, nomic-embed-text, ModernBERT Embed and EmbeddingGemma,
-    /// also expect a prompt before each document; [`ModelInfo::passage_prompt`] holds it.
-    /// For models that take no document prompt, this is the same as [`TextEmbedding::embed`].
-    ///
-    /// Embed the search queries with [`TextEmbedding::query_embed`].
+    /// Like [`TextEmbedding::embed`], with [`ModelInfo::passage_prompt`] put before each text.
     pub fn passage_embed<S: AsRef<str> + Send + Sync>(
         &mut self,
         texts: impl AsRef<[S]>,
         batch_size: Option<usize>,
     ) -> Result<Vec<Embedding>> {
-        let prompt = self.passage_prompt.clone();
-        self.embed_with_prompt(prompt.as_deref(), texts.as_ref(), batch_size)
+        let prompt = self.passage_prompt.clone().unwrap_or_default();
+        self.embed_with_prompt(&prompt, texts.as_ref(), batch_size)
     }
 
     fn embed_with_prompt<S: AsRef<str> + Send + Sync>(
         &mut self,
-        prompt: Option<&str>,
+        prompt: &str,
         texts: &[S],
         batch_size: Option<usize>,
     ) -> Result<Vec<Embedding>> {
-        match prompt {
-            None => self.embed(texts, batch_size),
-            Some(prompt) => {
-                let prompted: Vec<String> = texts
-                    .iter()
-                    .map(|text| format!("{prompt}{}", text.as_ref()))
-                    .collect();
-                self.embed(prompted, batch_size)
-            }
-        }
+        let prompted: Vec<String> = texts
+            .iter()
+            .map(|text| format!("{prompt}{}", text.as_ref()))
+            .collect();
+        self.embed(prompted, batch_size)
     }
 }
 
@@ -616,7 +596,6 @@ mod tests {
     fn query_and_passage_embed_put_the_prompt_before_each_text() {
         let mut model = token_ids_model(None, None);
         let texts = ["hello", "hello hello"];
-        // No prompt: the same as `embed`.
         let plain = model.embed(texts, None).unwrap();
         assert_eq!(model.query_embed(texts, None).unwrap(), plain);
         assert_eq!(model.passage_embed(texts, None).unwrap(), plain);

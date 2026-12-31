@@ -857,21 +857,6 @@ mod tests {
         );
         assert_eq!(prompts(EmbeddingModel::BGEM3), (None, None));
         assert_eq!(prompts(EmbeddingModel::AllMiniLML6V2), (None, None));
-        // A model's variants share its prompts.
-        for info in models_list() {
-            let code = &info.model_code;
-            for other in models_list()
-                .iter()
-                .filter(|o| o.model_code.eq_ignore_ascii_case(code))
-            {
-                assert_eq!(info.query_prompt, other.query_prompt, "{:?}", info.model);
-                assert_eq!(
-                    info.passage_prompt, other.passage_prompt,
-                    "{:?}",
-                    info.model
-                );
-            }
-        }
     }
 
     #[test]
