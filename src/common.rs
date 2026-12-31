@@ -992,8 +992,8 @@ fn default_environment() -> Result<Environment> {
     Ok(environment)
 }
 
-/// The requested thread count, else the cores split evenly between the sessions, at least one
-/// thread each. ONNX Runtime picks the count itself when the core count is unknown.
+/// The requested thread count, else the cores split between the sessions. ONNX Runtime picks
+/// the count itself when the core count is unknown.
 #[cfg(feature = "onnx")]
 fn intra_threads_or(
     requested: Option<usize>,
@@ -1007,23 +1007,8 @@ fn intra_threads_or(
     })
 }
 
-/// Checks the number of sessions asked for in the init options.
-#[cfg(feature = "onnx")]
-pub(crate) fn check_sessions(sessions: usize) -> Result<()> {
-    if sessions == 0 {
-        return Err(Error::InvalidArgument(
-            "sessions must be greater than 0".into(),
-        ));
-    }
-    Ok(())
-}
-
-/// One or more ONNX Runtime sessions of the same model.
-///
-/// ONNX Runtime sessions are not safe to run from two threads at once, so each run takes a
-/// session out of the pool and puts it back when it is done. With one session, concurrent
-/// calls take turns; with `n` sessions, `n` calls run at the same time. Each session holds its
-/// own copy of the model weights.
+/// Sessions of one model. An ORT session can't run from two threads at once, so each run
+/// takes one out and puts it back when done.
 #[cfg(feature = "onnx")]
 pub(crate) struct SessionPool {
     idle: Mutex<Vec<Session>>,
@@ -1034,38 +1019,36 @@ pub(crate) struct SessionPool {
 
 #[cfg(feature = "onnx")]
 impl SessionPool {
-    /// Commits `sessions` sessions, one per call of `commit`.
     pub(crate) fn build(
         sessions: usize,
         mut commit: impl FnMut() -> Result<Session>,
     ) -> Result<Self> {
-        check_sessions(sessions)?;
+        if sessions == 0 {
+            return Err(Error::InvalidArgument(
+                "sessions must be greater than 0".into(),
+            ));
+        }
         let sessions = (0..sessions)
             .map(|_| commit())
             .collect::<Result<Vec<_>>>()?;
-        Ok(Self::from_sessions(sessions))
-    }
-
-    fn from_sessions(sessions: Vec<Session>) -> Self {
         let input_names = sessions[0]
             .inputs()
             .iter()
             .map(|input| input.name().to_string())
             .collect();
-        Self {
+        Ok(Self {
             size: sessions.len(),
             idle: Mutex::new(sessions),
             returned: std::sync::Condvar::new(),
             input_names,
-        }
+        })
     }
 
-    /// The names of the model's inputs, in graph order.
     pub(crate) fn input_names(&self) -> &[String] {
         &self.input_names
     }
 
-    /// Takes an idle session, waiting for one if every session is running.
+    /// Waits for an idle session.
     pub(crate) fn get(&self) -> PooledSession<'_> {
         let mut idle = self.idle.lock().unwrap_or_else(PoisonError::into_inner);
         loop {
@@ -1093,8 +1076,7 @@ impl std::fmt::Debug for SessionPool {
     }
 }
 
-/// A session taken from a [`SessionPool`]. It goes back to the pool when dropped, also when a
-/// run panics.
+/// Goes back to the pool on drop, also on panic.
 #[cfg(feature = "onnx")]
 pub(crate) struct PooledSession<'p> {
     pool: &'p SessionPool,
@@ -1617,7 +1599,6 @@ pub(crate) mod tests {
         assert_eq!(intra_threads_or(None, cores(), 4), Some(2));
         assert_eq!(intra_threads_or(None, cores(), 3), Some(2));
         assert_eq!(intra_threads_or(None, cores(), 16), Some(1));
-        // A requested count is per session and kept as it is.
         assert_eq!(intra_threads_or(Some(8), cores(), 4), Some(8));
     }
 

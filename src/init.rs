@@ -43,11 +43,8 @@ pub struct InitOptionsWithLength<M> {
     /// execution provider automatically. Execution providers passed through
     /// `execution_providers` take precedence over automatic selection.
     pub auto_device: Option<AutoDevicePolicy>,
-    /// Number of ONNX Runtime sessions the model keeps, 1 by default. Calls made from
-    /// different threads at once run on different sessions in parallel, and wait for a free
-    /// session when all are busy. Each session holds its own copy of the model weights, so
-    /// memory grows with this number. When `intra_threads` is `None`, the CPU cores are split
-    /// evenly between the sessions.
+    /// Number of sessions, so that this many calls can run in parallel. Default 1.
+    /// Each session holds its own copy of the model weights.
     pub sessions: usize,
 }
 
@@ -75,11 +72,8 @@ pub struct InitOptions<M> {
     /// execution provider automatically. Execution providers passed through
     /// `execution_providers` take precedence over automatic selection.
     pub auto_device: Option<AutoDevicePolicy>,
-    /// Number of ONNX Runtime sessions the model keeps, 1 by default. Calls made from
-    /// different threads at once run on different sessions in parallel, and wait for a free
-    /// session when all are busy. Each session holds its own copy of the model weights, so
-    /// memory grows with this number. When `intra_threads` is `None`, the CPU cores are split
-    /// evenly between the sessions.
+    /// Number of sessions, so that this many calls can run in parallel. Default 1.
+    /// Each session holds its own copy of the model weights.
     pub sessions: usize,
 }
 
@@ -216,9 +210,7 @@ impl<M: Default + HasMaxLength> InitOptionsWithLength<M> {
         self
     }
 
-    /// Set the number of ONNX Runtime sessions the model keeps, so that this many calls from
-    /// different threads can run at the same time. Each session holds its own copy of the
-    /// model weights. See the `sessions` field.
+    /// Set the number of sessions, so that this many calls can run in parallel.
     pub fn with_sessions(mut self, sessions: usize) -> Self {
         self.sessions = sessions;
         self
@@ -286,9 +278,7 @@ impl<M: Default> InitOptions<M> {
         self
     }
 
-    /// Set the number of ONNX Runtime sessions the model keeps, so that this many calls from
-    /// different threads can run at the same time. Each session holds its own copy of the
-    /// model weights. See the `sessions` field.
+    /// Set the number of sessions, so that this many calls can run in parallel.
     pub fn with_sessions(mut self, sessions: usize) -> Self {
         self.sessions = sessions;
         self

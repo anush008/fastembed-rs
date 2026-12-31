@@ -215,9 +215,7 @@ println!("Rerank result: {:?}", results);
 
 ### Sharing a model across threads
 
-`TextEmbedding`, `SparseTextEmbedding`, `ImageEmbedding`, `TextRerank` and `Bgem3Embedding` embed through `&self`, so one model can sit in an `Arc` and serve every request of a web server, with no `Mutex` around it.
-
-An ONNX Runtime session runs one call at a time, so by default concurrent calls take turns. `with_sessions(n)` keeps `n` sessions, so that `n` calls run in parallel. Each session holds its own copy of the model weights, so memory grows with `n`. Unless you set `with_intra_threads`, the CPU cores are split evenly between the sessions.
+The ONNX models take `&self`, so one model can go in an `Arc` and serve many threads without a `Mutex`. By default calls take turns. `with_sessions(n)` lets `n` calls run in parallel, at the cost of `n` copies of the weights in memory.
 
 ```rust
 use std::sync::Arc;
@@ -227,7 +225,6 @@ let model = Arc::new(TextEmbedding::try_new(
     TextInitOptions::new(EmbeddingModel::BGESmallENV15).with_sessions(4),
 )?);
 
-// Clone the `Arc` into each request handler or thread.
 let handles: Vec<_> = (0..4)
     .map(|i| {
         let model = Arc::clone(&model);
