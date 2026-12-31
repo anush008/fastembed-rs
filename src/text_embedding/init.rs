@@ -266,6 +266,9 @@ pub struct TextEmbedding {
     pub(crate) need_token_type_ids: bool,
     pub(crate) quantization: QuantizationMode,
     pub(crate) output_key: Option<OutputKey>,
+    pub(crate) dim: Option<usize>,
+    pub(crate) matryoshka: Option<super::output::Matryoshka>,
+    pub(crate) output_dim: Option<usize>,
 }
 
 #[cfg(test)]
