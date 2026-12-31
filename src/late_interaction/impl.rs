@@ -16,10 +16,8 @@ use crate::{
 use super::LateInteractionInitOptions;
 use super::{LateInteractionTextEmbedding, DEFAULT_BATCH_SIZE};
 
-/// The tokens that tell a query from a document, `[unused0]` and `[unused1]` in BERT's vocabulary.
-const QUERY_MARKER_ID: i64 = 1;
-const DOCUMENT_MARKER_ID: i64 = 2;
-/// Queries shorter than this many tokens, before the marker, are padded with `[MASK]` up to it.
+/// With query expansion, queries shorter than this many tokens, before the marker, are padded
+/// with `[MASK]` up to it.
 const MIN_QUERY_LENGTH: usize = 31;
 
 impl LateInteractionTextEmbedding {
@@ -59,7 +57,8 @@ impl LateInteractionTextEmbedding {
         let session = SessionPool::build(sessions, || {
             Ok(session_builder.commit_from_file(&model_path)?)
         })?;
-        // One token is left for the query or document marker.
+        // Leaves room for the query or document marker. PyLate's `model_max_length` already does,
+        // and the tokenizer applies the lower of the two.
         let tokenizer = load_tokenizer_hf_hub(model_repo, max_length.saturating_sub(1))?;
 
         let mask_token_id = tokenizer
@@ -118,12 +117,10 @@ impl LateInteractionTextEmbedding {
             documents.len(),
             batch_size,
             self.input_shape,
-            |range| {
-                let inputs: Vec<&str> = documents[range].iter().map(|d| d.as_ref()).collect();
-                encode_unpadded(&self.tokenizer, inputs)
-            },
+            |range| self.encode(&documents[range]),
             |rows, encoded| {
-                let input_ids = with_marker(&encoded.input_ids, DOCUMENT_MARKER_ID);
+                let marker = self.model.style().document_marker;
+                let input_ids = with_marker(&encoded.input_ids, marker);
                 let attention_mask = with_marker(&encoded.attention_mask, 1);
                 self.run(&input_ids, &attention_mask, |batch| {
                     for ((&row, vectors), (ids, mask)) in rows
@@ -149,8 +146,10 @@ impl LateInteractionTextEmbedding {
         Ok(output)
     }
 
-    /// One vector per token of each query. A query shorter than 32 tokens is padded with
-    /// `[MASK]` tokens up to 32, and each of them gets a vector too.
+    /// One vector per token of each query. For [`LateInteractionModel::AnswerAIColbertSmallV1`]
+    /// and [`LateInteractionModel::ColbertV2`], a query shorter than 32 tokens is padded with
+    /// `[MASK]` tokens up to 32, and each of them gets a vector too. The vectors of the other
+    /// models are normalized.
     ///
     /// `batch_size` defaults to 32.
     pub fn query_embed<S: AsRef<str> + Send + Sync>(
@@ -160,14 +159,19 @@ impl LateInteractionTextEmbedding {
     ) -> Result<Vec<Vec<Embedding>>> {
         let queries = queries.as_ref();
         let batch_size = check_batch_size(batch_size)?;
-        let inputs: Vec<&str> = queries.iter().map(|q| q.as_ref()).collect();
-        let encodings = encode_unpadded(&self.tokenizer, inputs)?;
+        let style = self.model.style();
+        let encodings = self.encode(queries)?;
 
-        // Queries of the same length after the [MASK] padding run together.
+        // Queries of the same length after any [MASK] padding run together.
+        let min_length = if style.query_expansion {
+            MIN_QUERY_LENGTH
+        } else {
+            0
+        };
         let mut by_length: BTreeMap<usize, Vec<usize>> = BTreeMap::new();
         for (row, encoding) in encodings.iter().enumerate() {
             by_length
-                .entry(encoding.len().max(MIN_QUERY_LENGTH))
+                .entry(encoding.len().max(min_length))
                 .or_default()
                 .push(row);
         }
@@ -183,17 +187,35 @@ impl LateInteractionTextEmbedding {
                         attention_mask[[i, j]] = 1;
                     }
                 }
-                let input_ids = with_marker(&input_ids, QUERY_MARKER_ID);
+                let input_ids = with_marker(&input_ids, style.query_marker);
                 let attention_mask = with_marker(&attention_mask, 1);
                 self.run(&input_ids, &attention_mask, |batch| {
                     for (&row, vectors) in rows.iter().zip(batch.outer_iter()) {
-                        output[row] = vectors.outer_iter().map(|v| v.to_vec()).collect();
+                        output[row] = vectors
+                            .outer_iter()
+                            .map(|vector| match style.query_expansion {
+                                true => vector.to_vec(),
+                                false => normalize(&vector.to_vec()),
+                            })
+                            .collect();
                     }
                     Ok(())
                 })?;
             }
         }
         Ok(output)
+    }
+
+    /// Tokenizes `texts` without padding, lowercased first for a model trained on lowercase text.
+    fn encode<S: AsRef<str>>(&self, texts: &[S]) -> Result<Vec<tokenizers::Encoding>> {
+        if self.model.style().lowercase {
+            let lowered: Vec<String> = texts.iter().map(|t| t.as_ref().to_lowercase()).collect();
+            let inputs: Vec<&str> = lowered.iter().map(String::as_str).collect();
+            encode_unpadded(&self.tokenizer, inputs)
+        } else {
+            let inputs: Vec<&str> = texts.iter().map(|t| t.as_ref()).collect();
+            encode_unpadded(&self.tokenizer, inputs)
+        }
     }
 
     /// Runs one batch and passes its `[batch, tokens, dim]` output to `read`.

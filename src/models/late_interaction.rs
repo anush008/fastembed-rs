@@ -10,6 +10,40 @@ pub enum LateInteractionModel {
     AnswerAIColbertSmallV1,
     /// colbert-ir/colbertv2.0
     ColbertV2,
+    /// mixedbread-ai/mxbai-edge-colbert-v0-17m
+    MxbaiEdgeColbert17M,
+    /// lightonai/LateOn
+    LateOn,
+}
+
+/// How a model family marks and pads its inputs.
+pub(crate) struct Style {
+    pub(crate) query_marker: i64,
+    pub(crate) document_marker: i64,
+    /// Short queries are padded with `[MASK]` to 32 tokens, and those get vectors too.
+    pub(crate) query_expansion: bool,
+    /// The model was trained on lowercased text.
+    pub(crate) lowercase: bool,
+}
+
+impl LateInteractionModel {
+    pub(crate) fn style(&self) -> Style {
+        match self {
+            Self::AnswerAIColbertSmallV1 | Self::ColbertV2 => Style {
+                query_marker: 1,
+                document_marker: 2,
+                query_expansion: true,
+                lowercase: false,
+            },
+            // PyLate exports, with their own [Q] and [D] tokens.
+            Self::MxbaiEdgeColbert17M | Self::LateOn => Style {
+                query_marker: 50368,
+                document_marker: 50369,
+                query_expansion: false,
+                lowercase: matches!(self, Self::MxbaiEdgeColbert17M),
+            },
+        }
+    }
 }
 
 pub fn models_list() -> Vec<ModelInfo<LateInteractionModel>> {
@@ -30,6 +64,30 @@ pub fn models_list() -> Vec<ModelInfo<LateInteractionModel>> {
             dim: 128,
             description: String::from("English ColBERTv2, 128 dimensions per token"),
             model_code: String::from("colbert-ir/colbertv2.0"),
+            model_file: String::from("model.onnx"),
+            additional_files: Vec::new(),
+            output_key: None,
+            query_prompt: None,
+            passage_prompt: None,
+        },
+        ModelInfo {
+            model: LateInteractionModel::MxbaiEdgeColbert17M,
+            dim: 48,
+            description: String::from("Tiny English ColBERT model, 48 dimensions per token"),
+            model_code: String::from("mixedbread-ai/mxbai-edge-colbert-v0-17m"),
+            model_file: String::from("model.onnx"),
+            additional_files: Vec::new(),
+            output_key: None,
+            query_prompt: None,
+            passage_prompt: None,
+        },
+        ModelInfo {
+            model: LateInteractionModel::LateOn,
+            dim: 128,
+            description: String::from(
+                "English ModernBERT ColBERT model, 128 dimensions per token, 300 token context",
+            ),
+            model_code: String::from("lightonai/LateOn"),
             model_file: String::from("model.onnx"),
             additional_files: Vec::new(),
             output_key: None,
