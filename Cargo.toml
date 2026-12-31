@@ -2,7 +2,7 @@
 name = "fastembed"
 version = "8.2.0"
 edition = "2021"
-rust-version = "1.88"
+rust-version = "1.94"
 description = "Library for generating vector embeddings, reranking locally."
 license = "Apache-2.0"
 authors = [
