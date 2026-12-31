@@ -65,7 +65,7 @@ pub fn get_cache_dir() -> String {
     std::env::var("FASTEMBED_CACHE_DIR").unwrap_or(DEFAULT_CACHE_DIR.into())
 }
 
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, Default, PartialEq)]
 pub struct SparseEmbedding {
     pub indices: Vec<usize>,
     pub values: Vec<f32>,
@@ -994,6 +994,38 @@ pub(crate) fn pad_to_batch(
     encodings_to_batch(&encodings)
 }
 
+/// How many batches are sorted by length at a time, to bound the encodings held in memory.
+#[cfg(feature = "onnx")]
+pub(crate) const SORT_WINDOW_BATCHES: usize = 8;
+
+/// Tokenizes `inputs` into padded batches of at most `batch_size`, each with the positions in
+/// `inputs` of its rows. With right padding, texts of similar token length share a batch, so one
+/// long text doesn't pad the short ones. Left padding moves the first token, which CLS pooling
+/// reads, and without padding only texts of one length can share a batch, so both keep the order.
+#[cfg(feature = "onnx")]
+pub(crate) fn length_sorted_batches<'t>(
+    tokenizer: &'t Tokenizer,
+    inputs: impl Into<Inputs>,
+    batch_size: usize,
+    fixed_length: Option<usize>,
+) -> Result<impl Iterator<Item = Result<(Vec<usize>, EncodedBatch)>> + 't> {
+    let mut encodings: Vec<_> = encode_unpadded(tokenizer, inputs)?
+        .into_iter()
+        .enumerate()
+        .collect();
+    let right_padded = tokenizer
+        .get_padding()
+        .is_some_and(|padding| padding.direction == PaddingDirection::Right);
+    if right_padded {
+        encodings.sort_by_key(|(_, encoding)| encoding.len());
+    }
+    let mut sorted = encodings.into_iter();
+    Ok(std::iter::from_fn(move || {
+        let (rows, batch): (Vec<usize>, Vec<_>) = sorted.by_ref().take(batch_size).unzip();
+        (!rows.is_empty()).then(|| Ok((rows, pad_to_batch(tokenizer, batch, fixed_length)?)))
+    }))
+}
+
 #[cfg(feature = "onnx")]
 fn encodings_to_batch(encodings: &[Encoding]) -> Result<EncodedBatch> {
     let encoding_length = encodings.first().ok_or(Error::EmptyTokenizations)?.len();
@@ -1801,6 +1833,24 @@ pub(crate) mod tests {
     }
 
     /// Tokenizer files whose post-processor adds two special tokens to a text, three to a pair.
+    #[test]
+    fn length_sorted_batches_cover_every_text_once() {
+        let tokenizer = load_tokenizer(bert_tokenizer_files(), 512).unwrap();
+        let texts = ["hello hello hello", "hello", "hello hello", "hello"];
+        let mut seen = Vec::new();
+        let mut widths = Vec::new();
+        for batch in length_sorted_batches(&tokenizer, texts.as_slice(), 2, None).unwrap() {
+            let (rows, batch) = batch.unwrap();
+            assert_eq!(batch.input_ids.nrows(), rows.len());
+            widths.push(batch.input_ids.ncols());
+            seen.extend(rows);
+        }
+        seen.sort();
+        assert_eq!(seen, [0, 1, 2, 3]);
+        // The two one-word texts share a batch: [CLS] hello [SEP].
+        assert_eq!(widths, [3, 5]);
+    }
+
     pub(crate) fn bert_tokenizer_files() -> TokenizerFiles {
         let mut files = tokenizer_files(r#"{"model_max_length": 512, "pad_token": "[PAD]"}"#);
         let mut tokenizer: serde_json::Value =

@@ -3,7 +3,9 @@ use crate::common::HubRepo;
 #[cfg(feature = "hf-hub")]
 use crate::common::{init_session_builder, load_tokenizer_hf_hub};
 use crate::{
-    common::{encode_batch, load_tokenizer, Error, Result, SessionPool},
+    common::{
+        length_sorted_batches, load_tokenizer, Error, Result, SessionPool, SORT_WINDOW_BATCHES,
+    },
     models::bgem3::{models_list, Bgem3Model},
     text_embedding::InitOptionsUserDefined,
     ModelInfo, SparseEmbedding, TokenizerFiles,
@@ -176,41 +178,49 @@ impl Bgem3Embedding {
             ));
         }
 
-        let mut all_dense = Vec::with_capacity(texts.len());
-        let mut all_sparse = Vec::with_capacity(texts.len());
-        let mut all_colbert = Vec::with_capacity(texts.len());
+        let window = batch_size.saturating_mul(SORT_WINDOW_BATCHES);
+        let mut all_dense = vec![Vec::new(); texts.len()];
+        let mut all_sparse = vec![SparseEmbedding::default(); texts.len()];
+        let mut all_colbert = vec![Vec::new(); texts.len()];
 
-        for batch in texts.chunks(batch_size) {
-            let inputs: Vec<&str> = batch.iter().map(|text| text.as_ref()).collect();
-            let mut encoded = encode_batch(&self.tokenizer, inputs)?;
-            let session_inputs = encoded.session_inputs(self.need_token_type_ids)?;
-            let current_batch_size = encoded.input_ids.nrows();
+        for (window_index, window_texts) in texts.chunks(window).enumerate() {
+            let offset = window_index * window;
+            let inputs: Vec<&str> = window_texts.iter().map(|text| text.as_ref()).collect();
+            for batch in length_sorted_batches(&self.tokenizer, inputs, batch_size, None)? {
+                let (rows, mut encoded) = batch?;
+                let session_inputs = encoded.session_inputs(self.need_token_type_ids)?;
 
-            let mut session = self.session.get();
-            let outputs = session
-                .run(session_inputs)
-                .map_err(|e| Error::OrtSession(e.to_string()))?;
-            if outputs.len() < 3 {
-                return Err(Error::Other(format!(
-                    "BGE-M3 expects the model to return 3 outputs (dense, sparse, colbert), got {}",
-                    outputs.len()
-                )));
+                let mut session = self.session.get();
+                let outputs = session
+                    .run(session_inputs)
+                    .map_err(|e| Error::OrtSession(e.to_string()))?;
+                if outputs.len() < 3 {
+                    return Err(Error::Other(format!(
+                        "BGE-M3 expects the model to return 3 outputs (dense, sparse, colbert), got {}",
+                        outputs.len()
+                    )));
+                }
+
+                // gpahal/bge-m3-onnx-int8 returns outputs in this exact order:
+                // outputs[0] -> dense_vecs: [batch_size, 1024]
+                // outputs[1] -> sparse_vecs: [batch_size, seq_len, 1]
+                // outputs[2] -> colbert_vecs: [batch_size, seq_len - 1, 1024]
+
+                let dense = dense_vectors(&output_view(&outputs[0])?, rows.len())?;
+                let sparse = output_view(&outputs[1])?;
+                let sparse =
+                    sparse_embeddings(&sparse, &encoded.input_ids, &encoded.attention_mask)?;
+                let colbert = output_view(&outputs[2])?;
+                let colbert = colbert_vectors(&colbert, &encoded.attention_mask)?;
+
+                for (((row, dense), sparse), colbert) in
+                    rows.into_iter().zip(dense).zip(sparse).zip(colbert)
+                {
+                    all_dense[offset + row] = dense;
+                    all_sparse[offset + row] = sparse;
+                    all_colbert[offset + row] = colbert;
+                }
             }
-
-            // gpahal/bge-m3-onnx-int8 returns outputs in this exact order:
-            // outputs[0] -> dense_vecs: [batch_size, 1024]
-            // outputs[1] -> sparse_vecs: [batch_size, seq_len, 1]
-            // outputs[2] -> colbert_vecs: [batch_size, seq_len - 1, 1024]
-
-            let dense = output_view(&outputs[0])?;
-            let sparse = output_view(&outputs[1])?;
-            let sparse = sparse_embeddings(&sparse, &encoded.input_ids, &encoded.attention_mask)?;
-            let colbert = output_view(&outputs[2])?;
-            let colbert = colbert_vectors(&colbert, &encoded.attention_mask)?;
-
-            all_dense.extend(dense_vectors(&dense, current_batch_size)?);
-            all_sparse.extend(sparse);
-            all_colbert.extend(colbert);
         }
 
         Ok(Bgem3EmbeddingOutput {

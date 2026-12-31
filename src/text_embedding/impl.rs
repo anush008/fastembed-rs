@@ -6,8 +6,8 @@ use crate::common::HubRepo;
 use crate::common::{init_session_builder, load_tokenizer_hf_hub};
 use crate::{
     common::{
-        encode_batch, encode_unpadded, load_tokenizer, pad_to_batch, token_counts, EncodedBatch,
-        Error, Result, SessionPool,
+        encode_batch, length_sorted_batches, load_tokenizer, token_counts, EncodedBatch, Error,
+        Result, SessionPool, SORT_WINDOW_BATCHES,
     },
     models::{text_embedding::models_list, ModelTrait},
     pooling::Pooling,
@@ -16,16 +16,13 @@ use crate::{
 };
 #[cfg(feature = "hf-hub")]
 use std::path::PathBuf;
-use tokenizers::{PaddingDirection, Tokenizer};
+use tokenizers::Tokenizer;
 
 #[cfg(feature = "hf-hub")]
 use super::TextInitOptions;
 use super::{
     output, InitOptionsUserDefined, TextEmbedding, UserDefinedEmbeddingModel, DEFAULT_BATCH_SIZE,
 };
-
-/// How many batches `embed` sorts by length at a time, to bound the encodings held in memory.
-const SORT_WINDOW_BATCHES: usize = 8;
 
 impl TextEmbedding {
     /// Try to create a new TextEmbedding instance
@@ -548,27 +545,11 @@ impl TextEmbedding {
                 }
                 None => window_texts.iter().map(|text| text.as_ref()).collect(),
             };
-            let mut encodings: Vec<_> = encode_unpadded(&self.tokenizer, inputs)?
-                .into_iter()
-                .enumerate()
-                .collect();
-            // Left padding moves the first token, which CLS pooling reads, and without padding
-            // only texts of one length can share a batch, so both keep the given batches.
-            let right_padded = self
-                .tokenizer
-                .get_padding()
-                .is_some_and(|padding| padding.direction == PaddingDirection::Right);
-            if right_padded {
-                encodings.sort_by_key(|(_, encoding)| encoding.len());
-            }
-            let mut sorted = encodings.into_iter();
-            loop {
-                let (rows, batch): (Vec<usize>, Vec<_>) = sorted.by_ref().take(batch_size).unzip();
-                if rows.is_empty() {
-                    break;
-                }
-                let output =
-                    self.run_encoded(pad_to_batch(&self.tokenizer, batch, self.fixed_length)?)?;
+            let batches =
+                length_sorted_batches(&self.tokenizer, inputs, batch_size, self.fixed_length)?;
+            for batch in batches {
+                let (rows, batch) = batch?;
+                let output = self.run_encoded(batch)?;
                 if pooling_error.is_some() {
                     continue;
                 }
