@@ -5,8 +5,9 @@ use crate::{Embedding, Result};
 /// Implemented by `TextEmbedding`, `Qwen3TextEmbedding`, `NomicV2MoeTextEmbedding`,
 /// `BertTextEmbedding` and `EmbeddingGemma2TextEmbedding`, as their features enable them.
 pub trait Embed {
-    /// One vector per text, in order. `None` uses the model's default batch size: 256 for
-    /// ONNX models, the whole slice in one call for candle models.
+    /// One vector per text, in order. `None` uses the model's default: 256 texts per batch for
+    /// ONNX models (the whole slice for dynamically quantized ones), and the whole slice in one
+    /// call for candle models.
     fn embed_batch(&mut self, texts: &[&str], batch_size: Option<usize>) -> Result<Vec<Embedding>>;
 }
 
