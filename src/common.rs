@@ -41,6 +41,7 @@ use tokenizers::Encoding;
 #[cfg(feature = "onnx")]
 use tokenizers::Inputs;
 #[cfg(any(
+    feature = "onnx",
     feature = "qwen3-text",
     feature = "nomic-v2-moe",
     feature = "bert-text",
@@ -55,7 +56,7 @@ use tokenizers::PaddingParams;
     feature = "embeddinggemma-2"
 ))]
 use tokenizers::{EncodeOptions, Tokenizer, TruncationParams};
-#[cfg(feature = "qwen3-text")]
+#[cfg(any(feature = "onnx", feature = "qwen3-text"))]
 use tokenizers::{PaddingDirection, PaddingStrategy, Token};
 
 const DEFAULT_CACHE_DIR: &str = ".fastembed_cache";
@@ -362,6 +363,7 @@ pub fn load_tokenizer(tokenizer_files: TokenizerFiles, max_length: usize) -> Res
 /// `EncodeOptions` with the given padding and truncation. The struct is non-exhaustive, so it
 /// cannot be built with a struct expression.
 #[cfg(any(
+    feature = "onnx",
     feature = "qwen3-text",
     feature = "nomic-v2-moe",
     feature = "bert-text",
@@ -379,7 +381,7 @@ pub(crate) fn encode_options(
 
 /// The attention mask of an encoding. tokenizers returns none for an encoding it did not pad, and
 /// then every token is attended to.
-#[cfg(any(feature = "qwen3-text", feature = "nomic-v2-moe"))]
+#[cfg(any(feature = "onnx", feature = "qwen3-text", feature = "nomic-v2-moe"))]
 pub(crate) fn attention_mask_of(encoding: &Encoding) -> std::borrow::Cow<'_, [u8]> {
     match encoding.attention_mask() {
         Some(mask) => std::borrow::Cow::Borrowed(mask),
@@ -455,7 +457,7 @@ fn truncation_json(truncation: &TruncationParams) -> serde_json::Value {
 
 /// Pads `encodings` to one length, as `tokenizers` pads a batch: to the longest encoding, or to
 /// the fixed length of the strategy, and then up to a multiple of `pad_to_multiple_of`.
-#[cfg(feature = "qwen3-text")]
+#[cfg(any(feature = "onnx", feature = "qwen3-text"))]
 pub(crate) fn pad_batch(encodings: &mut [Encoding], padding: &PaddingParams) {
     let longest = encodings.iter().map(Encoding::len).max().unwrap_or(0);
     let mut target = match padding.strategy {
@@ -925,6 +927,35 @@ pub(crate) fn encode_batch(
         .encode(inputs, &EncodeOptions::default())
         .wait()
         .map_err(|e| Error::Tokenization(format!("Failed to encode the batch: {e}")))?;
+    encodings_to_batch(&encodings)
+}
+
+/// Tokenize a batch without padding, each text truncated as the tokenizer is set to.
+#[cfg(feature = "onnx")]
+pub(crate) fn encode_unpadded(
+    tokenizer: &Tokenizer,
+    inputs: impl Into<Inputs>,
+) -> Result<Vec<Encoding>> {
+    let options = encode_options(
+        tokenizers::Override::Off,
+        tokenizers::Override::InheritConfig,
+    );
+    tokenizer
+        .encode(inputs, &options)
+        .wait()
+        .map_err(|e| Error::Tokenization(format!("Failed to encode the batch: {e}")))
+}
+
+/// Pads encodings from [`encode_unpadded`] with the tokenizer's padding, as [`encode_batch`]
+/// would have padded them together, into `[batch, sequence]` tensors.
+#[cfg(feature = "onnx")]
+pub(crate) fn pad_to_batch(
+    tokenizer: &Tokenizer,
+    mut encodings: Vec<Encoding>,
+) -> Result<EncodedBatch> {
+    if let Some(padding) = tokenizer.get_padding() {
+        pad_batch(&mut encodings, padding);
+    }
     encodings_to_batch(&encodings)
 }
 

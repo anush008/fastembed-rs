@@ -5,7 +5,9 @@ use crate::common::HubRepo;
 #[cfg(feature = "hf-hub")]
 use crate::common::{init_session_builder, load_tokenizer_hf_hub};
 use crate::{
-    common::{encode_batch, load_tokenizer, Error, Result},
+    common::{
+        encode_batch, encode_unpadded, load_tokenizer, pad_to_batch, EncodedBatch, Error, Result,
+    },
     models::{text_embedding::models_list, ModelTrait},
     pooling::Pooling,
     Embedding, EmbeddingModel, EmbeddingOutput, ModelInfo, OutputKey, QuantizationMode,
@@ -21,6 +23,9 @@ use super::TextInitOptions;
 use super::{
     output, InitOptionsUserDefined, TextEmbedding, UserDefinedEmbeddingModel, DEFAULT_BATCH_SIZE,
 };
+
+/// How many batches `embed` sorts by length at a time, to bound the encodings held in memory.
+const SORT_WINDOW_BATCHES: usize = 16;
 
 impl TextEmbedding {
     /// Try to create a new TextEmbedding instance
@@ -369,7 +374,10 @@ impl TextEmbedding {
 
     fn run_batch<S: AsRef<str> + Send + Sync>(&mut self, batch: &[S]) -> Result<SingleBatchOutput> {
         let inputs: Vec<&str> = batch.iter().map(|text| text.as_ref()).collect();
-        let mut encoded = encode_batch(&self.tokenizer, inputs)?;
+        self.run_encoded(encode_batch(&self.tokenizer, inputs)?)
+    }
+
+    fn run_encoded(&mut self, mut encoded: EncodedBatch) -> Result<SingleBatchOutput> {
         let session_inputs = encoded.session_inputs(self.need_token_type_ids)?;
 
         let outputs_map = self
@@ -412,25 +420,43 @@ impl TextEmbedding {
         let transformer =
             output::transformer_with_precedence(precedence.as_slice(), self.pooling.clone());
 
-        // Each batch is pooled before the next one runs, so one batch of model output is held
-        // at a time.
-        let mut embeddings = Vec::with_capacity(texts.len());
-        for (index, batch) in texts.chunks(batch_size).enumerate() {
-            let output = self.run_batch(batch)?;
-            match transformer(std::slice::from_ref(&output)) {
-                Ok(vectors) => embeddings.extend(vectors),
-                Err(error) => {
-                    // An error in running a later batch comes first, as it does when every
-                    // batch runs before the first one is pooled.
-                    drop(output);
-                    for later in texts.chunks(batch_size).skip(index + 1) {
-                        self.run_batch(later)?;
+        // Batches are padded to their longest text, so texts of similar length go together.
+        let window = batch_size.saturating_mul(SORT_WINDOW_BATCHES);
+        let mut embeddings = vec![Embedding::new(); texts.len()];
+        // A session error in a later batch takes precedence over a pooling error.
+        let mut pooling_error = None;
+        for (window_index, window_texts) in texts.chunks(window).enumerate() {
+            let offset = window_index * window;
+            let inputs: Vec<&str> = window_texts.iter().map(|text| text.as_ref()).collect();
+            let mut encodings: Vec<_> = encode_unpadded(&self.tokenizer, inputs)?
+                .into_iter()
+                .enumerate()
+                .collect();
+            encodings.sort_by_key(|(_, encoding)| encoding.len());
+            let mut sorted = encodings.into_iter();
+            loop {
+                let (rows, batch): (Vec<usize>, Vec<_>) = sorted.by_ref().take(batch_size).unzip();
+                if rows.is_empty() {
+                    break;
+                }
+                let output = self.run_encoded(pad_to_batch(&self.tokenizer, batch)?)?;
+                if pooling_error.is_some() {
+                    continue;
+                }
+                match transformer(std::slice::from_ref(&output)) {
+                    Ok(vectors) => {
+                        for (row, vector) in rows.into_iter().zip(vectors) {
+                            embeddings[offset + row] = vector;
+                        }
                     }
-                    return Err(error);
+                    Err(error) => pooling_error = Some(error),
                 }
             }
         }
-        Ok(embeddings)
+        match pooling_error {
+            Some(error) => Err(error),
+            None => Ok(embeddings),
+        }
     }
 }
 
@@ -487,16 +513,10 @@ mod tests {
     }
 
     #[test]
-    fn embed_gives_the_vectors_of_transform_for_every_batch_size() {
+    fn embed_gives_the_vectors_of_transform_in_one_batch() {
         let mut model = token_ids_model(None, None);
-        let texts = [
-            "hello",
-            "hello hello hello",
-            "hello hello",
-            "hello",
-            "hello hello",
-        ];
-        for batch_size in [None, Some(1), Some(2), Some(3), Some(usize::MAX)] {
+        let texts = ["hello", "hello hello hello", "hello hello"];
+        for batch_size in [None, Some(usize::MAX)] {
             let embedded = model.embed(texts, batch_size).unwrap();
             let transformed = model
                 .transform(texts, batch_size)
@@ -507,13 +527,48 @@ mod tests {
                 ))
                 .unwrap();
             assert_eq!(embedded, transformed, "batch size {batch_size:?}");
-            assert_eq!(embedded.len(), texts.len());
         }
         // One text alone: its ids 0, 2 and 1, normalized.
         let alone = &model.embed(["hello"], None).unwrap()[0];
         let norm = 5f32.sqrt();
         for (value, id) in alone.iter().zip([0.0, 2.0, 1.0]) {
             assert!((value - id / norm).abs() < 1e-6, "{alone:?}");
+        }
+    }
+
+    #[test]
+    fn embed_batches_texts_of_like_length_and_keeps_their_order() {
+        let mut model = token_ids_model(None, None);
+        let texts = [
+            "hello",
+            "hello hello hello",
+            "hello hello",
+            "hello",
+            "hello hello",
+            "hello hello hello",
+        ];
+        let alone: Vec<Embedding> = texts
+            .iter()
+            .map(|text| model.embed([text], None).unwrap().remove(0))
+            .collect();
+        for batch_size in [None, Some(1), Some(2), Some(3), Some(4), Some(usize::MAX)] {
+            let embedded = model.embed(texts, batch_size).unwrap();
+            assert_eq!(embedded.len(), texts.len());
+            for (vector, alone) in embedded.iter().zip(&alone) {
+                let end = vector.iter().rposition(|&value| value != 0.0).unwrap() + 1;
+                assert_eq!(&vector[..end], &alone[..], "batch size {batch_size:?}");
+            }
+        }
+        // Sorted, every batch of two holds texts of one length, so nothing is padded.
+        assert_eq!(model.embed(texts, Some(2)).unwrap(), alone);
+
+        // Spans several sort windows.
+        let many: Vec<&str> = texts.iter().cycle().take(100).copied().collect();
+        let embedded = model.embed(&many, Some(2)).unwrap();
+        assert_eq!(embedded.len(), many.len());
+        for (vector, alone) in embedded.iter().zip(alone.iter().cycle()) {
+            let end = vector.iter().rposition(|&value| value != 0.0).unwrap() + 1;
+            assert_eq!(&vector[..end], &alone[..]);
         }
     }
 
