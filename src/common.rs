@@ -1823,11 +1823,15 @@ pub(crate) mod tests {
         assert_eq!(ids("hello [mask]"), [2, 3]);
     }
 
-    /// Tokenizer files whose post-processor adds two special tokens to a text, three to a pair.
     #[test]
     fn tokenizer_files_from_dir_reads_each_file_and_names_a_missing_one() {
-        let dir = std::env::temp_dir().join(format!("fastembed-tokenizer-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
+        let nanos = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let dir = std::env::temp_dir().join(format!("fastembed-tokenizer-{nanos}"));
+        // `create_dir` fails if the path exists, so nothing planted there is written through.
+        std::fs::create_dir(&dir).unwrap();
         let files = bert_tokenizer_files();
         std::fs::write(dir.join("tokenizer.json"), &files.tokenizer_file).unwrap();
         std::fs::write(dir.join("config.json"), &files.config_file).unwrap();
@@ -1849,6 +1853,7 @@ pub(crate) mod tests {
         std::fs::remove_dir_all(dir).unwrap();
     }
 
+    /// Tokenizer files whose post-processor adds two special tokens to a text, three to a pair.
     pub(crate) fn bert_tokenizer_files() -> TokenizerFiles {
         let mut files = tokenizer_files(r#"{"model_max_length": 512, "pad_token": "[PAD]"}"#);
         let mut tokenizer: serde_json::Value =
