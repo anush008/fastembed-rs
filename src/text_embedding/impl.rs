@@ -25,7 +25,7 @@ use super::{
 };
 
 /// How many batches `embed` sorts by length at a time, to bound the encodings held in memory.
-const SORT_WINDOW_BATCHES: usize = 16;
+const SORT_WINDOW_BATCHES: usize = 8;
 
 impl TextEmbedding {
     /// Try to create a new TextEmbedding instance
