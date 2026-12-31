@@ -154,6 +154,20 @@ impl From<hf_hub::api::sync::ApiError> for Error {
     }
 }
 
+/// A failed read of `path`. The original error stays its source, with its OS error code.
+#[derive(Debug, thiserror::Error)]
+#[error("could not read {}: {source}", path.display())]
+struct ReadError {
+    path: std::path::PathBuf,
+    source: std::io::Error,
+}
+
+pub(crate) fn read_error(path: &std::path::Path, source: std::io::Error) -> Error {
+    let kind = source.kind();
+    let path = path.to_owned();
+    Error::Io(std::io::Error::new(kind, ReadError { path, source }))
+}
+
 // Tokenizer files for "bring your own" models
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TokenizerFiles {
@@ -170,12 +184,7 @@ impl TokenizerFiles {
     pub fn from_dir(dir: impl AsRef<std::path::Path>) -> Result<Self> {
         let read = |name: &str| {
             let path = dir.as_ref().join(name);
-            std::fs::read(&path).map_err(|e| {
-                Error::Io(std::io::Error::new(
-                    e.kind(),
-                    format!("could not read {}: {e}", path.display()),
-                ))
-            })
+            std::fs::read(&path).map_err(|e| read_error(&path, e))
         };
         Ok(Self {
             tokenizer_file: read("tokenizer.json")?,

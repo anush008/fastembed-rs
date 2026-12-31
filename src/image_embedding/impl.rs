@@ -214,9 +214,11 @@ impl ImageEmbedding {
             .chunks(batch_size)
             .map(|batch| {
                 let inputs = self.preprocess_batch(batch.iter().collect(), |img| {
-                    let reader = image::ImageReader::open(img)?;
-                    decode_image(img.as_ref(), reader)
-                        .map_err(|err| Error::ImageDecode(err.to_string()))
+                    let path = img.as_ref();
+                    let reader = image::ImageReader::open(path)
+                        .map_err(|err| crate::common::read_error(path, err))?;
+                    decode_image(path, reader)
+                        .map_err(|err| Error::ImageDecode(format!("{}: {err}", path.display())))
                 })?;
 
                 self.embed_preprocessed(inputs)
@@ -584,10 +586,21 @@ mod tests {
             model.embed([&png_as_jpg], None),
             Err(Error::OrtSession(_))
         ));
-        assert!(matches!(
-            model.embed([&garbage], None),
-            Err(Error::ImageDecode(_))
-        ));
+        // Both errors name the file, to find it among the others.
+        let error = model.embed([&garbage], None).unwrap_err();
+        assert!(matches!(error, Error::ImageDecode(_)));
+        assert!(error.to_string().contains(&garbage.display().to_string()));
+        let missing = garbage.with_file_name("missing.jpg");
+        let error = model.embed([&missing], None).unwrap_err();
+        assert!(error.to_string().contains(&missing.display().to_string()));
+        // The OS error code is still there, in the source of the error.
+        let Error::Io(io) = error else {
+            panic!("{error:?}")
+        };
+        assert_eq!(io.kind(), std::io::ErrorKind::NotFound);
+        let source = std::error::Error::source(&io).unwrap();
+        let os_error = source.downcast_ref::<std::io::Error>().unwrap();
+        assert!(os_error.raw_os_error().is_some());
     }
 
     #[test]

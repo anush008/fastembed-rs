@@ -576,8 +576,10 @@ fn max_image_tokens(
 
 #[cfg(feature = "qwen3-vl")]
 fn load_image_from_path(path: &Path) -> Result<DynamicImage> {
-    let reader = image::ImageReader::open(path).map_err(map_err)?;
-    crate::common::decode_image(path, reader).map_err(map_err)
+    let reader = image::ImageReader::open(path)
+        .map_err(|err| map_err(format!("{}: {err}", path.display())))?;
+    crate::common::decode_image(path, reader)
+        .map_err(|err| map_err(format!("{}: {err}", path.display())))
 }
 
 pub struct Qwen3RMSNorm {
@@ -2805,6 +2807,18 @@ mod tests {
     use super::parse_config_and_weight_prefix;
     #[cfg(feature = "qwen3-vl")]
     use super::{expand_image_token_placeholders, find_token_spans, round_ties_to_even};
+
+    #[cfg(feature = "qwen3-vl")]
+    #[test]
+    fn image_load_errors_name_the_file() {
+        let files = crate::common::image_tests::Files::new("qwen3-load");
+        let garbage = files.write("garbage.png", b"not an image");
+        let missing = garbage.with_file_name("missing.png");
+        for path in [garbage, missing] {
+            let error = super::load_image_from_path(&path).unwrap_err();
+            assert!(error.to_string().contains(&path.display().to_string()));
+        }
+    }
 
     #[test]
     fn fused_mask_matches_the_additive_mask() {
