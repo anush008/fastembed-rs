@@ -917,17 +917,12 @@ impl EncodedBatch {
     }
 }
 
-/// The number of tokens in each text, special tokens included, with truncation and padding off:
-/// a count above the tokenizer's truncation length means the model sees only the start of the
-/// text.
+/// Token count of each text, untruncated and unpadded.
 #[cfg(feature = "onnx")]
 pub(crate) fn token_counts<S: AsRef<str>>(
     tokenizer: &Tokenizer,
     texts: &[S],
 ) -> Result<Vec<usize>> {
-    if texts.is_empty() {
-        return Ok(Vec::new());
-    }
     let inputs: Vec<&str> = texts.iter().map(|text| text.as_ref()).collect();
     let options = encode_options(tokenizers::Override::Off, tokenizers::Override::Off);
     let encodings = tokenizer
