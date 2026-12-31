@@ -421,6 +421,14 @@ impl TextEmbedding {
             output::transformer_with_precedence(precedence.as_slice(), self.pooling.clone());
 
         // Batches are padded to their longest text, so texts of similar length go together.
+        // A model with a fixed sequence length needs every batch padded to it.
+        let fixed_length = self
+            .session
+            .inputs()
+            .iter()
+            .find(|input| input.name() == "input_ids")
+            .and_then(|input| input.dtype().tensor_shape()?.get(1).copied())
+            .and_then(|length| usize::try_from(length).ok());
         let window = batch_size.saturating_mul(SORT_WINDOW_BATCHES);
         let mut embeddings = vec![Embedding::new(); texts.len()];
         // A session error in a later batch is returned before a pooling error.
@@ -439,7 +447,8 @@ impl TextEmbedding {
                 if rows.is_empty() {
                     break;
                 }
-                let output = self.run_encoded(pad_to_batch(&self.tokenizer, batch)?)?;
+                let output =
+                    self.run_encoded(pad_to_batch(&self.tokenizer, batch, fixed_length)?)?;
                 if pooling_error.is_some() {
                     continue;
                 }
@@ -593,6 +602,11 @@ mod tests {
 
         let mut model = token_ids_model(Some(3), None);
         assert_eq!(model.embed([fits, fits], Some(1)).unwrap().len(), 2);
+
+        // Texts shorter than a fixed-length model's input are padded to it.
+        let mut model = token_ids_model(Some(5), None);
+        let texts = [fits, too_long].repeat(2);
+        assert_eq!(model.embed(&texts, Some(2)).unwrap().len(), 4);
     }
 
     #[test]

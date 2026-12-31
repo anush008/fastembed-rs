@@ -947,14 +947,20 @@ pub(crate) fn encode_unpadded(
 }
 
 /// Pads encodings from [`encode_unpadded`] with the tokenizer's padding, as [`encode_batch`]
-/// would have padded them together, into `[batch, sequence]` tensors.
+/// would have padded them together, into `[batch, sequence]` tensors. `fixed_length` pads to the
+/// sequence length of a model that takes only one.
 #[cfg(feature = "onnx")]
 pub(crate) fn pad_to_batch(
     tokenizer: &Tokenizer,
     mut encodings: Vec<Encoding>,
+    fixed_length: Option<usize>,
 ) -> Result<EncodedBatch> {
     if let Some(padding) = tokenizer.get_padding() {
-        pad_batch(&mut encodings, padding);
+        let mut padding = padding.clone();
+        if let Some(length) = fixed_length {
+            padding.strategy = PaddingStrategy::Fixed(length);
+        }
+        pad_batch(&mut encodings, &padding);
     }
     encodings_to_batch(&encodings)
 }
@@ -1636,6 +1642,25 @@ pub(crate) mod tests {
         assert_eq!(batch.input_ids[[0, 1]], 0);
         assert_eq!(batch.input_ids.row(1).to_vec(), vec![2, 2]);
         assert!(encode_batch(&tokenizer, Vec::<&str>::new()).is_err());
+    }
+
+    #[test]
+    fn pad_to_batch_matches_encode_batch() {
+        let mut files = tokenizer_files(r#"{"model_max_length": 3, "pad_token": "[PAD]"}"#);
+        files.config_file = b"{}".to_vec();
+        let tokenizer = load_tokenizer(files, 3).unwrap();
+        assert_eq!(tokenizer.get_padding().unwrap().pad_id, 1);
+        let texts = vec!["hello", "hello hello hello hello", "hello hello"];
+        let batched = encode_batch(&tokenizer, texts.clone()).unwrap();
+        let padded = pad_to_batch(
+            &tokenizer,
+            encode_unpadded(&tokenizer, texts).unwrap(),
+            None,
+        )
+        .unwrap();
+        assert_eq!(padded.input_ids, batched.input_ids);
+        assert_eq!(padded.attention_mask, batched.attention_mask);
+        assert_eq!(padded.token_type_ids, batched.token_type_ids);
     }
 
     #[test]
