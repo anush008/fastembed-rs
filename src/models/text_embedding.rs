@@ -97,6 +97,12 @@ pub enum EmbeddingModel {
     GTEBase,
     /// thenlper/gte-large
     GTELarge,
+    /// Qdrant/polaris-embed-base-en-v1
+    PolarisEmbedBaseENV1,
+    /// Quantized Qdrant/polaris-embed-base-en-v1
+    PolarisEmbedBaseENV1Q,
+    /// ibm-granite/granite-embedding-small-english-r2
+    GraniteEmbeddingSmallENR2,
     /// onnx-community/embeddinggemma-300m-ONNX
     EmbeddingGemma300M,
     /// Quantized (4-bit) onnx-community/embeddinggemma-300m-ONNX
@@ -573,6 +579,39 @@ pub fn models_list() -> Vec<ModelInfo<EmbeddingModel>> {
             passage_prompt: None,
         },
         ModelInfo {
+            model: EmbeddingModel::PolarisEmbedBaseENV1,
+            dim: 768,
+            description: String::from("Polaris embed base, English, 8192 tokens"),
+            model_code: String::from("Qdrant/polaris-embed-base-en-v1"),
+            model_file: String::from("onnx/model.onnx"),
+            additional_files: Vec::new(),
+            output_key: Some(crate::OutputKey::ByName("sentence_embedding")),
+            query_prompt: None,
+            passage_prompt: None,
+        },
+        ModelInfo {
+            model: EmbeddingModel::PolarisEmbedBaseENV1Q,
+            dim: 768,
+            description: String::from("Quantized Polaris embed base, English, 8192 tokens"),
+            model_code: String::from("Qdrant/polaris-embed-base-en-v1"),
+            model_file: String::from("onnx/model_qint8.onnx"),
+            additional_files: Vec::new(),
+            output_key: Some(crate::OutputKey::ByName("sentence_embedding")),
+            query_prompt: None,
+            passage_prompt: None,
+        },
+        ModelInfo {
+            model: EmbeddingModel::GraniteEmbeddingSmallENR2,
+            dim: 384,
+            description: String::from("Granite embedding small R2, English, 8192 tokens"),
+            model_code: String::from("onnx-community/granite-embedding-small-english-r2-ONNX"),
+            model_file: String::from("onnx/model.onnx"),
+            additional_files: vec!["onnx/model.onnx_data".to_string()],
+            output_key: Some(crate::OutputKey::ByName("sentence_embedding")),
+            query_prompt: None,
+            passage_prompt: None,
+        },
+        ModelInfo {
             model: EmbeddingModel::EmbeddingGemma300M,
             dim: 768,
             description: String::from("EmbeddingGemma is a 300M parameter from Google"),
@@ -814,6 +853,9 @@ pub(crate) fn all_variants() -> Vec<EmbeddingModel> {
             EmbeddingModel::JinaEmbeddingsV2BaseES => (),
             EmbeddingModel::GTEBase => (),
             EmbeddingModel::GTELarge => (),
+            EmbeddingModel::PolarisEmbedBaseENV1 => (),
+            EmbeddingModel::PolarisEmbedBaseENV1Q => (),
+            EmbeddingModel::GraniteEmbeddingSmallENR2 => (),
             EmbeddingModel::EmbeddingGemma300M => (),
             EmbeddingModel::EmbeddingGemma300MQ4 => (),
             EmbeddingModel::EmbeddingGemma300MQ => (),
@@ -869,6 +911,9 @@ pub(crate) fn all_variants() -> Vec<EmbeddingModel> {
         EmbeddingModel::JinaEmbeddingsV2BaseES,
         EmbeddingModel::GTEBase,
         EmbeddingModel::GTELarge,
+        EmbeddingModel::PolarisEmbedBaseENV1,
+        EmbeddingModel::PolarisEmbedBaseENV1Q,
+        EmbeddingModel::GraniteEmbeddingSmallENR2,
         EmbeddingModel::EmbeddingGemma300M,
         EmbeddingModel::EmbeddingGemma300MQ4,
         EmbeddingModel::EmbeddingGemma300MQ,

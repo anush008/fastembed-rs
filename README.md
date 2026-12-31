@@ -51,6 +51,9 @@
 - [**jinaai/jina-embeddings-v2-base-es**](https://huggingface.co/jinaai/jina-embeddings-v2-base-es) `EmbeddingModel::JinaEmbeddingsV2BaseES`
 - [**thenlper/gte-base**](https://huggingface.co/thenlper/gte-base) `EmbeddingModel::GTEBase`
 - [**thenlper/gte-large**](https://huggingface.co/Qdrant/gte-large-onnx) `EmbeddingModel::GTELarge`
+- [**Qdrant/polaris-embed-base-en-v1**](https://huggingface.co/Qdrant/polaris-embed-base-en-v1) `EmbeddingModel::PolarisEmbedBaseENV1`
+- [**Qdrant/polaris-embed-base-en-v1**](https://huggingface.co/Qdrant/polaris-embed-base-en-v1) `EmbeddingModel::PolarisEmbedBaseENV1Q` - int8
+- [**ibm-granite/granite-embedding-small-english-r2**](https://huggingface.co/ibm-granite/granite-embedding-small-english-r2) `EmbeddingModel::GraniteEmbeddingSmallENR2`
 - [**google/embeddinggemma-300m**](https://huggingface.co/google/embeddinggemma-300m) `EmbeddingModel::EmbeddingGemma300M`
 - [**nomic-ai/nomic-embed-text-v2-moe**](https://huggingface.co/nomic-ai/nomic-embed-text-v2-moe) - requires `nomic-v2-moe` feature (candle backend)
 - [**google/embeddinggemma-2**](https://huggingface.co/google/embeddinggemma-2) - requires `embeddinggemma-2` feature (candle backend)
@@ -177,7 +180,7 @@ for (text, tokens) in documents.iter().zip(model.token_counts(&documents)?) {
 }
 ```
 
-nomic-embed-text-v1.5, mxbai-embed-large-v1 and EmbeddingGemma-300m can return shorter vectors (Matryoshka), which take less space in a vector database:
+nomic-embed-text-v1.5, mxbai-embed-large-v1, EmbeddingGemma-300m and polaris-embed-base-en-v1 can return shorter vectors (Matryoshka), which take less space in a vector database:
 
 ```rust
 let mut model = TextEmbedding::try_new(TextInitOptions::new(EmbeddingModel::NomicEmbedTextV15))?

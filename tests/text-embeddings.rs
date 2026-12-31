@@ -111,6 +111,9 @@ fn verify_embeddings(model: &EmbeddingModel, embeddings: &[Embedding]) -> Result
         EmbeddingModel::JinaEmbeddingsV2BaseES => [-0.035728566, 0.03637606, -0.12105468, 0.056747854],
         EmbeddingModel::GTEBase => [-0.54333007, -0.5054822, -0.54328674, -0.5441855],
         EmbeddingModel::GTELarge => [-0.016410351, -0.029715568, -0.044965386, -0.01726681],
+        EmbeddingModel::PolarisEmbedBaseENV1 => [0.27282667, 0.36460423, 0.16453272, 0.22879821],
+        EmbeddingModel::PolarisEmbedBaseENV1Q => [0.26899722, 0.36605260, 0.17229915, 0.22778070],
+        EmbeddingModel::GraniteEmbeddingSmallENR2 => [0.12142798, 0.13805112, 0.14054132, 0.14296916],
         EmbeddingModel::EmbeddingGemma300M => [0.22703816, 0.6947083, 0.07579082, 1.6958784],
         EmbeddingModel::EmbeddingGemma300MQ4 => [0.3110208, 0.6683019, 0.38347214, 1.787025],
         EmbeddingModel::EmbeddingGemma300MQ => [0.11791767, 0.34993136, -0.018153993, 1.4971508],
@@ -748,6 +751,16 @@ fn test_output_dim_matches_python_counterparts() {
                     -0.024704, 0.050446, -0.022217, 0.070862, -0.045898, -0.00753,
                 ],
                 [0.025528, 0.065918, 0.000761, -0.013145, -0.067017, 0.012444],
+            ],
+        ),
+        (
+            EmbeddingModel::PolarisEmbedBaseENV1,
+            256,
+            [
+                [
+                    -0.042749, -0.030103, -0.113204, -0.026865, -0.016668, 0.086207,
+                ],
+                [0.024176, -0.017404, 0.025719, 0.051391, 0.006918, 0.034425],
             ],
         ),
     ];
