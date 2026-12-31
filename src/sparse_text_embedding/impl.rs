@@ -20,6 +20,7 @@ use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 use tokenizers::{EncodeOptions, Tokenizer};
 
+use super::minicoil::MiniCoil;
 #[cfg(feature = "hf-hub")]
 use super::SparseInitOptions;
 use super::{SparseTextEmbedding, UserDefinedSparseModel, DEFAULT_BATCH_SIZE};
@@ -64,16 +65,20 @@ impl SparseTextEmbedding {
                 })?;
 
         // Download additional files if needed (e.g., model.onnx.data for large models)
-        let mut idf_file_reference: Option<PathBuf> = None;
+        let mut additional_files: HashMap<&str, PathBuf> = HashMap::new();
         for file in &model_info.additional_files {
             let reference = model_repo.get(file).map_err(|e| Error::ModelRetrieval {
                 file: file.clone(),
                 source: Box::new(e),
             })?;
-            if file == IDF_FILE {
-                idf_file_reference = Some(reference);
-            }
+            additional_files.insert(file, reference);
         }
+        let read = |file: &str| -> Result<Option<Vec<u8>>> {
+            additional_files
+                .get(file)
+                .map(|path| std::fs::read(path).map_err(|e| crate::common::read_error(path, e)))
+                .transpose()
+        };
 
         let mut session_builder = init_session_builder(
             environment,
@@ -90,11 +95,26 @@ impl SparseTextEmbedding {
         let tokenizer = load_tokenizer_hf_hub(model_repo, max_length)?;
         // Models declaring an `idf.json` embed queries from a lookup table instead of
         // running inference, so the table is loaded up front alongside the tokenizer.
-        let token_id_to_idf = idf_file_reference
-            .map(|reference| Self::load_idf(&std::fs::read(reference)?, &tokenizer))
+        let token_id_to_idf = read(IDF_FILE)?
+            .map(|bytes| Self::load_idf(&bytes, &tokenizer))
             .transpose()?;
+        let minicoil = match (
+            read(super::minicoil::WEIGHTS_FILE)?,
+            read(super::minicoil::VOCAB_FILE)?,
+            read(super::minicoil::STOPWORDS_FILE)?,
+        ) {
+            (Some(weights), Some(vocab), Some(stopwords)) => Some(MiniCoil::new(
+                &weights,
+                &vocab,
+                &String::from_utf8_lossy(&stopwords),
+                &tokenizer,
+            )?),
+            _ => None,
+        };
 
-        Ok(Self::new(tokenizer, session, model_name, token_id_to_idf))
+        let mut model = Self::new(tokenizer, session, model_name, token_id_to_idf);
+        model.minicoil = minicoil;
+        Ok(model)
     }
 
     /// Create a SparseTextEmbedding instance from model files provided by the user.
@@ -104,6 +124,11 @@ impl SparseTextEmbedding {
         model: UserDefinedSparseModel,
         options: InitOptionsUserDefined,
     ) -> Result<Self> {
+        if model.model == SparseModel::MiniCOILV1 {
+            return Err(Error::InvalidArgument(
+                "miniCOIL needs its vocabulary and word weights, load it with `try_new`".into(),
+            ));
+        }
         let (mut session_builder, max_length, sessions) = options.into_session_builder()?;
         let session = SessionPool::build(sessions, || {
             Ok(session_builder.commit_from_memory(&model.onnx_file)?)
@@ -144,6 +169,7 @@ impl SparseTextEmbedding {
             model,
             special_token_ids,
             token_id_to_idf,
+            minicoil: None,
         }
     }
 
@@ -212,7 +238,15 @@ impl SparseTextEmbedding {
         texts: impl AsRef<[S]>,
         batch_size: Option<usize>,
     ) -> Result<Vec<SparseEmbedding>> {
-        let texts = texts.as_ref();
+        self.run(texts.as_ref(), batch_size, false)
+    }
+
+    fn run<S: AsRef<str>>(
+        &self,
+        texts: &[S],
+        batch_size: Option<usize>,
+        query: bool,
+    ) -> Result<Vec<SparseEmbedding>> {
         // Determine the batch size, default if not specified
         let batch_size = batch_size.unwrap_or(DEFAULT_BATCH_SIZE);
         if batch_size == 0 {
@@ -267,6 +301,19 @@ impl SparseTextEmbedding {
                             &self.special_token_ids,
                         )?
                     }
+                    SparseModel::MiniCOILV1 => {
+                        let minicoil = self.minicoil.as_ref().ok_or_else(|| {
+                            Error::Other("miniCOIL was loaded without its vocabulary".into())
+                        })?;
+                        let hidden = extract_output(&outputs, "last_hidden_state")?;
+                        Self::post_process_minicoil(
+                            minicoil,
+                            &hidden,
+                            &encoded.input_ids,
+                            &encoded.attention_mask,
+                            query,
+                        )?
+                    }
                 };
                 for (&row, embedding) in rows.iter().zip(embeddings) {
                     output[row] = embedding;
@@ -278,10 +325,11 @@ impl SparseTextEmbedding {
         Ok(output)
     }
 
-    /// Method to generate sparse query embeddings without running any model inference.
+    /// Sparse query embeddings, for the models whose queries differ from their documents.
     ///
-    /// Only available for the inference-free (asymmetric) models, such as
-    /// [`SparseModel::OpenSearchNeuralSparseDocV3Gte`].
+    /// The inference-free models, such as [`SparseModel::OpenSearchNeuralSparseDocV3Gte`], run
+    /// no model and weigh each query token by its IDF. [`SparseModel::MiniCOILV1`] weighs each
+    /// query word 1, where documents weigh their words like BM25.
     ///
     /// Accepts anything that can be referenced as a slice of elements implementing
     /// [`AsRef<str>`], such as `Vec<String>`, `Vec<&str>`, `&[String]`, or `&[&str]`.
@@ -289,6 +337,9 @@ impl SparseTextEmbedding {
         &self,
         texts: impl AsRef<[S]>,
     ) -> Result<Vec<SparseEmbedding>> {
+        if self.minicoil.is_some() {
+            return self.run(texts.as_ref(), None, true);
+        }
         let token_id_to_idf = self.token_id_to_idf.as_ref().ok_or_else(|| {
             Error::InvalidArgument(format!(
                 "{} has no IDF table and no separate query representation, use `embed` instead",
@@ -327,6 +378,31 @@ impl SparseTextEmbedding {
                 }
 
                 Ok(SparseEmbedding { values, indices })
+            })
+            .collect()
+    }
+
+    fn post_process_minicoil(
+        minicoil: &MiniCoil,
+        hidden_states: &ArrayViewD<f32>,
+        input_ids: &Array2<i64>,
+        attention_mask: &Array2<i64>,
+        query: bool,
+    ) -> Result<Vec<SparseEmbedding>> {
+        (0..input_ids.nrows())
+            .map(|batch_idx| {
+                let positions: Vec<usize> = (0..input_ids.ncols())
+                    .filter(|&seq_idx| attention_mask[[batch_idx, seq_idx]] != 0)
+                    .collect();
+                let token_ids: Vec<i64> = positions
+                    .iter()
+                    .map(|&seq_idx| input_ids[[batch_idx, seq_idx]])
+                    .collect();
+                let hidden = positions
+                    .iter()
+                    .map(|&seq_idx| token_row(hidden_states, batch_idx, seq_idx))
+                    .collect::<Result<Vec<_>>>()?;
+                minicoil.embed(&token_ids, &hidden, query)
             })
             .collect()
     }

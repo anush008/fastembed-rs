@@ -346,7 +346,7 @@ fn token_id(token: &str) -> usize {
 }
 
 /// MurmurHash3 x86 32-bit, seed 0.
-fn murmur3_32(data: &[u8]) -> u32 {
+pub(crate) fn murmur3_32(data: &[u8]) -> u32 {
     const C1: u32 = 0xcc9e_2d51;
     const C2: u32 = 0x1b87_3593;
     let scramble = |k: u32| k.wrapping_mul(C1).rotate_left(15).wrapping_mul(C2);

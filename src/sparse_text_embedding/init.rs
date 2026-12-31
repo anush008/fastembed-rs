@@ -59,4 +59,6 @@ pub struct SparseTextEmbedding {
     /// Token id to IDF weight, read from the `idf.json` shipped with inference-free models.
     /// [`None`] for models which do not have a separate query representation.
     pub(crate) token_id_to_idf: Option<HashMap<usize, f32>>,
+    /// The vocabulary and weights of [`SparseModel::MiniCOILV1`].
+    pub(crate) minicoil: Option<super::minicoil::MiniCoil>,
 }
