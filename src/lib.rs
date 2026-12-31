@@ -14,6 +14,9 @@
 //! and which every `ort-*` feature turns on. [`ImageEmbedding`] also needs the
 //! `image-models` feature, which is on by default too.
 //!
+//! [`Bm25`] gives BM25 term weights as sparse vectors. It runs no model, so it needs no
+//! feature; `Bm25::try_new` downloads its stopword list with `hf-hub`.
+//!
 //! Qwen3, Nomic v2 MoE and EmbeddingGemma 2 embeddings are available
 //! behind the `qwen3`, `nomic-v2-moe` and `embeddinggemma-2` feature flags
 //! (candle backend). A build with
@@ -103,6 +106,7 @@
 "#
 )]
 
+mod bm25;
 mod common;
 mod embed;
 
@@ -132,6 +136,7 @@ pub use ort::ep::ExecutionProviderDispatch;
 #[cfg(feature = "onnx")]
 pub use ort::session::builder::AutoDevicePolicy;
 
+pub use crate::bm25::{Bm25, Bm25Language, Bm25Options};
 pub use crate::common::{get_cache_dir, Embedding, Error, Result, SparseEmbedding, TokenizerFiles};
 pub use crate::embed::Embed;
 
