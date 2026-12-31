@@ -22,10 +22,7 @@
 //! `hf-hub` (the `from_hf` loaders); `qwen3-text` alone pulls neither hf-hub nor
 //! the image crates.
 //!
-//! Every dense text model, ONNX or candle, also implements [`Embed`]: one
-//! `embed_batch(texts, batch_size)` call that returns [`Result`], so code written
-//! against it works with any of them. The candle models take [`Device`] and [`DType`],
-//! re-exported here, so no `candle-core` dependency of your own is needed.
+//! Every dense text model, ONNX or candle, implements [`Embed`].
 //!
 //! # Model cache
 //!
@@ -44,18 +41,6 @@
 [`Bgem3Embedding`]: https://docs.rs/fastembed/latest/fastembed/?search=Bgem3Embedding
 [`TextRerank`]: https://docs.rs/fastembed/latest/fastembed/?search=TextRerank
 [`TextInitOptions`]: https://docs.rs/fastembed/latest/fastembed/?search=TextInitOptions
-"#
-)]
-#![cfg_attr(
-    not(any(
-        feature = "qwen3-text",
-        feature = "nomic-v2-moe",
-        feature = "bert-text",
-        feature = "embeddinggemma-2"
-    )),
-    doc = r#"
-[`Device`]: https://docs.rs/fastembed/latest/fastembed/?search=Device
-[`DType`]: https://docs.rs/fastembed/latest/fastembed/?search=DType
 "#
 )]
 #![cfg_attr(
@@ -146,8 +131,6 @@ pub use ort::session::builder::AutoDevicePolicy;
 pub use crate::common::{get_cache_dir, Embedding, Error, Result, SparseEmbedding, TokenizerFiles};
 pub use crate::embed::Embed;
 
-// The candle device and float type the candle models load with, so that callers need no
-// `candle-core` dependency of their own (nor one at a matching version).
 #[cfg(feature = "onnx")]
 pub use crate::models::{
     model_info::ModelInfo, model_info::RerankerModelInfo, quantization::QuantizationMode,

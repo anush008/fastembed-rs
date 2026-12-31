@@ -127,8 +127,6 @@ fn mxbai_metal_matches_cpu_and_normalizes() {
     }
 }
 
-/// The shared [`fastembed::Embed`] call gives the model's own vectors, in chunks or not, and the
-/// device and dtype come from fastembed's own re-exports.
 #[test]
 fn embed_trait_matches_inherent_embed() {
     use fastembed::Embed;

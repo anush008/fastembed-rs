@@ -426,7 +426,6 @@ Every dense text model implements the `Embed` trait: `TextEmbedding` on ONNX Run
 use fastembed::{DType, Device, Embed, Qwen3TextEmbedding, Result, TextEmbedding};
 
 fn index(model: &mut impl Embed, docs: &[&str]) -> Result<Vec<Vec<f32>>> {
-    // `None` is the model's default batch size.
     model.embed_batch(docs, Some(32))
 }
 
@@ -434,12 +433,9 @@ let mut onnx = TextEmbedding::try_new(Default::default())?;
 let mut candle = Qwen3TextEmbedding::from_hf("Qwen/Qwen3-Embedding-0.6B", &Device::Cpu, DType::F32, 512)?;
 index(&mut onnx, &["Hello, World!"])?;
 index(&mut candle, &["Hello, World!"])?;
-
-// The trait is dyn compatible, for a model picked at run time.
-let model: Box<dyn Embed> = Box::new(onnx);
 ```
 
-`embed_batch` adds no task prompt, so put any query instruction or prefix in the text. The models' own `embed` methods are unchanged.
+`embed_batch` adds no task prompt, so put any query instruction or prefix in the text. `Box<dyn Embed>` works for picking a model at run time.
 
 ### BGE-M3 Joint Embeddings
 

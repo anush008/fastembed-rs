@@ -130,8 +130,6 @@ pub enum Error {
     #[error("an ONNX Runtime environment already exists in this process, pass it with `with_environment`")]
     EnvironmentRequired,
 
-    /// An error from a candle model, such as `Qwen3TextEmbedding`, through [`crate::Embed`] or
-    /// `?` on a candle model's `Result`.
     #[cfg(any(
         feature = "qwen3-text",
         feature = "nomic-v2-moe",

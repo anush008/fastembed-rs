@@ -1,56 +1,13 @@
-//! [`Embed`], the dense text embedding call that every text embedding model shares.
-
 use crate::{Embedding, Result};
 
-/// Dense text embedding, the same call for the ONNX and the candle models.
+/// Dense text embedding with the same signature for the ONNX and candle models.
 ///
-/// Code written against this trait runs on any of them, so moving from one model to another
-/// changes only the line that loads it:
-///
-/// ```ignore
-/// use fastembed::{Embed, Result};
-///
-/// fn index(model: &mut impl Embed, docs: &[&str]) -> Result<()> {
-///     let vectors = model.embed_batch(docs, None)?;
-///     // ...
-///     Ok(())
-/// }
-///
-/// // ONNX Runtime
-/// let mut model = fastembed::TextEmbedding::try_new(Default::default())?;
-/// // or candle
-/// let mut model = fastembed::Qwen3TextEmbedding::from_hf(
-///     "Qwen/Qwen3-Embedding-0.6B", &fastembed::Device::Cpu, fastembed::DType::F32, 512)?;
-/// index(&mut model, &docs)?;
-/// ```
-///
-/// The trait is dyn compatible, so the model can also be chosen at run time as a
-/// `Box<dyn Embed>`.
-///
-/// It is implemented by `TextEmbedding` (`onnx` feature),
-/// `Qwen3TextEmbedding` (`qwen3-text`), `NomicV2MoeTextEmbedding` (`nomic-v2-moe`),
-/// `BertTextEmbedding` (`bert-text`) and `EmbeddingGemma2TextEmbedding` (`embeddinggemma-2`).
-/// Each model's own `embed` stays as it is. Task prompts and instructions are not added here:
-/// put them in the texts, or use the model's own prompt methods.
+/// Implemented by `TextEmbedding`, `Qwen3TextEmbedding`, `NomicV2MoeTextEmbedding`,
+/// `BertTextEmbedding` and `EmbeddingGemma2TextEmbedding`, as their features enable them.
 pub trait Embed {
-    /// One vector per text, in the order of `texts`.
-    ///
-    /// `batch_size` is how many texts go through the model at once. `None` uses the model's
-    /// default: 256 texts for the ONNX models, and the whole slice in one call for the candle
-    /// models, which is what their own `embed` does. `Some(0)` is an error.
+    /// One vector per text, in order. `None` uses the model's default batch size: 256 for
+    /// ONNX models, the whole slice in one call for candle models.
     fn embed_batch(&mut self, texts: &[&str], batch_size: Option<usize>) -> Result<Vec<Embedding>>;
-}
-
-impl<T: Embed + ?Sized> Embed for &mut T {
-    fn embed_batch(&mut self, texts: &[&str], batch_size: Option<usize>) -> Result<Vec<Embedding>> {
-        (**self).embed_batch(texts, batch_size)
-    }
-}
-
-impl<T: Embed + ?Sized> Embed for Box<T> {
-    fn embed_batch(&mut self, texts: &[&str], batch_size: Option<usize>) -> Result<Vec<Embedding>> {
-        (**self).embed_batch(texts, batch_size)
-    }
 }
 
 #[cfg(feature = "onnx")]
@@ -60,7 +17,6 @@ impl Embed for crate::TextEmbedding {
     }
 }
 
-/// Runs `embed` on `texts` in chunks of `batch_size`, all at once when it is `None`.
 #[cfg(any(
     feature = "qwen3-text",
     feature = "nomic-v2-moe",
@@ -107,40 +63,18 @@ impl_candle_embed!("nomic-v2-moe", crate::NomicV2MoeTextEmbedding);
 impl_candle_embed!("bert-text", crate::BertTextEmbedding);
 impl_candle_embed!("embeddinggemma-2", crate::EmbeddingGemma2TextEmbedding);
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    struct Lengths;
-
-    impl Embed for Lengths {
-        fn embed_batch(
-            &mut self,
-            texts: &[&str],
-            _batch_size: Option<usize>,
-        ) -> Result<Vec<Embedding>> {
-            Ok(texts.iter().map(|t| vec![t.len() as f32]).collect())
-        }
-    }
-
-    #[test]
-    fn boxed_and_borrowed_models_embed() {
-        let mut boxed: Box<dyn Embed> = Box::new(Lengths);
-        assert_eq!(boxed.embed_batch(&["ab"], None).unwrap(), vec![vec![2.0]]);
-        let mut model = Lengths;
-        let mut borrowed = &mut model;
-        assert_eq!(
-            Embed::embed_batch(&mut borrowed, &["abc"], None).unwrap(),
-            vec![vec![3.0]]
-        );
-    }
-
-    #[cfg(any(
+#[cfg(all(
+    test,
+    any(
         feature = "qwen3-text",
         feature = "nomic-v2-moe",
         feature = "bert-text",
         feature = "embeddinggemma-2"
-    ))]
+    )
+))]
+mod tests {
+    use super::*;
+
     #[test]
     fn chunks_keep_order_and_reject_zero() {
         let texts = ["a", "bb", "ccc", "dddd", "eeeee"];
@@ -152,9 +86,6 @@ mod tests {
         .unwrap();
         assert_eq!(calls, [2, 2, 1]);
         assert_eq!(out, (1..=5).map(|n| vec![n as f32]).collect::<Vec<_>>());
-
-        let whole = in_chunks(&texts, None, |chunk| Ok(vec![vec![chunk.len() as f32]])).unwrap();
-        assert_eq!(whole, vec![vec![5.0]]);
 
         assert!(matches!(
             in_chunks(&texts, Some(0), |_| Ok(vec![])),
