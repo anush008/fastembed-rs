@@ -151,6 +151,13 @@ for (text, tokens) in documents.iter().zip(model.token_counts(&documents)?) {
 }
 ```
 
+nomic-embed-text-v1.5, mxbai-embed-large-v1 and EmbeddingGemma-300m can return shorter vectors (Matryoshka), which take less space in a vector database:
+
+```rust
+let mut model = TextEmbedding::try_new(TextInitOptions::new(EmbeddingModel::NomicEmbedTextV15))?
+    .with_output_dim(256)?;
+```
+
 ### Sparse Text Embeddings
 
 ```rust

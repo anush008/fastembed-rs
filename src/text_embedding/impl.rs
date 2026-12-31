@@ -79,13 +79,16 @@ impl TextEmbedding {
         .commit_from_file(model_file_reference)?;
 
         let tokenizer = load_tokenizer_hf_hub(model_repo, max_length)?;
-        Ok(Self::new(
+        let mut model = Self::new(
             tokenizer,
             session,
             post_processing,
             TextEmbedding::get_quantization_mode(&model_name),
             model_info.output_key.clone(),
-        ))
+        );
+        model.dim = Some(model_info.dim);
+        model.matryoshka = matryoshka(&model_name);
+        Ok(model)
     }
 
     /// Create a TextEmbedding instance from model files provided by the user.
@@ -136,7 +139,35 @@ impl TextEmbedding {
             pooling: post_process,
             quantization,
             output_key,
+            dim: None,
+            matryoshka: None,
+            output_dim: None,
         }
+    }
+
+    /// Shortens the vectors returned by [`TextEmbedding::embed`] to their first `dim` values,
+    /// re-normalized (Matryoshka). Supported models and sizes, from their model cards:
+    /// nomic-embed-text-v1.5 `64..=768`, mxbai-embed-large-v1 `128..=1024` and
+    /// embeddinggemma-300m `128..=768`, including their quantized variants.
+    pub fn with_output_dim(mut self, dim: usize) -> Result<Self> {
+        let (Some(full), Some(matryoshka)) = (self.dim, self.matryoshka) else {
+            return Err(Error::InvalidArgument(
+                "This model does not support shorter vectors (Matryoshka)".into(),
+            ));
+        };
+        if !(matryoshka.min_dim..=full).contains(&dim) {
+            return Err(Error::InvalidArgument(format!(
+                "Output dim {dim} must be between {} and {full}",
+                matryoshka.min_dim
+            )));
+        }
+        self.output_dim = (dim < full).then_some(dim);
+        Ok(self)
+    }
+
+    /// The size of the vectors returned by [`TextEmbedding::embed`]. `None` for user-defined models.
+    pub fn output_dim(&self) -> Option<usize> {
+        self.output_dim.or(self.dim)
     }
     /// Return the TextEmbedding model's directory from cache or remote retrieval
     #[cfg(feature = "hf-hub")]
@@ -425,8 +456,12 @@ impl TextEmbedding {
             Some(output_key) => vec![output_key.clone()],
             None => output::OUTPUT_TYPE_PRECEDENCE.to_vec(),
         };
-        let transformer =
-            output::transformer_with_precedence(precedence.as_slice(), self.pooling.clone());
+        let output_dim = self.output_dim.zip(self.matryoshka);
+        let transformer = output::transformer_with_precedence(
+            precedence.as_slice(),
+            self.pooling.clone(),
+            output_dim,
+        );
 
         // Each batch is pooled before the next one runs, so one batch of model output is held
         // at a time.
@@ -447,6 +482,28 @@ impl TextEmbedding {
             }
         }
         Ok(embeddings)
+    }
+}
+
+#[cfg(feature = "hf-hub")]
+fn matryoshka(model: &EmbeddingModel) -> Option<output::Matryoshka> {
+    use output::Matryoshka;
+    match model {
+        EmbeddingModel::NomicEmbedTextV15 | EmbeddingModel::NomicEmbedTextV15Q => {
+            Some(Matryoshka {
+                min_dim: 64,
+                layer_norm: true,
+            })
+        }
+        EmbeddingModel::MxbaiEmbedLargeV1
+        | EmbeddingModel::MxbaiEmbedLargeV1Q
+        | EmbeddingModel::EmbeddingGemma300M
+        | EmbeddingModel::EmbeddingGemma300MQ
+        | EmbeddingModel::EmbeddingGemma300MQ4 => Some(Matryoshka {
+            min_dim: 128,
+            layer_norm: false,
+        }),
+        _ => None,
     }
 }
 
@@ -519,6 +576,7 @@ mod tests {
                 .unwrap()
                 .export_with_transformer(output::transformer_with_precedence(
                     output::OUTPUT_TYPE_PRECEDENCE,
+                    None,
                     None,
                 ))
                 .unwrap();

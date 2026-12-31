@@ -735,3 +735,62 @@ fn clip_vit_b32_deterministic_across_calls() {
         assert_eq!(vecs[0], first, "Embedding changed after {i} iterations");
     }
 }
+
+#[test]
+fn test_output_dim_matches_python_counterparts() {
+    let texts = ["search_query: What is TSNE?", "Hello, world!"];
+    // nomic: the ONNX model in Python with the model card's layer_norm, truncate, normalize.
+    // mxbai: SentenceTransformer(truncate_dim=512, normalize_embeddings=True).
+    let cases = [
+        (
+            EmbeddingModel::NomicEmbedTextV15,
+            256,
+            [
+                [
+                    -0.007484, 0.093989, -0.311044, -0.080156, 0.064759, 0.010779,
+                ],
+                [
+                    0.025728, -0.001521, -0.260426, -0.021143, -0.029463, 0.10001,
+                ],
+            ],
+        ),
+        (
+            EmbeddingModel::MxbaiEmbedLargeV1,
+            512,
+            [
+                [
+                    -0.024704, 0.050446, -0.022217, 0.070862, -0.045898, -0.00753,
+                ],
+                [0.025528, 0.065918, 0.000761, -0.013145, -0.067017, 0.012444],
+            ],
+        ),
+    ];
+    for (model_name, dim, expected) in cases {
+        let mut model = TextEmbedding::try_new(
+            TextInitOptions::new(model_name.clone()).with_environment(environment()),
+        )
+        .unwrap()
+        .with_output_dim(dim)
+        .unwrap();
+        assert_eq!(model.output_dim(), Some(dim));
+        let embeddings = model.embed(texts, None).unwrap();
+        for (embedding, expected) in embeddings.iter().zip(expected) {
+            assert_eq!(embedding.len(), dim, "{model_name:?}");
+            for (actual, expected) in embedding.iter().zip(expected) {
+                assert!(
+                    (actual - expected).abs() < 2e-3,
+                    "{model_name:?}: {actual} != {expected}"
+                );
+            }
+        }
+    }
+
+    let model = || {
+        TextEmbedding::try_new(
+            TextInitOptions::new(EmbeddingModel::NomicEmbedTextV15).with_environment(environment()),
+        )
+        .unwrap()
+    };
+    assert!(model().with_output_dim(32).is_err());
+    assert!(model().with_output_dim(769).is_err());
+}
