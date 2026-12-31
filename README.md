@@ -140,13 +140,13 @@ let documents = vec![
  println!("Embedding dimension: {}", embeddings[0].len()); // -> Embedding dimension: 384
 ```
 
-A text longer than the model's `max_length` (512 tokens by default) is cut to that length, so its embedding covers only its start. `token_counts` tells you which texts that happens to, so you can split them into chunks before embedding:
+Texts longer than `max_length` tokens (512 by default) are truncated. `token_counts` finds them, so you can chunk them before embedding:
 
 ```rust
 let max_length = model.max_length().unwrap_or(usize::MAX);
 for (text, tokens) in documents.iter().zip(model.token_counts(&documents)?) {
     if tokens > max_length {
-        println!("only the first {max_length} of {tokens} tokens are embedded: {text}");
+        println!("{text} has {tokens} tokens and will be truncated");
     }
 }
 ```
