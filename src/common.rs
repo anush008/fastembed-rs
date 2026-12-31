@@ -1006,7 +1006,13 @@ pub(crate) fn pad_to_batch(
 #[cfg(feature = "onnx")]
 const SORT_WINDOW_BATCHES: usize = 8;
 
-/// Runs `len` texts in padded batches of at most `batch_size`, passing `run` the positions of
+/// Most padded tokens in one batch. Attention memory grows with the square of the text length, so
+/// batches of long texts hold fewer than `batch_size` texts, which also runs faster on CPU.
+#[cfg(feature = "onnx")]
+const MAX_BATCH_TOKENS: usize = 2048;
+
+/// Runs `len` texts in padded batches of at most `batch_size` texts and [`MAX_BATCH_TOKENS`]
+/// padded tokens (a longer text runs alone), passing `run` the positions of
 /// each batch's rows. `encode` tokenizes a range of the texts without padding. With right padding,
 /// texts of similar token length share a batch, so one long text doesn't pad the short ones. Left
 /// padding moves the first token, which CLS pooling reads, and without padding only texts of one
@@ -1027,6 +1033,11 @@ pub(crate) fn run_length_sorted(
         }
         (padding.direction == PaddingDirection::Right).then_some(padding)
     });
+    let width = |length: usize| match (&right_padding, fixed_length) {
+        (_, Some(fixed)) => fixed.max(length),
+        (Some(padding), None) => padded_length(padding, length).max(length),
+        (None, None) => length,
+    };
     let window = batch_size.saturating_mul(SORT_WINDOW_BATCHES);
     for start in (0..len).step_by(window) {
         let mut encodings: Vec<_> = encode(start..len.min(start + window))?
@@ -1035,20 +1046,27 @@ pub(crate) fn run_length_sorted(
             .map(|(row, encoding)| (start + row, encoding))
             .collect();
         let mut size = batch_size;
-        if let Some(padding) = &right_padding {
+        if right_padding.is_some() {
             encodings.sort_by_key(|(_, encoding)| encoding.len());
             let lengths: Vec<usize> = encodings.iter().map(|(_, e)| e.len()).collect();
-            size = first_batch_size(&lengths, batch_size, |longest| {
-                padded_length(padding, longest).max(longest)
-            });
+            size = first_batch_size(&lengths, batch_size, width);
         }
-        let mut sorted = encodings.into_iter();
-        loop {
-            let (rows, batch): (Vec<usize>, Vec<_>) = sorted.by_ref().take(size).unzip();
-            size = batch_size;
-            if rows.is_empty() {
-                break;
+        let mut sorted = encodings.into_iter().peekable();
+        while sorted.peek().is_some() {
+            let (mut rows, mut batch, mut longest) = (Vec::new(), Vec::new(), 0);
+            while let Some((_, encoding)) = sorted.peek() {
+                let wider = longest.max(width(encoding.len()));
+                if rows.len() == size
+                    || (!rows.is_empty() && (rows.len() + 1) * wider > MAX_BATCH_TOKENS)
+                {
+                    break;
+                }
+                longest = wider;
+                let (row, encoding) = sorted.next().unwrap();
+                rows.push(row);
+                batch.push(encoding);
             }
+            size = batch_size;
             run(&rows, pad_to_batch(tokenizer, batch, fixed_length)?)?;
         }
     }
@@ -1950,6 +1968,18 @@ pub(crate) mod tests {
         // One long text runs alone, the short ones together.
         let batches = sorted_batches(&words([1, 1, 5, 1, 1]), 4, None);
         assert_eq!(batches, [(vec![0, 1, 3, 4], 3), (vec![2], 7)]);
+    }
+
+    #[test]
+    fn run_length_sorted_caps_padded_tokens_per_batch() {
+        // 512 tokens each, so 4 texts fill a batch.
+        let texts = vec![["hello"; 510].join(" "); 6];
+        let batches = sorted_batches(&texts, 8, None);
+        let sizes: Vec<usize> = batches.iter().map(|(rows, _)| rows.len()).collect();
+        assert_eq!(sizes, [4, 2]);
+        assert!(batches
+            .iter()
+            .all(|(rows, width)| rows.len() * width <= MAX_BATCH_TOKENS));
     }
 
     #[test]
