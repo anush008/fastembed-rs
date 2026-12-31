@@ -6,7 +6,7 @@ use std::collections::HashMap;
 
 #[test]
 fn test_bgem3_sparse_embeddings_match_python() {
-    let mut model = SparseTextEmbedding::try_new(SparseInitOptions::new(SparseModel::BGEM3))
+    let model = SparseTextEmbedding::try_new(SparseInitOptions::new(SparseModel::BGEM3))
         .expect("Failed to initialize BGEM3 model");
 
     let sentences = vec![

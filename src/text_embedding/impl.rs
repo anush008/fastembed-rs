@@ -5,13 +5,12 @@ use crate::common::HubRepo;
 #[cfg(feature = "hf-hub")]
 use crate::common::{init_session_builder, load_tokenizer_hf_hub};
 use crate::{
-    common::{encode_batch, load_tokenizer, token_counts, Error, Result},
+    common::{encode_batch, load_tokenizer, token_counts, Error, Result, SessionPool},
     models::{text_embedding::models_list, ModelTrait},
     pooling::Pooling,
     Embedding, EmbeddingModel, EmbeddingOutput, ModelInfo, OutputKey, QuantizationMode,
     SingleBatchOutput,
 };
-use ort::session::Session;
 #[cfg(feature = "hf-hub")]
 use std::path::PathBuf;
 use tokenizers::Tokenizer;
@@ -42,6 +41,7 @@ impl TextEmbedding {
             intra_threads,
             session_config,
             auto_device,
+            sessions,
         } = options;
 
         let model_repo = TextEmbedding::retrieve_model(
@@ -69,14 +69,17 @@ impl TextEmbedding {
 
         let post_processing = TextEmbedding::get_default_pooling_method(&model_name);
 
-        let session = init_session_builder(
+        let mut session_builder = init_session_builder(
             environment,
             execution_providers,
             intra_threads,
             session_config,
             auto_device,
-        )?
-        .commit_from_file(model_file_reference)?;
+            sessions,
+        )?;
+        let session = SessionPool::build(sessions, || {
+            Ok(session_builder.commit_from_file(&model_file_reference)?)
+        })?;
 
         let tokenizer = load_tokenizer_hf_hub(model_repo, max_length)?;
         let mut model = Self::new(
@@ -98,7 +101,7 @@ impl TextEmbedding {
         model: UserDefinedEmbeddingModel,
         options: InitOptionsUserDefined,
     ) -> Result<Self> {
-        let (mut session_builder, max_length) = options.into_session_builder()?;
+        let (mut session_builder, max_length, sessions) = options.into_session_builder()?;
         for external_initializer_file in model.external_initializers {
             session_builder = session_builder
                 .with_external_initializer_file_in_memory(
@@ -107,7 +110,9 @@ impl TextEmbedding {
                 )
                 .map_err(|err| Error::OrtBuilder(err.to_string()))?;
         }
-        let session = session_builder.commit_from_memory(&model.onnx_file)?;
+        let session = SessionPool::build(sessions, || {
+            Ok(session_builder.commit_from_memory(&model.onnx_file)?)
+        })?;
 
         let tokenizer = load_tokenizer(model.tokenizer_files, max_length)?;
         Ok(Self::new(
@@ -122,15 +127,15 @@ impl TextEmbedding {
     /// Private method to return an instance
     fn new(
         tokenizer: Tokenizer,
-        session: Session,
+        session: SessionPool,
         post_process: Option<Pooling>,
         quantization: QuantizationMode,
         output_key: Option<OutputKey>,
     ) -> Self {
         let need_token_type_ids = session
-            .inputs()
+            .input_names()
             .iter()
-            .any(|input| input.name() == "token_type_ids");
+            .any(|name| name == "token_type_ids");
 
         Self {
             tokenizer,
@@ -358,7 +363,7 @@ impl TextEmbedding {
     /// and use it on [`EmbeddingOutput::export_with_transformer`] to extract the
     /// embeddings with your custom output type.
     pub fn transform<S: AsRef<str> + Send + Sync>(
-        &mut self,
+        &self,
         texts: impl AsRef<[S]>,
         batch_size: Option<usize>,
     ) -> Result<EmbeddingOutput> {
@@ -411,13 +416,14 @@ impl TextEmbedding {
         Ok(Some(batch_size))
     }
 
-    fn run_batch<S: AsRef<str> + Send + Sync>(&mut self, batch: &[S]) -> Result<SingleBatchOutput> {
+    fn run_batch<S: AsRef<str> + Send + Sync>(&self, batch: &[S]) -> Result<SingleBatchOutput> {
         let inputs: Vec<&str> = batch.iter().map(|text| text.as_ref()).collect();
         let mut encoded = encode_batch(&self.tokenizer, inputs)?;
         let session_inputs = encoded.session_inputs(self.need_token_type_ids)?;
 
         let outputs_map = self
             .session
+            .get()
             .run(session_inputs)
             .map_err(|e| Error::OrtSession(e.to_string()))?
             .into_iter()
@@ -444,7 +450,7 @@ impl TextEmbedding {
     /// This method is a higher level method than [`TextEmbedding::transform`] by utilizing
     /// the default output precedence and array transformer for the [`TextEmbedding`] model.
     pub fn embed<S: AsRef<str> + Send + Sync>(
-        &mut self,
+        &self,
         texts: impl AsRef<[S]>,
         batch_size: Option<usize>,
     ) -> Result<Vec<Embedding>> {
@@ -533,7 +539,7 @@ mod tests {
     #[test]
     fn no_texts_embed_to_nothing_whatever_the_quantization() {
         for quantization in [QuantizationMode::None, QuantizationMode::Dynamic] {
-            let mut model = model(quantization);
+            let model = model(quantization);
             let no_texts: [&str; 0] = [];
             for batch_size in [None, Some(1)] {
                 assert!(model.embed(no_texts, batch_size).unwrap().is_empty());
@@ -561,7 +567,7 @@ mod tests {
 
     #[test]
     fn embed_gives_the_vectors_of_transform_for_every_batch_size() {
-        let mut model = token_ids_model(None, None);
+        let model = token_ids_model(None, None);
         let texts = [
             "hello",
             "hello hello hello",
@@ -602,7 +608,7 @@ mod tests {
         let options = crate::TextInitOptions::default()
             .with_auto_device(crate::AutoDevicePolicy::PreferCPU)
             .into();
-        let mut model = TextEmbedding::try_new_from_user_defined(model, options).unwrap();
+        let model = TextEmbedding::try_new_from_user_defined(model, options).unwrap();
         let texts = ["hello", "hello hello"];
         assert_eq!(model.embed(texts, Some(1)).unwrap().len(), texts.len());
         let error = model.embed(texts, Some(2)).unwrap_err();
@@ -613,7 +619,7 @@ mod tests {
     #[test]
     fn an_error_in_a_later_batch_comes_before_a_pooling_error() {
         // Rows of three tokens run. No output has the name asked for, so pooling fails.
-        let mut model = token_ids_model(Some(3), Some(OutputKey::ByName("missing")));
+        let model = token_ids_model(Some(3), Some(OutputKey::ByName("missing")));
         let (fits, too_long) = ("hello", "hello hello hello");
 
         assert!(matches!(model.embed([fits], Some(1)), Err(Error::Other(_))));
@@ -624,7 +630,7 @@ mod tests {
             ));
         }
 
-        let mut model = token_ids_model(Some(3), None);
+        let model = token_ids_model(Some(3), None);
         assert_eq!(model.embed([fits, fits], Some(1)).unwrap().len(), 2);
     }
 
@@ -641,7 +647,7 @@ mod tests {
             crate::common::tests::bert_tokenizer_files(),
         );
         let options = InitOptionsUserDefined::default().with_max_length(5);
-        let mut model = TextEmbedding::try_new_from_user_defined(model, options).unwrap();
+        let model = TextEmbedding::try_new_from_user_defined(model, options).unwrap();
         assert_eq!(model.max_length(), Some(5));
         assert_eq!(model.token_counts(texts).unwrap(), [3, 7]);
         assert_eq!(model.embed(texts, None).unwrap()[1].len(), 5);
@@ -649,7 +655,7 @@ mod tests {
 
     #[test]
     fn a_dynamically_quantized_model_refuses_to_split_its_texts() {
-        let mut model = model(QuantizationMode::Dynamic);
+        let model = model(QuantizationMode::Dynamic);
         assert!(matches!(
             model.embed(["hello", "hello hello"], Some(1)),
             Err(Error::InvalidArgument(_))
@@ -660,6 +666,39 @@ mod tests {
                 model.embed(["hello", "hello hello"], batch_size),
                 Err(Error::OrtSession(_))
             ));
+        }
+    }
+
+    #[test]
+    fn one_model_embeds_from_many_threads_at_once() {
+        use crate::common::tests::{bert_tokenizer_files, token_ids_model_bytes};
+
+        let texts: Vec<String> = (1..=8)
+            .map(|words| vec!["hello"; words].join(" "))
+            .collect();
+        for sessions in [1, 3] {
+            let model = UserDefinedEmbeddingModel::new(
+                token_ids_model_bytes(None, false),
+                bert_tokenizer_files(),
+            );
+            let options = InitOptionsUserDefined::new()
+                .with_intra_threads(1)
+                .with_sessions(sessions);
+            let model = TextEmbedding::try_new_from_user_defined(model, options).unwrap();
+            let expected: Vec<_> = texts
+                .iter()
+                .map(|text| model.embed([text], None).unwrap())
+                .collect();
+            let model = &model;
+            std::thread::scope(|scope| {
+                let handles: Vec<_> = texts
+                    .iter()
+                    .map(|text| scope.spawn(move || model.embed([text], None).unwrap()))
+                    .collect();
+                for (handle, expected) in handles.into_iter().zip(&expected) {
+                    assert_eq!(&handle.join().unwrap(), expected, "{sessions} sessions");
+                }
+            });
         }
     }
 }

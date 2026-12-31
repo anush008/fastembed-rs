@@ -120,10 +120,10 @@ fastembed = "8"
 use fastembed::{TextEmbedding, TextInitOptions, EmbeddingModel};
 
 // With default options
-let mut model = TextEmbedding::try_new(Default::default())?;
+let model = TextEmbedding::try_new(Default::default())?;
 
 // With custom options
-let mut model = TextEmbedding::try_new(
+let model = TextEmbedding::try_new(
     TextInitOptions::new(EmbeddingModel::AllMiniLML6V2).with_show_download_progress(true).with_intra_threads(4),
 )?;
 
@@ -164,10 +164,10 @@ let mut model = TextEmbedding::try_new(TextInitOptions::new(EmbeddingModel::Nomi
 use fastembed::{SparseEmbedding, SparseInitOptions, SparseModel, SparseTextEmbedding};
 
 // With default options
-let mut model = SparseTextEmbedding::try_new(Default::default())?;
+let model = SparseTextEmbedding::try_new(Default::default())?;
 
 // With custom options
-let mut model = SparseTextEmbedding::try_new(
+let model = SparseTextEmbedding::try_new(
     SparseInitOptions::new(SparseModel::SPLADEPPV1).with_show_download_progress(true),
 )?;
 
@@ -189,10 +189,10 @@ let embeddings: Vec<SparseEmbedding> = model.embed(documents, None)?;
 use fastembed::{ImageEmbedding, ImageInitOptions, ImageEmbeddingModel};
 
 // With default options
-let mut model = ImageEmbedding::try_new(Default::default())?;
+let model = ImageEmbedding::try_new(Default::default())?;
 
 // With custom options
-let mut model = ImageEmbedding::try_new(
+let model = ImageEmbedding::try_new(
     ImageInitOptions::new(ImageEmbeddingModel::ClipVitB32).with_show_download_progress(true),
 )?;
 
@@ -211,10 +211,10 @@ println!("Embedding dimension: {}", embeddings[0].len()); // -> Embedding dimens
 use fastembed::{TextRerank, RerankInitOptions, RerankerModel};
 
 // With default options
-let mut model = TextRerank::try_new(Default::default())?;
+let model = TextRerank::try_new(Default::default())?;
 
 // With custom options
-let mut model = TextRerank::try_new(
+let model = TextRerank::try_new(
     RerankInitOptions::new(RerankerModel::BGERerankerBase).with_show_download_progress(true),
 )?;
 
@@ -229,6 +229,29 @@ let documents = vec![
 // Rerank with the default batch size, 256 and return document contents
 let results = model.rerank("what is panda?", documents, true, None)?;
 println!("Rerank result: {:?}", results);
+```
+
+### Sharing a model across threads
+
+The ONNX models take `&self`, so one model can go in an `Arc` and serve many threads without a `Mutex`. By default calls take turns. `with_sessions(n)` lets `n` calls run in parallel, at the cost of `n` copies of the weights in memory.
+
+```rust
+use std::sync::Arc;
+use fastembed::{TextEmbedding, TextInitOptions, EmbeddingModel};
+
+let model = Arc::new(TextEmbedding::try_new(
+    TextInitOptions::new(EmbeddingModel::BGESmallENV15).with_sessions(4),
+)?);
+
+let handles: Vec<_> = (0..4)
+    .map(|i| {
+        let model = Arc::clone(&model);
+        std::thread::spawn(move || model.embed([format!("request {i}")], None))
+    })
+    .collect();
+for handle in handles {
+    handle.join().unwrap()?;
+}
 ```
 
 ### Locally Available Models
@@ -260,7 +283,7 @@ For larger corpora or persistence, push the vectors to a vector search engine (e
 ```rust
 use fastembed::{SparseInitOptions, SparseModel, SparseTextEmbedding};
 
-let mut model = SparseTextEmbedding::try_new(
+let model = SparseTextEmbedding::try_new(
     SparseInitOptions::new(SparseModel::OpenSearchNeuralSparseDocV3Gte).with_max_length(8192),
 )?;
 
@@ -457,10 +480,10 @@ The BGE-M3 model produces dense, sparse, and ColBERT embeddings simultaneously i
 use fastembed::{Bgem3Embedding, Bgem3InitOptions, Bgem3Model};
 
 // With default options
-let mut model = Bgem3Embedding::try_new(Default::default())?;
+let model = Bgem3Embedding::try_new(Default::default())?;
 
 // With custom options (supporting custom max length up to 8192 tokens)
-let mut model = Bgem3Embedding::try_new(
+let model = Bgem3Embedding::try_new(
     Bgem3InitOptions::new(Bgem3Model::BGEM3Q)
         .with_max_length(1024)
         .with_show_download_progress(true),

@@ -17,7 +17,7 @@ use ort::{
     ep::ExecutionProviderDispatch,
     session::{
         builder::{AutoDevicePolicy, GraphOptimizationLevel, SessionBuilder},
-        SessionInputValue,
+        Session, SessionInputValue,
     },
     value::Value,
 };
@@ -1023,14 +1023,119 @@ fn default_environment() -> Result<Environment> {
     Ok(environment)
 }
 
-/// The requested thread count, else one thread per core. ONNX Runtime picks the count itself
-/// when the core count is unknown.
+/// The requested thread count, else the cores split between the sessions. ONNX Runtime picks
+/// the count itself when the core count is unknown.
 #[cfg(feature = "onnx")]
 fn intra_threads_or(
     requested: Option<usize>,
     cores: std::io::Result<std::num::NonZeroUsize>,
+    sessions: usize,
 ) -> Option<usize> {
-    requested.or_else(|| cores.ok().map(std::num::NonZeroUsize::get))
+    requested.or_else(|| {
+        cores
+            .ok()
+            .map(|cores| (cores.get() / sessions.max(1)).max(1))
+    })
+}
+
+/// Sessions of one model. An ORT session can't run from two threads at once, so each run
+/// takes one out and puts it back when done.
+#[cfg(feature = "onnx")]
+pub(crate) struct SessionPool {
+    idle: Mutex<Vec<Session>>,
+    returned: std::sync::Condvar,
+    input_names: Vec<String>,
+}
+
+#[cfg(feature = "onnx")]
+impl SessionPool {
+    pub(crate) fn build(
+        sessions: usize,
+        mut commit: impl FnMut() -> Result<Session>,
+    ) -> Result<Self> {
+        if sessions == 0 {
+            return Err(Error::InvalidArgument(
+                "sessions must be greater than 0".into(),
+            ));
+        }
+        let sessions = (0..sessions)
+            .map(|_| commit())
+            .collect::<Result<Vec<_>>>()?;
+        let input_names = sessions[0]
+            .inputs()
+            .iter()
+            .map(|input| input.name().to_string())
+            .collect();
+        Ok(Self {
+            idle: Mutex::new(sessions),
+            returned: std::sync::Condvar::new(),
+            input_names,
+        })
+    }
+
+    pub(crate) fn input_names(&self) -> &[String] {
+        &self.input_names
+    }
+
+    /// Waits for an idle session.
+    pub(crate) fn get(&self) -> PooledSession<'_> {
+        let mut idle = self.idle.lock().unwrap_or_else(PoisonError::into_inner);
+        loop {
+            if let Some(session) = idle.pop() {
+                return PooledSession {
+                    pool: self,
+                    session: Some(session),
+                };
+            }
+            idle = self
+                .returned
+                .wait(idle)
+                .unwrap_or_else(PoisonError::into_inner);
+        }
+    }
+}
+
+#[cfg(feature = "onnx")]
+impl std::fmt::Debug for SessionPool {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("SessionPool").finish_non_exhaustive()
+    }
+}
+
+/// Goes back to the pool on drop, also on panic.
+#[cfg(feature = "onnx")]
+pub(crate) struct PooledSession<'p> {
+    pool: &'p SessionPool,
+    session: Option<Session>,
+}
+
+#[cfg(feature = "onnx")]
+impl std::ops::Deref for PooledSession<'_> {
+    type Target = Session;
+    fn deref(&self) -> &Session {
+        self.session.as_ref().expect("session is held until drop")
+    }
+}
+
+#[cfg(feature = "onnx")]
+impl std::ops::DerefMut for PooledSession<'_> {
+    fn deref_mut(&mut self) -> &mut Session {
+        self.session.as_mut().expect("session is held until drop")
+    }
+}
+
+#[cfg(feature = "onnx")]
+impl Drop for PooledSession<'_> {
+    fn drop(&mut self) {
+        if let Some(session) = self.session.take() {
+            self.pool
+                .idle
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .push(session);
+            self.pool.returned.notify_one();
+        }
+    }
 }
 
 #[cfg(feature = "onnx")]
@@ -1040,8 +1145,13 @@ pub(crate) fn init_session_builder(
     intra_threads: Option<usize>,
     session_config: Vec<(String, String)>,
     auto_device: Option<AutoDevicePolicy>,
+    sessions: usize,
 ) -> Result<SessionBuilder> {
-    let threads = intra_threads_or(intra_threads, std::thread::available_parallelism());
+    let threads = intra_threads_or(
+        intra_threads,
+        std::thread::available_parallelism(),
+        sessions,
+    );
 
     #[cfg(feature = "directml")]
     let has_directml = execution_providers
@@ -1440,10 +1550,81 @@ pub(crate) mod tests {
     fn intra_threads_or_prefers_the_request_and_tolerates_an_unknown_core_count() {
         let cores = || Ok(std::num::NonZeroUsize::new(8).unwrap());
         let unknown = || Err(std::io::Error::other("unknown"));
-        assert_eq!(intra_threads_or(Some(2), cores()), Some(2));
-        assert_eq!(intra_threads_or(None, cores()), Some(8));
-        assert_eq!(intra_threads_or(Some(2), unknown()), Some(2));
-        assert_eq!(intra_threads_or(None, unknown()), None);
+        assert_eq!(intra_threads_or(Some(2), cores(), 1), Some(2));
+        assert_eq!(intra_threads_or(None, cores(), 1), Some(8));
+        assert_eq!(intra_threads_or(Some(2), unknown(), 1), Some(2));
+        assert_eq!(intra_threads_or(None, unknown(), 1), None);
+    }
+
+    #[test]
+    fn the_onnx_models_can_be_shared_between_threads() {
+        fn shareable<T: Send + Sync>() {}
+        shareable::<crate::TextEmbedding>();
+        shareable::<crate::SparseTextEmbedding>();
+        shareable::<crate::TextRerank>();
+        shareable::<crate::Bgem3Embedding>();
+        #[cfg(feature = "image-models")]
+        shareable::<crate::ImageEmbedding>();
+    }
+
+    fn relu_session_pool(sessions: usize) -> SessionPool {
+        let mut builder =
+            init_session_builder(None, vec![], Some(1), vec![], None, sessions).unwrap();
+        SessionPool::build(sessions, || {
+            Ok(builder.commit_from_memory(&relu_model_bytes())?)
+        })
+        .unwrap()
+    }
+
+    #[test]
+    fn a_session_pool_runs_as_many_calls_at_once_as_it_has_sessions() {
+        let pool = relu_session_pool(2);
+        assert_eq!(pool.input_names(), ["x"]);
+        let first = pool.get();
+        let second = pool.get();
+        drop((first, second));
+
+        // With one session, a second call waits until the first gives its session back.
+        let pool = relu_session_pool(1);
+        let held = pool.get();
+        let (sender, receiver) = std::sync::mpsc::channel();
+        std::thread::scope(|scope| {
+            scope.spawn(|| {
+                let _session = pool.get();
+                sender.send(()).unwrap();
+            });
+            let wait = std::time::Duration::from_millis(100);
+            assert!(receiver.recv_timeout(wait).is_err());
+            drop(held);
+            assert!(receiver
+                .recv_timeout(std::time::Duration::from_secs(10))
+                .is_ok());
+        });
+    }
+
+    #[test]
+    fn a_session_pool_gets_its_session_back_after_a_panic() {
+        let pool = relu_session_pool(1);
+        let panicked = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            let _session = pool.get();
+            panic!("run failed");
+        }));
+        assert!(panicked.is_err());
+        drop(pool.get());
+    }
+
+    #[test]
+    fn a_session_pool_needs_a_session() {
+        let built = SessionPool::build(0, || unreachable!());
+        assert!(matches!(built, Err(Error::InvalidArgument(_))));
+    }
+
+    #[test]
+    fn intra_threads_or_splits_the_cores_between_sessions() {
+        let cores = || Ok(std::num::NonZeroUsize::new(8).unwrap());
+        assert_eq!(intra_threads_or(None, cores(), 4), Some(2));
+        assert_eq!(intra_threads_or(None, cores(), 16), Some(1));
+        assert_eq!(intra_threads_or(Some(8), cores(), 4), Some(8));
     }
 
     #[test]
@@ -1646,6 +1827,7 @@ pub(crate) mod tests {
             Some(1),
             vec![("session.disable_prepacking".into(), "1".into())],
             None,
+            1,
         );
         assert!(builder.is_ok());
 
@@ -1656,6 +1838,7 @@ pub(crate) mod tests {
             Some(1),
             vec![(String::new(), "1".into())],
             None,
+            1,
         );
         assert!(matches!(refused, Err(Error::OrtBuilder(_))));
     }
@@ -1792,6 +1975,7 @@ pub(crate) mod tests {
             Some(1),
             vec![],
             Some(AutoDevicePolicy::PreferCPU),
+            1,
         )
         .unwrap()
         .with_logger(logger)
@@ -1814,8 +1998,8 @@ pub(crate) mod tests {
 
     #[test]
     fn init_session_builder_shares_one_default_environment() {
-        let first = init_session_builder(None, vec![], Some(1), vec![], None);
-        let second = init_session_builder(None, vec![], Some(1), vec![], None);
+        let first = init_session_builder(None, vec![], Some(1), vec![], None, 1);
+        let second = init_session_builder(None, vec![], Some(1), vec![], None, 1);
         assert!(first.is_ok() && second.is_ok());
     }
 }
