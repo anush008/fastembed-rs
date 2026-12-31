@@ -80,7 +80,7 @@ impl TryFrom<String> for StaticModel {
     }
 }
 
-/// Options for [`StaticEmbedding::try_new`].
+/// Options for [`StaticEmbedding`] downloaded from the Hugging Face Hub.
 #[derive(Debug, Clone)]
 #[non_exhaustive]
 pub struct StaticInitOptions {
@@ -433,6 +433,9 @@ mod tests {
         assert_eq!(out[0], vec![0.6, 0.8]);
         assert_eq!(out[1], vec![0.0, 0.0]);
         assert_eq!(out[2], vec![0.0, 0.0]);
+
+        let long = format!("{}b", "a ".repeat(MAX_LENGTH));
+        assert_eq!(model.embed([long]).unwrap()[0], vec![1.0, 0.0]);
     }
 
     #[test]

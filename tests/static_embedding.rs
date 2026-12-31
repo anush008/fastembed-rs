@@ -19,10 +19,10 @@ fn static_embedding_matches_python() {
     assert_eq!(model.dim(), StaticModel::PotionBase8M.dim());
 
     let embeddings = model.embed(&documents).unwrap();
-    for (embedding, python) in embeddings
-        .iter()
-        .zip(expected["embeddings"].as_array().unwrap())
-    {
+    let python_embeddings = expected["embeddings"].as_array().unwrap();
+    assert_eq!(python_embeddings.len(), documents.len());
+    assert_eq!(embeddings.len(), documents.len());
+    for (embedding, python) in embeddings.iter().zip(python_embeddings) {
         let python = python.as_array().unwrap();
         assert_eq!(embedding.len(), python.len());
         for (value, python) in embedding.iter().zip(python) {
