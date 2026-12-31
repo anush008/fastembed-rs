@@ -105,6 +105,12 @@ fn verify_embeddings(model: &EmbeddingModel, embeddings: &[Embedding]) -> Result
         EmbeddingModel::ClipVitB32 => [0.7057363, 1.3549932, 0.46823958, 0.52351093],
         EmbeddingModel::JinaEmbeddingsV2BaseCode => [-0.31383067, -0.3758629, -0.24878195, -0.35373706],
         EmbeddingModel::JinaEmbeddingsV2BaseEN => [-0.055866606, -0.033922599, 0.012131551, -0.0132129812],
+        EmbeddingModel::JinaEmbeddingsV2SmallEN => [-0.26568675, -0.41881987, -0.13513947, -0.176],
+        EmbeddingModel::JinaEmbeddingsV2BaseDE => [-0.11743775, -0.05380666, 0.14262676, -0.018502325],
+        EmbeddingModel::JinaEmbeddingsV2BaseZH => [0.28522745, 0.028813869, 0.10038128, 0.054412156],
+        EmbeddingModel::JinaEmbeddingsV2BaseES => [-0.035728566, 0.03637606, -0.12105468, 0.056747854],
+        EmbeddingModel::GTEBase => [-0.54333007, -0.5054822, -0.54328674, -0.5441855],
+        EmbeddingModel::GTELarge => [-0.016410351, -0.029715568, -0.044965386, -0.01726681],
         EmbeddingModel::EmbeddingGemma300M => [0.22703816, 0.6947083, 0.07579082, 1.6958784],
         EmbeddingModel::EmbeddingGemma300MQ4 => [0.3110208, 0.6683019, 0.38347214, 1.787025],
         EmbeddingModel::EmbeddingGemma300MQ => [0.11791767, 0.34993136, -0.018153993, 1.4971508],
@@ -773,4 +779,49 @@ fn test_output_dim_matches_python_counterparts() {
     };
     assert!(model().with_output_dim(32).is_err());
     assert!(model().with_output_dim(769).is_err());
+}
+
+/// The bilingual Jina models on text in their own language. Expected values from Python
+/// fastembed 0.10.1: the sum and first three values of each vector.
+#[test]
+fn test_bilingual_jina_models_on_their_language() {
+    let cases = [
+        (
+            EmbeddingModel::JinaEmbeddingsV2BaseDE,
+            "Die Katze schläft auf dem Sofa, während draußen der Regen fällt.",
+            0.046881914,
+            [-0.0477175, 0.0082016, 0.0614964],
+        ),
+        (
+            EmbeddingModel::JinaEmbeddingsV2BaseZH,
+            "今天天气很好，我们去公园散步吧。",
+            0.18971837,
+            [-0.0563796, 0.0197108, 0.0165634],
+        ),
+        (
+            EmbeddingModel::JinaEmbeddingsV2BaseES,
+            "El niño comió una manzana mientras leía un libro en el jardín.",
+            -0.00550133,
+            [0.0009096, 0.0216297, 0.0386285],
+        ),
+    ];
+    for (model, text, sum, head) in cases {
+        let embedding = TextEmbedding::try_new(
+            TextInitOptions::new(model.clone()).with_environment(environment()),
+        )
+        .unwrap();
+        let vector = embedding.embed([text], None).unwrap().remove(0);
+        assert!((vector.iter().sum::<f32>() - sum).abs() < 1e-4, "{model:?}");
+        for (value, expected) in vector.iter().zip(head) {
+            assert!((value - expected).abs() < 1e-5, "{model:?}");
+        }
+        if std::env::var("CI").is_ok() {
+            clean_cache(
+                TextEmbedding::get_model_info(&model)
+                    .unwrap()
+                    .model_code
+                    .clone(),
+            )
+        }
+    }
 }
