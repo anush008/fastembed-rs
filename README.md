@@ -261,9 +261,30 @@ for handle in handles {
 }
 ```
 
+In async code, run `embed` with `tokio::task::spawn_blocking` (or your runtime's equivalent). It is CPU-bound and can take hundreds of milliseconds, so calling it directly stalls the other tasks on that worker thread:
+
+```rust
+let model = Arc::clone(&model);
+let embeddings = tokio::task::spawn_blocking(move || model.embed(texts, None)).await??;
+```
+
 ### Locally Available Models
 
-Alternatively, local model files can be used for inference via the `try_new_from_user_defined(...)` methods of the respective structs.
+To run a model that is not in the lists above, such as your own fine-tune, export it to ONNX (for example with `optimum-cli export onnx --model <repo> <dir>`) and load it with `try_new_from_user_defined`. `TokenizerFiles::from_dir` reads the tokenizer files from that directory:
+
+```rust
+use fastembed::{Pooling, TextEmbedding, TokenizerFiles, UserDefinedEmbeddingModel};
+
+let dir = std::path::Path::new("my-model");
+let model = UserDefinedEmbeddingModel::new(
+    std::fs::read(dir.join("model.onnx"))?,
+    TokenizerFiles::from_dir(dir)?,
+)
+.with_pooling(Pooling::Mean);
+let model = TextEmbedding::try_new_from_user_defined(model, Default::default())?;
+```
+
+Use the pooling from the model card. The user-defined models of `TextRerank`, `SparseTextEmbedding` and `Bgem3Embedding` take `TokenizerFiles` too.
 
 ### Similarity Search
 
@@ -524,6 +545,26 @@ Models download on first use and load from cache afterwards (no network needed a
 - `HF_HOME` — if set, models are cached directly in this directory, and it takes precedence over the above.
 - `HF_ENDPOINT` — Hugging Face mirror base URL, for restricted networks.
 - `HF_TOKEN` — Hugging Face access token, for gated repositories and higher rate limits. Without it, the token saved by `huggingface-cli login` is used when present.
+
+### Using the ONNX Runtime from Microsoft
+
+By default, `ort` downloads a prebuilt ONNX Runtime and links it statically. Microsoft's own build ran all-MiniLM-L6-v2 faster on CPU in our tests, on a 4-core Xeon, with the same ONNX Runtime version (1.31):
+
+| | prebuilt by `ort` | Microsoft's build |
+|---|---|---|
+| one short query | 2.6 ms | 1.2 ms |
+| one text, 5 to 300 words | 8.8 ms | 6.2 ms |
+
+To use it, turn off the default features, enable `ort-load-dynamic`, and point `ORT_DYLIB_PATH` at `libonnxruntime.so` (`.dylib` on macOS, `.dll` on Windows) from a [release](https://github.com/microsoft/onnxruntime/releases). Versions 1.31 and 1.32 both work:
+
+```toml
+[dependencies]
+fastembed = { version = "8", default-features = false, features = ["ort-load-dynamic", "hf-hub-native-tls", "image-models", "onig"] }
+```
+
+```bash
+ORT_DYLIB_PATH=/path/to/onnxruntime-linux-x64-1.31.1/lib/libonnxruntime.so cargo run --release
+```
 
 ### DirectML (Windows)
 
