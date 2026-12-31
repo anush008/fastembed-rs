@@ -131,6 +131,15 @@ pub enum Error {
     #[error("an ONNX Runtime environment already exists in this process, pass it with `with_environment`")]
     EnvironmentRequired,
 
+    #[cfg(any(
+        feature = "qwen3-text",
+        feature = "nomic-v2-moe",
+        feature = "bert-text",
+        feature = "embeddinggemma-2"
+    ))]
+    #[error("candle error: {0}")]
+    Candle(#[from] candle_core::Error),
+
     #[error("{0}")]
     Other(String),
 }
@@ -915,6 +924,26 @@ impl EncodedBatch {
         }
         Ok(inputs)
     }
+}
+
+/// Token count of each text, untruncated and unpadded.
+#[cfg(feature = "onnx")]
+pub(crate) fn token_counts<S: AsRef<str>>(
+    tokenizer: &Tokenizer,
+    texts: &[S],
+) -> Result<Vec<usize>> {
+    let options = encode_options(tokenizers::Override::Off, tokenizers::Override::Off);
+    let mut counts = Vec::with_capacity(texts.len());
+    // Chunked so that only a chunk's untruncated encodings are held at once.
+    for chunk in texts.chunks(256) {
+        let inputs: Vec<&str> = chunk.iter().map(|text| text.as_ref()).collect();
+        let encodings = tokenizer
+            .encode(inputs, &options)
+            .wait()
+            .map_err(|e| Error::Tokenization(format!("Failed to encode the texts: {e}")))?;
+        counts.extend(encodings.iter().map(Encoding::len));
+    }
+    Ok(counts)
 }
 
 /// Tokenize a batch into padded `[batch, sequence]` tensors.
