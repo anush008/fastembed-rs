@@ -25,12 +25,12 @@ impl TextRerank {
             .input_names()
             .iter()
             .any(|name| name == "token_type_ids");
-        let fixed_length = session.fixed_length();
+        let input_shape = session.input_shape();
         Self {
             tokenizer,
             session,
             need_token_type_ids,
-            fixed_length,
+            input_shape,
         }
     }
 
@@ -176,7 +176,7 @@ impl TextRerank {
             &self.tokenizer,
             documents.len(),
             batch_size,
-            self.fixed_length,
+            self.input_shape,
             |range| {
                 let inputs: Vec<(&str, &str)> =
                     documents[range].iter().map(|d| (q, d.as_ref())).collect();

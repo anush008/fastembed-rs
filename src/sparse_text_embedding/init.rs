@@ -51,7 +51,7 @@ pub struct SparseTextEmbedding {
     pub tokenizer: Tokenizer,
     pub(crate) session: crate::common::SessionPool,
     pub(crate) need_token_type_ids: bool,
-    pub(crate) fixed_length: Option<usize>,
+    pub(crate) input_shape: crate::common::InputShape,
     pub(crate) model: SparseModel,
     /// Ids of the tokenizer's special tokens, excluded from every embedding produced by
     /// the inference-free models.

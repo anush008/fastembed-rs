@@ -279,7 +279,7 @@ pub struct TextEmbedding {
     pub(crate) session: SessionPool,
     pub(crate) need_token_type_ids: bool,
     /// The sequence length of a model that takes only one.
-    pub(crate) fixed_length: Option<usize>,
+    pub(crate) input_shape: crate::common::InputShape,
     pub(crate) output_key: Option<OutputKey>,
     pub(crate) query_prompt: Option<String>,
     pub(crate) passage_prompt: Option<String>,

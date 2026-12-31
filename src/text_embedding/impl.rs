@@ -138,13 +138,13 @@ impl TextEmbedding {
             .input_names()
             .iter()
             .any(|name| name == "token_type_ids");
-        let fixed_length = session.fixed_length();
+        let input_shape = session.input_shape();
 
         Self {
             tokenizer,
             session,
             need_token_type_ids,
-            fixed_length,
+            input_shape,
             pooling: post_process,
             output_key,
             query_prompt: None,
@@ -502,7 +502,7 @@ impl TextEmbedding {
             &self.tokenizer,
             texts.len(),
             batch_size,
-            self.fixed_length,
+            self.input_shape,
             |range| match prompt {
                 Some(prompt) => {
                     let prompted: Vec<String> = texts[range]
