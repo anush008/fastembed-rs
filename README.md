@@ -108,6 +108,9 @@ Quantized versions are also available for several models above (append `Q` to th
 - [**BAAI/bge-reranker-v2-m3**](https://huggingface.co/BAAI/bge-reranker-v2-m3) `RerankerModel::BGERerankerV2M3`
 - [**jinaai/jina-reranker-v1-turbo-en**](https://huggingface.co/jinaai/jina-reranker-v1-turbo-en) `RerankerModel::JINARerankerV1TurboEn`
 - [**jinaai/jina-reranker-v2-base-multilingual**](https://huggingface.co/jinaai/jina-reranker-v2-base-multilingual) `RerankerModel::JINARerankerV2BaseMultilingual`
+- [**jinaai/jina-reranker-v1-tiny-en**](https://huggingface.co/jinaai/jina-reranker-v1-tiny-en) `RerankerModel::JINARerankerV1TinyEn`
+- [**Xenova/ms-marco-MiniLM-L-6-v2**](https://huggingface.co/Xenova/ms-marco-MiniLM-L-6-v2) `RerankerModel::MsMarcoMiniLML6V2`
+- [**Xenova/ms-marco-MiniLM-L-12-v2**](https://huggingface.co/Xenova/ms-marco-MiniLM-L-12-v2) `RerankerModel::MsMarcoMiniLML12V2`
 
 </details>
 

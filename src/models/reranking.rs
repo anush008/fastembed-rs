@@ -13,6 +13,12 @@ pub enum RerankerModel {
     JINARerankerV1TurboEn,
     /// jinaai/jina-reranker-v2-base-multilingual
     JINARerankerV2BaseMultilingual,
+    /// Xenova/ms-marco-MiniLM-L-6-v2
+    MsMarcoMiniLML6V2,
+    /// Xenova/ms-marco-MiniLM-L-12-v2
+    MsMarcoMiniLML12V2,
+    /// jinaai/jina-reranker-v1-tiny-en
+    JINARerankerV1TinyEn,
 }
 
 impl RerankerModel {
@@ -48,6 +54,27 @@ pub fn reranker_model_list() -> Vec<RerankerModelInfo> {
             model: RerankerModel::JINARerankerV2BaseMultilingual,
             description: String::from("Multilingual reranker model"),
             model_code: String::from("jinaai/jina-reranker-v2-base-multilingual"),
+            model_file: String::from("onnx/model.onnx"),
+            additional_files: vec![],
+        },
+        RerankerModelInfo {
+            model: RerankerModel::MsMarcoMiniLML6V2,
+            description: String::from("small, fast reranker model for English"),
+            model_code: String::from("Xenova/ms-marco-MiniLM-L-6-v2"),
+            model_file: String::from("onnx/model.onnx"),
+            additional_files: vec![],
+        },
+        RerankerModelInfo {
+            model: RerankerModel::MsMarcoMiniLML12V2,
+            description: String::from("small reranker model for English"),
+            model_code: String::from("Xenova/ms-marco-MiniLM-L-12-v2"),
+            model_file: String::from("onnx/model.onnx"),
+            additional_files: vec![],
+        },
+        RerankerModelInfo {
+            model: RerankerModel::JINARerankerV1TinyEn,
+            description: String::from("small, fast reranker model for English with 8K context"),
+            model_code: String::from("jinaai/jina-reranker-v1-tiny-en"),
             model_file: String::from("onnx/model.onnx"),
             additional_files: vec![],
         },
@@ -97,6 +124,9 @@ pub(crate) fn all_variants() -> Vec<RerankerModel> {
             RerankerModel::BGERerankerV2M3 => (),
             RerankerModel::JINARerankerV1TurboEn => (),
             RerankerModel::JINARerankerV2BaseMultilingual => (),
+            RerankerModel::MsMarcoMiniLML6V2 => (),
+            RerankerModel::MsMarcoMiniLML12V2 => (),
+            RerankerModel::JINARerankerV1TinyEn => (),
         }
     }
     vec![
@@ -104,6 +134,9 @@ pub(crate) fn all_variants() -> Vec<RerankerModel> {
         RerankerModel::BGERerankerV2M3,
         RerankerModel::JINARerankerV1TurboEn,
         RerankerModel::JINARerankerV2BaseMultilingual,
+        RerankerModel::MsMarcoMiniLML6V2,
+        RerankerModel::MsMarcoMiniLML12V2,
+        RerankerModel::JINARerankerV1TinyEn,
     ]
 }
 
