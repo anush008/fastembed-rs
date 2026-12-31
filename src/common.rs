@@ -1061,61 +1061,57 @@ pub(crate) fn run_length_sorted(
             .enumerate()
             .map(|(row, encoding)| (start + row, encoding))
             .collect();
-        let mut size = batch_size;
         if sorted_by_length {
             encodings.sort_by_key(|(_, encoding)| encoding.len());
-            let lengths: Vec<usize> = encodings.iter().map(|(_, e)| e.len()).collect();
-            // When the token cap splits batches, a partial first batch would only add one.
-            let longest = lengths.last().copied().unwrap_or(0);
-            if batch_size.saturating_mul(width(longest)) <= max_tokens {
-                size = first_batch_size(&lengths, batch_size, width);
-            }
         }
-        let mut sorted = encodings.into_iter().peekable();
-        while sorted.peek().is_some() {
-            let (mut rows, mut batch, mut longest) = (Vec::new(), Vec::new(), 0);
-            while let Some((_, encoding)) = sorted.peek() {
-                let wider = longest.max(width(encoding.len()));
-                if rows.len() == size
-                    || (!rows.is_empty() && (rows.len() + 1).saturating_mul(wider) > max_tokens)
-                {
-                    break;
-                }
-                longest = wider;
-                let (row, encoding) = sorted.next().unwrap();
-                rows.push(row);
-                batch.push(encoding);
-            }
-            size = batch_size;
+        let lengths: Vec<usize> = encodings.iter().map(|(_, e)| width(e.len())).collect();
+        let sizes = batch_sizes(&lengths, batch_size, max_tokens, sorted_by_length);
+        let mut encodings = encodings.into_iter();
+        for size in sizes {
+            let (rows, batch): (Vec<usize>, Vec<_>) = encodings.by_ref().take(size).unzip();
             run(&rows, pad_to_batch(tokenizer, batch, fixed_length)?)?;
         }
     }
     Ok(())
 }
 
-/// The size of the first batch when `lengths`, sorted shortest first, are cut into batches of
-/// `batch_size`. A partial batch goes first, with the shortest texts, or last, with the longest,
-/// whichever pads fewer tokens. `width` is the padded width of a batch from its longest text.
+/// The sizes of the batches that `widths`, the padded width of each text in order, are cut into:
+/// at most `batch_size` texts and `max_tokens` padded tokens each, or a single text. With
+/// `partial_first`, the widths are sorted, and a partial batch may go first, with the shortest
+/// texts, if that pads fewer tokens than leaving it for the end (on a tie, fewer batches win).
 #[cfg(feature = "onnx")]
-fn first_batch_size(lengths: &[usize], batch_size: usize, width: impl Fn(usize) -> usize) -> usize {
-    let partial = lengths.len() % batch_size;
-    if partial == 0 {
-        return batch_size;
-    }
-    let padded_tokens = |first: usize| {
-        let (mut tokens, mut start, mut size) = (0, 0, first);
-        while start < lengths.len() {
-            let end = lengths.len().min(start + size);
-            tokens += (end - start) * width(lengths[end - 1]);
-            (start, size) = (end, batch_size);
+fn batch_sizes(
+    widths: &[usize],
+    batch_size: usize,
+    max_tokens: usize,
+    partial_first: bool,
+) -> Vec<usize> {
+    let cut = |first: usize| {
+        let (mut sizes, mut tokens, mut start, mut limit) = (Vec::new(), 0, 0, first);
+        while start < widths.len() {
+            let (mut end, mut widest) = (start + 1, widths[start]);
+            while end < widths.len() && end - start < limit {
+                let wider = widest.max(widths[end]);
+                if (end - start + 1).saturating_mul(wider) > max_tokens {
+                    break;
+                }
+                (end, widest) = (end + 1, wider);
+            }
+            sizes.push(end - start);
+            tokens += (end - start) * widest;
+            (start, limit) = (end, batch_size);
         }
-        tokens
+        (sizes, tokens)
     };
-    if padded_tokens(partial) <= padded_tokens(batch_size) {
-        partial
-    } else {
-        batch_size
+    let (sizes, tokens) = cut(batch_size);
+    let partial = widths.len() % batch_size;
+    if partial_first && partial > 0 {
+        let (partial_sizes, partial_tokens) = cut(partial);
+        if (partial_tokens, partial_sizes.len()) <= (tokens, sizes.len()) {
+            return partial_sizes;
+        }
     }
+    sizes
 }
 
 #[cfg(feature = "onnx")]
@@ -2024,13 +2020,24 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn first_batch_size_counts_rounded_widths() {
-        let lengths = [3, 65, 65, 65, 100];
+    fn batch_sizes_counts_rounded_widths() {
         // 4 * 65 + 100 tokens beat 3 + 4 * 100.
-        assert_eq!(first_batch_size(&lengths, 4, |longest| longest), 4);
+        assert_eq!(
+            batch_sizes(&[3, 65, 65, 65, 100], 4, usize::MAX, true),
+            [4, 1]
+        );
         // Rounded up to 64: 64 + 4 * 128 tokens beat 4 * 128 + 128.
-        let to_64 = |longest: usize| longest.div_ceil(64) * 64;
-        assert_eq!(first_batch_size(&lengths, 4, to_64), 1);
+        assert_eq!(
+            batch_sizes(&[64, 128, 128, 128, 128], 4, usize::MAX, true),
+            [1, 4]
+        );
+    }
+
+    #[test]
+    fn batch_sizes_puts_a_partial_batch_first_when_the_cap_also_splits() {
+        let widths = [3, 3, 3, 512, 512, 512, 512, 512, 512];
+        assert_eq!(batch_sizes(&widths, 6, 2048, true), [3, 4, 2]);
+        assert_eq!(batch_sizes(&widths, 6, 2048, false), [4, 4, 1]);
     }
 
     #[test]
