@@ -17,6 +17,9 @@
 //! [`Bm25`] gives BM25 term weights as sparse vectors. It runs no model, so it needs no
 //! feature; `Bm25::try_new` downloads its stopword list with `hf-hub`.
 //!
+//! [`StaticEmbedding`] gives dense embeddings from Model2Vec models, a vector per token with no
+//! network to run. It needs no feature either; `StaticEmbedding::try_new` downloads with `hf-hub`.
+//!
 //! Qwen3, Nomic v2 MoE and EmbeddingGemma 2 embeddings are available
 //! behind the `qwen3`, `nomic-v2-moe` and `embeddinggemma-2` feature flags
 //! (candle backend). A build with
@@ -128,6 +131,7 @@ mod reranking;
 pub mod similarity;
 #[cfg(feature = "onnx")]
 mod sparse_text_embedding;
+mod static_embedding;
 #[cfg(feature = "onnx")]
 mod text_embedding;
 
@@ -139,6 +143,7 @@ pub use ort::session::builder::AutoDevicePolicy;
 pub use crate::bm25::{Bm25, Bm25Language, Bm25Options};
 pub use crate::common::{get_cache_dir, Embedding, Error, Result, SparseEmbedding, TokenizerFiles};
 pub use crate::embed::Embed;
+pub use crate::static_embedding::{StaticEmbedding, StaticInitOptions, StaticModel};
 
 #[cfg(feature = "onnx")]
 pub use crate::models::{
