@@ -185,14 +185,7 @@ macro_rules! create_embeddings_test {
                     let batch_size = $batch_size;
                     let embeddings = model.embed(documents.clone(), batch_size);
 
-                    if matches!(
-                        (batch_size, TextEmbedding::get_quantization_mode(&supported_model.model)),
-                        (Some(n), QuantizationMode::Dynamic) if n < documents.len()
-                    ) {
-                        // For Dynamic quantization, the batch size must be greater than or equal to the number of documents
-                        // Otherwise, an error is expected
-                        assert!(embeddings.is_err(), "Expected error for batch size < document count for {model} using dynamic quantization.", model=supported_model.model);
-                    } else {
+                    {
                         let embeddings = embeddings.unwrap_or_else(
                             |exc| panic!("Expected embeddings for {model} to be generated successfully: {exc}", model=supported_model.model, exc=exc),
                         );
@@ -361,7 +354,7 @@ fn test_user_defined_embedding_model() {
 }
 
 #[test]
-fn test_dynamic_quantization_runs_the_texts_of_a_call_as_one_batch() {
+fn test_dynamic_quantization_splits_texts_into_batches() {
     let model = TextEmbedding::try_new(
         TextInitOptions::new(EmbeddingModel::AllMiniLML6V2Q).with_environment(environment()),
     )
@@ -377,7 +370,7 @@ fn test_dynamic_quantization_runs_the_texts_of_a_call_as_one_batch() {
     assert!(model.embed(&no_texts, Some(0)).is_err());
 
     let texts = vec!["hello", "hello world"];
-    assert!(model.embed(&texts, Some(1)).is_err());
+    assert_eq!(model.embed(&texts, Some(1)).unwrap().len(), 2);
     assert_eq!(model.embed(&texts, Some(2)).unwrap().len(), 2);
     assert_eq!(model.embed(&texts, None).unwrap().len(), 2);
 }

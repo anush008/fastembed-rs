@@ -92,7 +92,6 @@ impl TextEmbedding {
             tokenizer,
             session,
             post_processing,
-            TextEmbedding::get_quantization_mode(&model_name),
             model_info.output_key.clone(),
         );
         model.query_prompt = model_info.query_prompt.clone();
@@ -127,7 +126,6 @@ impl TextEmbedding {
             tokenizer,
             session,
             model.pooling,
-            model.quantization,
             model.output_key,
         ))
     }
@@ -137,7 +135,6 @@ impl TextEmbedding {
         tokenizer: Tokenizer,
         session: SessionPool,
         post_process: Option<Pooling>,
-        quantization: QuantizationMode,
         output_key: Option<OutputKey>,
     ) -> Self {
         let need_token_type_ids = session
@@ -158,7 +155,6 @@ impl TextEmbedding {
             need_token_type_ids,
             fixed_length,
             pooling: post_process,
-            quantization,
             output_key,
             query_prompt: None,
             passage_prompt: None,
@@ -269,9 +265,9 @@ impl TextEmbedding {
 
     /// Get the quantization mode of the model.
     ///
-    /// A dynamically quantized model fits its value range to each batch, so
-    /// [`TextEmbedding::embed`] runs all the texts of a call as one batch. The `Q` variants of
-    /// these models are dynamically quantized:
+    /// A dynamically quantized model fits its value range to each batch, so the vector of a text
+    /// varies slightly with the other texts in its batch. The `Q` variants of these models are
+    /// dynamically quantized:
     /// - Alibaba-NLP/gte-base-en-v1.5
     /// - Alibaba-NLP/gte-large-en-v1.5
     /// - mixedbread-ai/mxbai-embed-large-v1
@@ -403,29 +399,7 @@ impl TextEmbedding {
         if texts == 0 && batch_size != Some(0) {
             return Ok(None);
         }
-        // Determine the batch size according to the quantization method used.
-        // Default if not specified
-        let batch_size = match self.quantization {
-            QuantizationMode::Dynamic => {
-                if let Some(batch_size) = batch_size {
-                    if batch_size < texts {
-                        Err(Error::InvalidArgument(
-                            "Dynamic quantization cannot be used with batching. \
-                            This is due to the dynamic quantization process adjusting \
-                            the data range to fit each batch, making the embeddings \
-                            incompatible across batches. Try specifying a batch size \
-                            of `None`, or use a model with static or no quantization."
-                                .into(),
-                        ))
-                    } else {
-                        Ok(texts)
-                    }
-                } else {
-                    Ok(texts)
-                }
-            }
-            _ => Ok(batch_size.unwrap_or(DEFAULT_BATCH_SIZE)),
-        }?;
+        let batch_size = batch_size.unwrap_or(DEFAULT_BATCH_SIZE);
         if batch_size == 0 {
             return Err(Error::InvalidArgument(
                 "batch_size must be greater than 0".into(),
@@ -814,19 +788,14 @@ mod tests {
     }
 
     #[test]
-    fn a_dynamically_quantized_model_refuses_to_split_its_texts() {
-        let model = model(QuantizationMode::Dynamic);
-        assert!(matches!(
-            model.embed(["hello", "hello hello"], Some(1)),
-            Err(Error::InvalidArgument(_))
-        ));
-        // Two texts in one batch reach the test model, which takes no token ids.
-        for batch_size in [None, Some(2), Some(3)] {
-            assert!(matches!(
-                model.embed(["hello", "hello hello"], batch_size),
-                Err(Error::OrtSession(_))
-            ));
-        }
+    fn embed_splits_texts_into_batches() {
+        let model = token_ids_model(None, None);
+        let texts = ["hello", "hello hello", "hello hello hello"];
+        let one_by_one: Vec<Embedding> = texts
+            .iter()
+            .map(|text| model.embed([text], None).unwrap().remove(0))
+            .collect();
+        assert_eq!(model.embed(texts, Some(1)).unwrap(), one_by_one);
     }
 
     #[test]
