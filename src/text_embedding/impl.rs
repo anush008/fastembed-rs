@@ -16,7 +16,7 @@ use crate::{
 };
 #[cfg(feature = "hf-hub")]
 use std::path::PathBuf;
-use tokenizers::Tokenizer;
+use tokenizers::{PaddingDirection, Tokenizer};
 
 #[cfg(feature = "hf-hub")]
 use super::TextInitOptions;
@@ -552,8 +552,13 @@ impl TextEmbedding {
                 .into_iter()
                 .enumerate()
                 .collect();
-            // Without padding, only texts of one length can share a batch, as given.
-            if self.tokenizer.get_padding().is_some() {
+            // Left padding moves the first token, which CLS pooling reads, and without padding
+            // only texts of one length can share a batch, so both keep the given batches.
+            let right_padded = self
+                .tokenizer
+                .get_padding()
+                .is_some_and(|padding| padding.direction == PaddingDirection::Right);
+            if right_padded {
                 encodings.sort_by_key(|(_, encoding)| encoding.len());
             }
             let mut sorted = encodings.into_iter();
@@ -749,10 +754,18 @@ mod tests {
         // Without padding, batches keep the given order.
         let mut model = token_ids_model(None, None);
         let file = crate::common::tests::bert_tokenizer_files().tokenizer_file;
-        model.tokenizer = tokenizers::from_bytes(file).unwrap();
+        model.tokenizer = tokenizers::from_bytes(&file).unwrap();
         assert!(model.tokenizer.get_padding().is_none());
         let texts = ["hello hello", "hello hello", "hello"];
         assert_eq!(model.embed(texts, Some(2)).unwrap().len(), 3);
+
+        // With left padding too: no text gains padding in front of it.
+        let mut json: serde_json::Value = serde_json::from_slice(&file).unwrap();
+        json["padding"] = serde_json::json!({"strategy": "BatchLongest", "direction": "Left",
+            "pad_to_multiple_of": null, "pad_id": 0, "pad_type_id": 0, "pad_token": "[PAD]"});
+        model.tokenizer = tokenizers::from_bytes(serde_json::to_vec(&json).unwrap()).unwrap();
+        let embedded = model.embed(texts, Some(2)).unwrap();
+        assert_eq!(embedded[2], model.embed(["hello"], None).unwrap()[0]);
     }
 
     #[test]
