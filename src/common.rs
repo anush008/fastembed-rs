@@ -1100,15 +1100,17 @@ pub(crate) fn run_length_sorted(
 
 /// The sizes of the batches that `widths`, the padded width of each text in order, are cut into:
 /// at most `batch_size` texts and `max_tokens` padded tokens each, or a single text. With
-/// `partial_first`, the widths are sorted, and a partial batch may go first, with the shortest
-/// texts, if that pads fewer tokens than leaving it for the end and adds no batch.
+/// `sorted`, a partial batch may go first, with the shortest texts, if that pads fewer tokens than
+/// leaving it for the end and adds no batch. Unsorted texts are only split within each run of
+/// `batch_size`, so no text is batched with texts it was not batched with before the cap.
 #[cfg(feature = "onnx")]
-fn batch_sizes(
-    widths: &[usize],
-    batch_size: usize,
-    max_tokens: usize,
-    partial_first: bool,
-) -> Vec<usize> {
+fn batch_sizes(widths: &[usize], batch_size: usize, max_tokens: usize, sorted: bool) -> Vec<usize> {
+    if !sorted {
+        return widths
+            .chunks(batch_size)
+            .flat_map(|chunk| batch_sizes(chunk, batch_size, max_tokens, true))
+            .collect();
+    }
     let cut = |first: usize| {
         let (mut sizes, mut tokens, mut start, mut limit) = (Vec::new(), 0, 0, first);
         while start < widths.len() {
@@ -1128,7 +1130,7 @@ fn batch_sizes(
     };
     let (sizes, tokens) = cut(batch_size);
     let partial = widths.len() % batch_size;
-    if partial_first && partial > 0 {
+    if partial > 0 {
         let (partial_sizes, partial_tokens) = cut(partial);
         if partial_sizes.len() <= sizes.len() && partial_tokens <= tokens {
             return partial_sizes;
@@ -2090,12 +2092,17 @@ pub(crate) mod tests {
     fn batch_sizes_puts_a_partial_batch_first_when_the_cap_also_splits() {
         let widths = [3, 3, 3, 512, 512, 512, 512, 512, 512];
         assert_eq!(batch_sizes(&widths, 6, 2048, true), [3, 4, 2]);
-        assert_eq!(batch_sizes(&widths, 6, 2048, false), [4, 4, 1]);
         // Saving one padded token is not worth a third run.
         assert_eq!(
             batch_sizes(&[511, 512, 512, 512, 512, 512, 512], 6, 2048, true),
             [4, 3]
         );
+    }
+
+    #[test]
+    fn batch_sizes_splits_unsorted_texts_only_within_their_batch() {
+        let widths = [512, 512, 512, 512, 512, 3, 3, 3, 3, 3];
+        assert_eq!(batch_sizes(&widths, 5, 2048, false), [4, 1, 5]);
     }
 
     #[test]
