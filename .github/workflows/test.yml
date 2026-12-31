@@ -173,7 +173,8 @@ jobs:
         run: cargo clippy --all-targets --no-default-features --features directml,hf-hub-native-tls,image-models,onig -- -D warnings
 
   # macOS runners are the scarcest, so pull requests run the Metal job only when they touch
-  # the candle models, the code they share, or the build. Pushes to main always run it.
+  # the candle models or their tests, the code they share, or the build. Pushes to main
+  # always run it. A file moved out of those paths counts by its old name too.
   metal-changes:
     runs-on: ubuntu-latest
     permissions:
@@ -190,8 +191,8 @@ jobs:
             echo run=true >> "$GITHUB_OUTPUT"
             exit 0
           fi
-          files=$(gh api "repos/$GITHUB_REPOSITORY/pulls/$PR/files?per_page=100" --paginate --jq '.[].filename')
-          if grep -qE '^(src/models/|src/(lib|embed|common)\.rs$|Cargo\.toml$|\.github/workflows/)' <<< "$files"; then
+          files=$(gh api "repos/$GITHUB_REPOSITORY/pulls/$PR/files?per_page=100" --paginate --jq '.[] | .filename, (.previous_filename // empty)')
+          if grep -qE '^(src/models/|tests/(bert_embedding|embeddinggemma2|nomic_v2_moe|qwen3)\.rs$|src/(lib|embed|common)\.rs$|Cargo\.toml$|\.github/workflows/)' <<< "$files"; then
             echo run=true >> "$GITHUB_OUTPUT"
           else
             echo run=false >> "$GITHUB_OUTPUT"
