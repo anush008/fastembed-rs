@@ -204,6 +204,9 @@ impl SparseTextEmbedding {
     ///
     /// Texts longer than [`SparseTextEmbedding::max_length`] tokens are truncated, see
     /// [`SparseTextEmbedding::token_counts`].
+    ///
+    /// `batch_size` defaults to 32. SPLADE-style models emit one value per vocabulary entry per
+    /// token, so their output takes about 60 MB for each 512-token text.
     pub fn embed<S: AsRef<str> + Send + Sync>(
         &self,
         texts: impl AsRef<[S]>,
