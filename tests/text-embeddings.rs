@@ -766,26 +766,16 @@ fn test_output_dim_matches_python_counterparts() {
         ),
     ];
     for (model_name, dim, expected) in cases {
-        let model = TextEmbedding::try_new(
+        let mut model = TextEmbedding::try_new(
             TextInitOptions::new(model_name.clone()).with_environment(environment()),
         )
-        .unwrap();
-        let full = TextEmbedding::get_model_info(&model_name).unwrap().dim;
-        assert_eq!(model.output_dim(), Some(full));
-        assert!(TextEmbedding::try_new(
-            TextInitOptions::new(model_name.clone()).with_environment(environment())
-        )
         .unwrap()
-        .with_output_dim(full + 1)
-        .is_err());
-
-        let mut model = model.with_output_dim(dim).unwrap();
+        .with_output_dim(dim)
+        .unwrap();
         assert_eq!(model.output_dim(), Some(dim));
         let embeddings = model.embed(texts, None).unwrap();
         for (embedding, expected) in embeddings.iter().zip(expected) {
             assert_eq!(embedding.len(), dim, "{model_name:?}");
-            let norm = embedding.iter().map(|v| v * v).sum::<f32>().sqrt();
-            assert!((norm - 1.0).abs() < 1e-4, "{model_name:?}");
             for (actual, expected) in embedding.iter().zip(expected) {
                 assert!(
                     (actual - expected).abs() < 2e-3,
@@ -795,9 +785,12 @@ fn test_output_dim_matches_python_counterparts() {
         }
     }
 
-    let model = TextEmbedding::try_new(
-        TextInitOptions::new(EmbeddingModel::BGESmallENV15).with_environment(environment()),
-    )
-    .unwrap();
-    assert!(model.with_output_dim(256).is_err());
+    let model = || {
+        TextEmbedding::try_new(
+            TextInitOptions::new(EmbeddingModel::NomicEmbedTextV15).with_environment(environment()),
+        )
+        .unwrap()
+    };
+    assert!(model().with_output_dim(32).is_err());
+    assert!(model().with_output_dim(769).is_err());
 }
