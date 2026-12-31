@@ -226,28 +226,41 @@ impl ImageEmbedding {
         Ok(output)
     }
 
-    /// Decodes and preprocesses the images of one batch, one image at a time, so that the
-    /// batch holds only the model inputs. When an image fails to preprocess, the images after
-    /// it are still decoded: an error in decoding one of them comes first, as it does when the
-    /// whole batch is decoded before it is preprocessed.
-    fn preprocess_batch<T>(
+    /// Decodes and preprocesses the images of one batch, split across the available cores. Each
+    /// thread holds one decoded image at a time, so the batch holds only the model inputs. A
+    /// decode error comes before a preprocessing error, wherever they are in the batch.
+    fn preprocess_batch<T: Sync>(
         &self,
         batch: &[T],
-        decode: impl Fn(&T) -> Result<DynamicImage>,
+        decode: impl Fn(&T) -> Result<DynamicImage> + Sync,
     ) -> Result<Vec<Array3<f32>>> {
-        let mut inputs = Vec::with_capacity(batch.len());
-        for (index, image) in batch.iter().enumerate() {
-            match self.preprocessor.preprocess(decode(image)?) {
-                Ok(input) => inputs.push(input),
-                Err(error) => {
-                    for later in &batch[index + 1..] {
-                        decode(later)?;
-                    }
-                    return Err(error);
-                }
-            }
-        }
-        Ok(inputs)
+        let preprocess = |image: &T| decode(image).map(|image| self.preprocessor.preprocess(image));
+        let threads = std::thread::available_parallelism()
+            .map_or(1, |n| n.get())
+            .min(batch.len());
+        let results: Vec<Result<Result<Array3<f32>>>> = if threads <= 1 {
+            batch.iter().map(preprocess).collect()
+        } else {
+            let preprocess = &preprocess;
+            std::thread::scope(|scope| {
+                let handles: Vec<_> = batch
+                    .chunks(batch.len().div_ceil(threads))
+                    .map(|images| {
+                        scope.spawn(move || images.iter().map(preprocess).collect::<Vec<_>>())
+                    })
+                    .collect();
+                handles
+                    .into_iter()
+                    .flat_map(|handle| {
+                        handle
+                            .join()
+                            .unwrap_or_else(|panic| std::panic::resume_unwind(panic))
+                    })
+                    .collect()
+            })
+        };
+        let preprocessed: Vec<Result<Array3<f32>>> = results.into_iter().collect::<Result<_>>()?;
+        preprocessed.into_iter().collect()
     }
 
     /// Embed DynamicImages
