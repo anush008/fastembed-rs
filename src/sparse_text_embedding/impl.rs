@@ -5,7 +5,7 @@ use crate::common::{init_session_builder, load_tokenizer_hf_hub};
 #[cfg(feature = "hf-hub")]
 use crate::models::sparse::IDF_FILE;
 use crate::{
-    common::{encode_batch, load_tokenizer, Error, Result, SessionPool},
+    common::{encode_batch, load_tokenizer, token_counts, Error, Result, SessionPool},
     models::sparse::{models_list, SparseModel},
     text_embedding::InitOptionsUserDefined,
     ModelInfo, SparseEmbedding,
@@ -179,10 +179,26 @@ impl SparseTextEmbedding {
             .expect("Model not found in supported models list. This is a bug - please report it.")
     }
 
+    /// Texts longer than this many tokens are truncated. `None` if the tokenizer doesn't truncate.
+    pub fn max_length(&self) -> Option<usize> {
+        self.tokenizer
+            .get_truncation()
+            .map(|truncation| truncation.max_length)
+    }
+
+    /// Token count of each text before truncation, special tokens included. Counts above
+    /// [`Self::max_length`] mean the text gets truncated when embedded.
+    pub fn token_counts<S: AsRef<str>>(&self, texts: impl AsRef<[S]>) -> Result<Vec<usize>> {
+        token_counts(&self.tokenizer, texts.as_ref())
+    }
+
     /// Method to generate sentence embeddings for a collection of texts.
     ///
     /// Accepts anything that can be referenced as a slice of elements implementing
     /// [`AsRef<str>`], such as `Vec<String>`, `Vec<&str>`, `&[String]`, or `&[&str]`.
+    ///
+    /// Texts longer than [`SparseTextEmbedding::max_length`] tokens are truncated, see
+    /// [`SparseTextEmbedding::token_counts`].
     pub fn embed<S: AsRef<str> + Send + Sync>(
         &self,
         texts: impl AsRef<[S]>,
