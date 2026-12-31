@@ -35,6 +35,15 @@ fn test_image_embedding_model() {
         }
         if supported_model.model == ImageEmbeddingModel::ClipVitB32 {
             assert_clip_matches_python_counterpart(&embeddings);
+            let decoded = images
+                .iter()
+                .map(|path| image::open(path).unwrap())
+                .collect();
+            let one_by_one = model.embed_images(decoded, Some(1)).unwrap();
+            assert_eq!(one_by_one.len(), embeddings.len());
+            for (a, b) in one_by_one.iter().flatten().zip(embeddings.iter().flatten()) {
+                assert!((a - b).abs() < 1e-5, "{a} != {b}");
+            }
         }
     };
     ImageEmbedding::list_supported_models()

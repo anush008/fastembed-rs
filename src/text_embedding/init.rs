@@ -228,6 +228,7 @@ pub struct UserDefinedEmbeddingModel {
     pub external_initializers: Vec<ExternalInitializerFile>,
     pub tokenizer_files: TokenizerFiles,
     pub pooling: Option<Pooling>,
+    /// Not used when embedding: models of every quantization are batched the same way.
     pub quantization: QuantizationMode,
     pub output_key: Option<OutputKey>,
 }
@@ -279,7 +280,6 @@ pub struct TextEmbedding {
     pub(crate) need_token_type_ids: bool,
     /// The sequence length of a model that takes only one.
     pub(crate) fixed_length: Option<usize>,
-    pub(crate) quantization: QuantizationMode,
     pub(crate) output_key: Option<OutputKey>,
     pub(crate) query_prompt: Option<String>,
     pub(crate) passage_prompt: Option<String>,
