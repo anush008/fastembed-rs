@@ -57,11 +57,9 @@ impl LateInteractionTextEmbedding {
         let session = SessionPool::build(sessions, || {
             Ok(session_builder.commit_from_file(&model_path)?)
         })?;
-        // Leaves room for the query or document marker.
-        let tokenizer = load_tokenizer_hf_hub(
-            model_repo,
-            max_length.saturating_sub(model_name.reserved_tokens()),
-        )?;
+        // Leaves room for the query or document marker. PyLate's `model_max_length` already does.
+        let reserved = usize::from(model_name.style().query_expansion);
+        let tokenizer = load_tokenizer_hf_hub(model_repo, max_length.saturating_sub(reserved))?;
 
         let mask_token_id = tokenizer
             .token_to_id("[MASK]")

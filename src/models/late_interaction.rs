@@ -44,11 +44,6 @@ impl LateInteractionModel {
             },
         }
     }
-
-    /// Tokens the model takes on top of its own `model_max_length`.
-    pub(crate) fn reserved_tokens(&self) -> usize {
-        usize::from(self.style().query_expansion)
-    }
 }
 
 pub fn models_list() -> Vec<ModelInfo<LateInteractionModel>> {
