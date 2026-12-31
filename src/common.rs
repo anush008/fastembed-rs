@@ -1022,13 +1022,16 @@ pub(crate) fn run_length_sorted(
             .enumerate()
             .map(|(row, encoding)| (start + row, encoding))
             .collect();
-        // Longest first, so that a partial last batch holds the shortest texts.
+        let mut size = batch_size;
         if right_padded {
-            encodings.sort_by_key(|(_, encoding)| std::cmp::Reverse(encoding.len()));
+            encodings.sort_by_key(|(_, encoding)| encoding.len());
+            let lengths: Vec<usize> = encodings.iter().map(|(_, e)| e.len()).collect();
+            size = first_batch_size(&lengths, batch_size);
         }
         let mut sorted = encodings.into_iter();
         loop {
-            let (rows, batch): (Vec<usize>, Vec<_>) = sorted.by_ref().take(batch_size).unzip();
+            let (rows, batch): (Vec<usize>, Vec<_>) = sorted.by_ref().take(size).unzip();
+            size = batch_size;
             if rows.is_empty() {
                 break;
             }
@@ -1036,6 +1039,31 @@ pub(crate) fn run_length_sorted(
         }
     }
     Ok(())
+}
+
+/// The size of the first batch when `lengths`, sorted shortest first, are cut into batches of
+/// `batch_size`. A partial batch goes first, with the shortest texts, or last, with the longest,
+/// whichever pads fewer tokens.
+#[cfg(feature = "onnx")]
+fn first_batch_size(lengths: &[usize], batch_size: usize) -> usize {
+    let partial = lengths.len() % batch_size;
+    if partial == 0 {
+        return batch_size;
+    }
+    let padded_tokens = |first: usize| {
+        let (mut tokens, mut start, mut size) = (0, 0, first);
+        while start < lengths.len() {
+            let end = lengths.len().min(start + size);
+            tokens += (end - start) * lengths[end - 1];
+            (start, size) = (end, batch_size);
+        }
+        tokens
+    };
+    if padded_tokens(partial) <= padded_tokens(batch_size) {
+        partial
+    } else {
+        batch_size
+    }
 }
 
 #[cfg(feature = "onnx")]
@@ -1898,12 +1926,16 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn run_length_sorted_leaves_the_shortest_texts_for_a_partial_batch() {
-        let texts: Vec<String> = ["a a a a", "a", "a a a a", "a a a a", "a a a a"]
-            .map(|text| text.replace('a', "hello"))
-            .to_vec();
-        let batches = sorted_batches(&texts, 4, None);
-        assert_eq!(batches, [(vec![0, 2, 3, 4], 6), (vec![1], 3)]);
+    fn run_length_sorted_puts_a_partial_batch_where_it_pads_least() {
+        let words = |counts: [usize; 5]| -> Vec<String> {
+            counts.map(|count| ["hello"; 5][..count].join(" ")).to_vec()
+        };
+        // One short text runs alone, the long ones together.
+        let batches = sorted_batches(&words([4, 1, 4, 4, 4]), 4, None);
+        assert_eq!(batches, [(vec![1], 3), (vec![0, 2, 3, 4], 6)]);
+        // One long text runs alone, the short ones together.
+        let batches = sorted_batches(&words([1, 1, 5, 1, 1]), 4, None);
+        assert_eq!(batches, [(vec![0, 1, 3, 4], 3), (vec![2], 7)]);
     }
 
     #[test]
