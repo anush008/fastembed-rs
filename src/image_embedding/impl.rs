@@ -21,6 +21,9 @@ use super::{
     ImageEmbedding, ImagePreprocessor, DEFAULT_BATCH_SIZE,
 };
 
+/// A decoded image can be hundreds of MB, so only a few are decoded at once.
+const MAX_DECODE_THREADS: usize = 4;
+
 impl ImageEmbedding {
     /// Try to create a new ImageEmbedding instance
     ///
@@ -226,8 +229,8 @@ impl ImageEmbedding {
         Ok(output)
     }
 
-    /// Decodes and preprocesses the images of one batch, split across the available cores. Each
-    /// thread holds one decoded image at a time, so the batch holds only the model inputs. A
+    /// Decodes and preprocesses the images of one batch on up to [`MAX_DECODE_THREADS`] threads.
+    /// Each thread holds one decoded image at a time, so the batch holds only the model inputs. A
     /// decode error comes before a preprocessing error, wherever they are in the batch.
     fn preprocess_batch<T: Sync>(
         &self,
@@ -237,6 +240,7 @@ impl ImageEmbedding {
         let preprocess = |image: &T| decode(image).map(|image| self.preprocessor.preprocess(image));
         let threads = std::thread::available_parallelism()
             .map_or(1, |n| n.get())
+            .min(MAX_DECODE_THREADS)
             .min(batch.len());
         let results: Vec<Result<Result<Array3<f32>>>> = if threads <= 1 {
             batch.iter().map(preprocess).collect()
