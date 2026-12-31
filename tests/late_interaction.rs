@@ -140,6 +140,57 @@ fn colbert_v2_embeddings_match_python() {
 }
 
 #[test]
+fn jina_colbert_v2_embeddings_match_python() {
+    let model = LateInteractionTextEmbedding::try_new(LateInteractionInitOptions::new(
+        LateInteractionModel::JinaColbertV2,
+    ))
+    .unwrap();
+
+    // Expected values from Python fastembed 0.10.1:
+    // LateInteractionTextEmbedding("jinaai/jina-colbert-v2")
+    let documents = model
+        .embed(
+            [
+                "Qdrant ist eine Vektordatenbank, geschrieben in Rust!",
+                "ColBERT keeps one vector per token.",
+                "short",
+            ],
+            Some(2),
+        )
+        .unwrap();
+    let counts: Vec<usize> = documents.iter().map(Vec::len).collect();
+    assert_eq!(counts, [17, 15, 4]);
+    assert_close(
+        &documents[0][0],
+        &[0.1432338, 0.14481984, 0.01230897, -0.14073426, 0.2618375],
+    );
+    assert_close(
+        &documents[0][16],
+        &[0.1464545, 0.1451906, 0.03009238, -0.13095076, 0.2616907],
+    );
+
+    // The [MASK] padding of queries is attended to, unlike in ColBERTv2.
+    let queries = model
+        .query_embed(["welche Datenbank ist in Rust geschrieben?"], None)
+        .unwrap();
+    assert_eq!(queries[0].len(), 32);
+    assert_close(
+        &queries[0][0],
+        &[0.11967855, 0.16706935, -0.09807833, -0.11132939, 0.17427933],
+    );
+    assert_close(
+        &queries[0][31],
+        &[
+            -0.05429809,
+            0.10638213,
+            -0.08996813,
+            -0.03111574,
+            -0.07484357,
+        ],
+    );
+}
+
+#[test]
 fn pylate_embeddings_match_python() {
     // Expected values from Python fastembed 0.10.1
     let cases = [
