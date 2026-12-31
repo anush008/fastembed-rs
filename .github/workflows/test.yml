@@ -58,7 +58,7 @@ jobs:
       fail-fast: false
       matrix:
         suite:
-          - { name: bgem3-splade, filter: "--no-fail-fast --test bgem3 --test bgem3_comparison --test if_splade --test late_interaction --test bm25" }
+          - { name: bgem3-splade, filter: "--no-fail-fast --test bgem3 --test bgem3_comparison --test if_splade --test late_interaction --test bm25 --test static_embedding" }
           - { name: text,  filter: "--test text-embeddings -- --skip test_batch_size_default" }
           - { name: text-models-0, filter: "--test text-embeddings test_batch_size_default", shard: "0/3" }
           - { name: text-models-1, filter: "--test text-embeddings test_batch_size_default", shard: "1/3" }

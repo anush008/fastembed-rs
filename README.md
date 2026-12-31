@@ -57,6 +57,9 @@
 - [**snowflake/snowflake-arctic-embed-m**](https://huggingface.co/snowflake/snowflake-arctic-embed-m) `EmbeddingModel::SnowflakeArcticEmbedM`
 - [**snowflake/snowflake-arctic-embed-m-long**](https://huggingface.co/snowflake/snowflake-arctic-embed-m-long) `EmbeddingModel::SnowflakeArcticEmbedMLong`
 - [**snowflake/snowflake-arctic-embed-l**](https://huggingface.co/snowflake/snowflake-arctic-embed-l) `EmbeddingModel::SnowflakeArcticEmbedL`
+- [**minishlab/potion-base-8M**](https://huggingface.co/minishlab/potion-base-8M) `StaticModel::PotionBase8M` - [static](#static-embeddings)
+- [**minishlab/potion-retrieval-32M**](https://huggingface.co/minishlab/potion-retrieval-32M) `StaticModel::PotionRetrieval32M` - [static](#static-embeddings)
+- [**minishlab/potion-multilingual-128M**](https://huggingface.co/minishlab/potion-multilingual-128M) `StaticModel::PotionMultilingual128M` - [static](#static-embeddings)
 
 Quantized versions are also available for several models above (append `Q` to the model enum variant, e.g., `EmbeddingModel::AllMiniLML6V2Q`). The `Q` variants of the English BGE v1.5 models and of paraphrase-multilingual-MiniLM-L12-v2 are half-precision (fp16) models. They are half the download, but most CPUs have no fast fp16 math, so they run slower than the full models: on a 4-core x86 machine `BGEBaseENV15Q` took 22% longer on a batch of 500 texts and twice as long on a single query. EmbeddingGemma additionally ships a 4-bit build as `EmbeddingModel::EmbeddingGemma300MQ4`.
 
@@ -218,6 +221,19 @@ let query = bm25.query_embed(["vector database"]);
 ```
 
 `Bm25::new` downloads nothing, and drops only the stopwords you pass with `with_stopwords`. `Bm25::try_new` needs only the `hf-hub` feature.
+
+### Static Embeddings
+
+Model2Vec models look up a vector for each token and average them. There is no network to run, so they need no ONNX Runtime and embed about as fast as the text tokenizes: 300 short documents took 4 ms on a 4-core machine. They are less accurate than the transformer models above, and suit large corpora, CPUs without much headroom, and a first pass before reranking. The vectors match Python fastembed's.
+
+```rust
+use fastembed::{StaticEmbedding, StaticInitOptions, StaticModel};
+
+let model = StaticEmbedding::try_new(StaticInitOptions::new(StaticModel::PotionRetrieval32M))?;
+let embeddings = model.embed(["Qdrant is a vector database written in Rust"])?;
+```
+
+`StaticEmbedding::from_dir` loads any Model2Vec model saved to a directory, and needs no `hf-hub` feature.
 
 ### Late Interaction Embeddings
 
@@ -531,7 +547,7 @@ On Apple silicon, enable `metal` instead (it enables `embeddinggemma-2`) and pas
 
 ### Switching between models
 
-`TextEmbedding`, `Qwen3TextEmbedding`, `NomicV2MoeTextEmbedding`, `BertTextEmbedding` and `EmbeddingGemma2TextEmbedding` all implement `Embed`, so code written against it works with any of them.
+`TextEmbedding`, `StaticEmbedding`, `Qwen3TextEmbedding`, `NomicV2MoeTextEmbedding`, `BertTextEmbedding` and `EmbeddingGemma2TextEmbedding` all implement `Embed`, so code written against it works with any of them.
 
 ```rust
 use fastembed::{DType, Device, Embed, Qwen3TextEmbedding, Result, TextEmbedding};

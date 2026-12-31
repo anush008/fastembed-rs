@@ -1,9 +1,10 @@
 use crate::{Embedding, Result};
 
-/// Dense text embedding with the same signature for the ONNX and candle models.
+/// Dense text embedding with the same signature for the ONNX, candle and static models.
 ///
-/// Implemented by `TextEmbedding`, `Qwen3TextEmbedding`, `NomicV2MoeTextEmbedding`,
-/// `BertTextEmbedding` and `EmbeddingGemma2TextEmbedding`, as their features enable them.
+/// Implemented by `TextEmbedding`, `StaticEmbedding`, `Qwen3TextEmbedding`,
+/// `NomicV2MoeTextEmbedding`, `BertTextEmbedding` and `EmbeddingGemma2TextEmbedding`, as their
+/// features enable them.
 pub trait Embed {
     /// One vector per text, in order. `None` uses the model's default: 256 texts per batch for
     /// ONNX models (the whole slice for dynamically quantized ones), and the whole slice in one
