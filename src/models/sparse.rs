@@ -26,6 +26,8 @@ pub fn models_list() -> Vec<ModelInfo<SparseModel>> {
             model_file: String::from("model.onnx"),
             additional_files: Vec::new(),
             output_key: None,
+            query_prompt: None,
+            passage_prompt: None,
         },
         ModelInfo {
             model: SparseModel::BGEM3,
@@ -40,6 +42,8 @@ pub fn models_list() -> Vec<ModelInfo<SparseModel>> {
                 "onnx/Constant_7_attr__value".to_string(),
             ],
             output_key: None,
+            query_prompt: None,
+            passage_prompt: None,
         },
         ModelInfo {
             model: SparseModel::OpenSearchNeuralSparseDocV3Gte,
@@ -52,6 +56,8 @@ pub fn models_list() -> Vec<ModelInfo<SparseModel>> {
             model_file: String::from("model.onnx"),
             additional_files: vec![IDF_FILE.to_string()],
             output_key: None,
+            query_prompt: None,
+            passage_prompt: None,
         },
     ]
 }

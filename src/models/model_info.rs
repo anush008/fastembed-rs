@@ -11,6 +11,12 @@ pub struct ModelInfo<T> {
     pub model_file: String,
     pub additional_files: Vec<String>,
     pub output_key: Option<OutputKey>,
+    /// Query prefix from the model card, added by
+    /// [`TextEmbedding::query_embed`](crate::TextEmbedding::query_embed).
+    pub query_prompt: Option<String>,
+    /// Document prefix from the model card, added by
+    /// [`TextEmbedding::passage_embed`](crate::TextEmbedding::passage_embed).
+    pub passage_prompt: Option<String>,
 }
 
 /// Data struct about the available reranker models

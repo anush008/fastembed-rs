@@ -18,6 +18,8 @@ pub fn models_list() -> Vec<ModelInfo<Bgem3Model>> {
             model_file: String::from("model_quantized.onnx"),
             additional_files: Vec::new(),
             output_key: None,
+            query_prompt: None,
+            passage_prompt: None,
         }
     ]
 }

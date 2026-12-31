@@ -766,7 +766,7 @@ fn test_output_dim_matches_python_counterparts() {
         ),
     ];
     for (model_name, dim, expected) in cases {
-        let mut model = TextEmbedding::try_new(
+        let model = TextEmbedding::try_new(
             TextInitOptions::new(model_name.clone()).with_environment(environment()),
         )
         .unwrap()
