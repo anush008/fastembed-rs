@@ -29,11 +29,14 @@ fn minicoil_matches_python() {
                 .map(|i| i.as_u64().unwrap() as usize)
                 .collect();
             assert_eq!(embedding.indices, indices, "{document}");
-            for (value, python) in embedding
-                .values
-                .iter()
-                .zip(python["values"].as_array().unwrap())
-            {
+            let python_values = python["values"].as_array().unwrap();
+            assert_eq!(
+                embedding.values.len(),
+                embedding.indices.len(),
+                "{document}"
+            );
+            assert_eq!(embedding.values.len(), python_values.len(), "{document}");
+            for (value, python) in embedding.values.iter().zip(python_values) {
                 let python = python.as_f64().unwrap();
                 assert!((f64::from(*value) - python).abs() < 1e-4, "{document}");
             }
