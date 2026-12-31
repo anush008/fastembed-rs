@@ -22,8 +22,9 @@ pub struct ImageInitOptionsUserDefined {
     pub environment: Option<Environment>,
     pub execution_providers: Vec<ExecutionProviderDispatch>,
     /// Number of intra-op threads for ONNX Runtime. `None` (the default) uses
-    /// every available CPU core via `std::thread::available_parallelism`, or
-    /// ONNX Runtime's own default when the core count cannot be read.
+    /// every available CPU core via `std::thread::available_parallelism`, split
+    /// between `sessions`, or ONNX Runtime's own default when the core count
+    /// cannot be read.
     /// Set this to cap CPU usage (e.g. on laptops) at the cost of throughput.
     pub intra_threads: Option<usize>,
     /// ONNX Runtime session configuration entries, applied with
@@ -38,7 +39,8 @@ pub struct ImageInitOptionsUserDefined {
     /// `execution_providers` take precedence over automatic selection.
     pub auto_device: Option<AutoDevicePolicy>,
     /// Number of sessions, so that this many calls can run in parallel. Default 1.
-    /// Each session holds its own copy of the model weights.
+    /// Each session holds its own copy of the model weights. Unless `intra_threads`
+    /// is set, the cores are split between them.
     pub sessions: usize,
 }
 

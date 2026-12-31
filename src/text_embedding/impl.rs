@@ -580,7 +580,9 @@ mod tests {
     fn one_model_embeds_from_many_threads_at_once() {
         use crate::common::tests::{bert_tokenizer_files, token_ids_model_bytes};
 
-        let texts = ["hello", "hello hello", "hello hello hello"];
+        let texts: Vec<String> = (1..=8)
+            .map(|words| vec!["hello"; words].join(" "))
+            .collect();
         for sessions in [1, 3] {
             let model = UserDefinedEmbeddingModel::new(
                 token_ids_model_bytes(None, false),
@@ -590,13 +592,18 @@ mod tests {
                 .with_intra_threads(1)
                 .with_sessions(sessions);
             let model = TextEmbedding::try_new_from_user_defined(model, options).unwrap();
-            let expected = model.embed(texts, Some(1)).unwrap();
+            let expected: Vec<_> = texts
+                .iter()
+                .map(|text| model.embed([text], None).unwrap())
+                .collect();
+            let model = &model;
             std::thread::scope(|scope| {
-                let handles: Vec<_> = (0..8)
-                    .map(|_| scope.spawn(|| model.embed(texts, Some(1)).unwrap()))
+                let handles: Vec<_> = texts
+                    .iter()
+                    .map(|text| scope.spawn(move || model.embed([text], None).unwrap()))
                     .collect();
-                for handle in handles {
-                    assert_eq!(handle.join().unwrap(), expected, "{sessions} sessions");
+                for (handle, expected) in handles.into_iter().zip(&expected) {
+                    assert_eq!(&handle.join().unwrap(), expected, "{sessions} sessions");
                 }
             });
         }
