@@ -22,41 +22,41 @@
 
 <details><summary>Click to list models</summary>
 
-- [**BAAI/bge-small-en-v1.5**](https://huggingface.co/BAAI/bge-small-en-v1.5) - Default
-- [**BAAI/bge-base-en-v1.5**](https://huggingface.co/BAAI/bge-base-en-v1.5)
-- [**BAAI/bge-large-en-v1.5**](https://huggingface.co/BAAI/bge-large-en-v1.5)
-- [**BAAI/bge-small-zh-v1.5**](https://huggingface.co/BAAI/bge-small-zh-v1.5)
-- [**BAAI/bge-large-zh-v1.5**](https://huggingface.co/BAAI/bge-large-zh-v1.5)
-- [**BAAI/bge-m3**](https://huggingface.co/BAAI/bge-m3)
-- [**sentence-transformers/all-MiniLM-L6-v2**](https://huggingface.co/sentence-transformers/all-MiniLM-L6-v2)
-- [**sentence-transformers/all-MiniLM-L12-v2**](https://huggingface.co/sentence-transformers/all-MiniLM-L12-v2)
-- [**sentence-transformers/all-mpnet-base-v2**](https://huggingface.co/sentence-transformers/all-mpnet-base-v2)
-- [**sentence-transformers/paraphrase-multilingual-MiniLM-L12-v2**](https://huggingface.co/sentence-transformers/paraphrase-multilingual-MiniLM-L12-v2)
-- [**sentence-transformers/paraphrase-multilingual-mpnet-base-v2**](https://huggingface.co/sentence-transformers/paraphrase-multilingual-mpnet-base-v2)
-- [**nomic-ai/nomic-embed-text-v1**](https://huggingface.co/nomic-ai/nomic-embed-text-v1)
-- [**nomic-ai/nomic-embed-text-v1.5**](https://huggingface.co/nomic-ai/nomic-embed-text-v1.5) - pairs with `nomic-embed-vision-v1.5` for image-to-text search
-- [**intfloat/multilingual-e5-small**](https://huggingface.co/intfloat/multilingual-e5-small)
-- [**intfloat/multilingual-e5-base**](https://huggingface.co/intfloat/multilingual-e5-base)
-- [**intfloat/multilingual-e5-large**](https://huggingface.co/intfloat/multilingual-e5-large)
-- [**mixedbread-ai/mxbai-embed-large-v1**](https://huggingface.co/mixedbread-ai/mxbai-embed-large-v1) - also available on the candle backend with the `bert-text` feature
-- [**Alibaba-NLP/gte-base-en-v1.5**](https://huggingface.co/Alibaba-NLP/gte-base-en-v1.5)
-- [**Alibaba-NLP/gte-large-en-v1.5**](https://huggingface.co/Alibaba-NLP/gte-large-en-v1.5)
-- [**lightonai/ModernBERT-embed-large**](https://huggingface.co/lightonai/modernbert-embed-large)
-- [**Qdrant/clip-ViT-B-32-text**](https://huggingface.co/Qdrant/clip-ViT-B-32-text) - pairs with `clip-ViT-B-32-vision` for image-to-text search
-- [**jinaai/jina-embeddings-v2-base-code**](https://huggingface.co/jinaai/jina-embeddings-v2-base-code)
-- [**jinaai/jina-embeddings-v2-base-en**](https://huggingface.co/jinaai/jina-embeddings-v2-base-en)
-- [**google/embeddinggemma-300m**](https://huggingface.co/google/embeddinggemma-300m)
+- [**BAAI/bge-small-en-v1.5**](https://huggingface.co/BAAI/bge-small-en-v1.5) `EmbeddingModel::BGESmallENV15` - Default
+- [**BAAI/bge-base-en-v1.5**](https://huggingface.co/BAAI/bge-base-en-v1.5) `EmbeddingModel::BGEBaseENV15`
+- [**BAAI/bge-large-en-v1.5**](https://huggingface.co/BAAI/bge-large-en-v1.5) `EmbeddingModel::BGELargeENV15`
+- [**BAAI/bge-small-zh-v1.5**](https://huggingface.co/BAAI/bge-small-zh-v1.5) `EmbeddingModel::BGESmallZHV15`
+- [**BAAI/bge-large-zh-v1.5**](https://huggingface.co/BAAI/bge-large-zh-v1.5) `EmbeddingModel::BGELargeZHV15`
+- [**BAAI/bge-m3**](https://huggingface.co/BAAI/bge-m3) `EmbeddingModel::BGEM3`
+- [**sentence-transformers/all-MiniLM-L6-v2**](https://huggingface.co/sentence-transformers/all-MiniLM-L6-v2) `EmbeddingModel::AllMiniLML6V2`
+- [**sentence-transformers/all-MiniLM-L12-v2**](https://huggingface.co/sentence-transformers/all-MiniLM-L12-v2) `EmbeddingModel::AllMiniLML12V2`
+- [**sentence-transformers/all-mpnet-base-v2**](https://huggingface.co/sentence-transformers/all-mpnet-base-v2) `EmbeddingModel::AllMpnetBaseV2`
+- [**sentence-transformers/paraphrase-multilingual-MiniLM-L12-v2**](https://huggingface.co/sentence-transformers/paraphrase-multilingual-MiniLM-L12-v2) `EmbeddingModel::ParaphraseMLMiniLML12V2`
+- [**sentence-transformers/paraphrase-multilingual-mpnet-base-v2**](https://huggingface.co/sentence-transformers/paraphrase-multilingual-mpnet-base-v2) `EmbeddingModel::ParaphraseMLMpnetBaseV2`
+- [**nomic-ai/nomic-embed-text-v1**](https://huggingface.co/nomic-ai/nomic-embed-text-v1) `EmbeddingModel::NomicEmbedTextV1`
+- [**nomic-ai/nomic-embed-text-v1.5**](https://huggingface.co/nomic-ai/nomic-embed-text-v1.5) `EmbeddingModel::NomicEmbedTextV15` - pairs with `nomic-embed-vision-v1.5` for image-to-text search
+- [**intfloat/multilingual-e5-small**](https://huggingface.co/intfloat/multilingual-e5-small) `EmbeddingModel::MultilingualE5Small`
+- [**intfloat/multilingual-e5-base**](https://huggingface.co/intfloat/multilingual-e5-base) `EmbeddingModel::MultilingualE5Base`
+- [**intfloat/multilingual-e5-large**](https://huggingface.co/intfloat/multilingual-e5-large) `EmbeddingModel::MultilingualE5Large`
+- [**mixedbread-ai/mxbai-embed-large-v1**](https://huggingface.co/mixedbread-ai/mxbai-embed-large-v1) `EmbeddingModel::MxbaiEmbedLargeV1` - also available on the candle backend with the `bert-text` feature
+- [**Alibaba-NLP/gte-base-en-v1.5**](https://huggingface.co/Alibaba-NLP/gte-base-en-v1.5) `EmbeddingModel::GTEBaseENV15`
+- [**Alibaba-NLP/gte-large-en-v1.5**](https://huggingface.co/Alibaba-NLP/gte-large-en-v1.5) `EmbeddingModel::GTELargeENV15`
+- [**lightonai/ModernBERT-embed-large**](https://huggingface.co/lightonai/modernbert-embed-large) `EmbeddingModel::ModernBertEmbedLarge`
+- [**Qdrant/clip-ViT-B-32-text**](https://huggingface.co/Qdrant/clip-ViT-B-32-text) `EmbeddingModel::ClipVitB32` - pairs with `clip-ViT-B-32-vision` for image-to-text search
+- [**jinaai/jina-embeddings-v2-base-code**](https://huggingface.co/jinaai/jina-embeddings-v2-base-code) `EmbeddingModel::JinaEmbeddingsV2BaseCode`
+- [**jinaai/jina-embeddings-v2-base-en**](https://huggingface.co/jinaai/jina-embeddings-v2-base-en) `EmbeddingModel::JinaEmbeddingsV2BaseEN`
+- [**google/embeddinggemma-300m**](https://huggingface.co/google/embeddinggemma-300m) `EmbeddingModel::EmbeddingGemma300M`
 - [**nomic-ai/nomic-embed-text-v2-moe**](https://huggingface.co/nomic-ai/nomic-embed-text-v2-moe) - requires `nomic-v2-moe` feature (candle backend)
 - [**google/embeddinggemma-2**](https://huggingface.co/google/embeddinggemma-2) - requires `embeddinggemma-2` feature (candle backend)
 - [**Qwen/Qwen3-Embedding-0.6B**](https://huggingface.co/Qwen/Qwen3-Embedding-0.6B) - requires `qwen3` feature (candle backend)
 - [**Qwen/Qwen3-Embedding-4B**](https://huggingface.co/Qwen/Qwen3-Embedding-4B) - requires `qwen3` feature (candle backend)
 - [**Qwen/Qwen3-Embedding-8B**](https://huggingface.co/Qwen/Qwen3-Embedding-8B) - requires `qwen3` feature (candle backend)
 - [**Qwen/Qwen3-VL-Embedding-2B**](https://huggingface.co/Qwen/Qwen3-VL-Embedding-2B) - requires `qwen3` feature (candle backend, multimodal via `Qwen3VLEmbedding`)
-- [**snowflake/snowflake-arctic-embed-xs**](https://huggingface.co/snowflake/snowflake-arctic-embed-xs)
-- [**snowflake/snowflake-arctic-embed-s**](https://huggingface.co/snowflake/snowflake-arctic-embed-s)
-- [**snowflake/snowflake-arctic-embed-m**](https://huggingface.co/snowflake/snowflake-arctic-embed-m)
-- [**snowflake/snowflake-arctic-embed-m-long**](https://huggingface.co/snowflake/snowflake-arctic-embed-m-long)
-- [**snowflake/snowflake-arctic-embed-l**](https://huggingface.co/snowflake/snowflake-arctic-embed-l)
+- [**snowflake/snowflake-arctic-embed-xs**](https://huggingface.co/snowflake/snowflake-arctic-embed-xs) `EmbeddingModel::SnowflakeArcticEmbedXS`
+- [**snowflake/snowflake-arctic-embed-s**](https://huggingface.co/snowflake/snowflake-arctic-embed-s) `EmbeddingModel::SnowflakeArcticEmbedS`
+- [**snowflake/snowflake-arctic-embed-m**](https://huggingface.co/snowflake/snowflake-arctic-embed-m) `EmbeddingModel::SnowflakeArcticEmbedM`
+- [**snowflake/snowflake-arctic-embed-m-long**](https://huggingface.co/snowflake/snowflake-arctic-embed-m-long) `EmbeddingModel::SnowflakeArcticEmbedMLong`
+- [**snowflake/snowflake-arctic-embed-l**](https://huggingface.co/snowflake/snowflake-arctic-embed-l) `EmbeddingModel::SnowflakeArcticEmbedL`
 
 Quantized versions are also available for several models above (append `Q` to the model enum variant, e.g., `EmbeddingModel::AllMiniLML6V2Q`). The `Q` variants of the English BGE v1.5 models and of paraphrase-multilingual-MiniLM-L12-v2 are half-precision (fp16) models. EmbeddingGemma additionally ships a 4-bit build as `EmbeddingModel::EmbeddingGemma300MQ4`.
 
@@ -66,9 +66,9 @@ Quantized versions are also available for several models above (append `Q` to th
 
 <details><summary>Click to list models</summary>
   
-- [**prithivida/Splade_PP_en_v1**](https://huggingface.co/prithivida/Splade_PP_en_v1) - Default
-- [**BAAI/bge-m3**](https://huggingface.co/BAAI/bge-m3)
-- [**opensearch-project/opensearch-neural-sparse-encoding-doc-v3-gte**](https://huggingface.co/Qdrant/opensearch-neural-sparse-encoding-doc-v3-gte) - [Inference-free](#inference-free-sparse-embeddings)
+- [**prithivida/Splade_PP_en_v1**](https://huggingface.co/prithivida/Splade_PP_en_v1) `SparseModel::SPLADEPPV1` - Default
+- [**BAAI/bge-m3**](https://huggingface.co/BAAI/bge-m3) `SparseModel::BGEM3`
+- [**opensearch-project/opensearch-neural-sparse-encoding-doc-v3-gte**](https://huggingface.co/Qdrant/opensearch-neural-sparse-encoding-doc-v3-gte) `SparseModel::OpenSearchNeuralSparseDocV3Gte` - [Inference-free](#inference-free-sparse-embeddings)
 
 </details>
 
@@ -76,11 +76,11 @@ Quantized versions are also available for several models above (append `Q` to th
 
 <details><summary>Click to list models</summary>
   
-- [**Qdrant/clip-ViT-B-32-vision**](https://huggingface.co/Qdrant/clip-ViT-B-32-vision) - Default
-- [**Qdrant/resnet50-onnx**](https://huggingface.co/Qdrant/resnet50-onnx)
-- [**Qdrant/Unicom-ViT-B-16**](https://huggingface.co/Qdrant/Unicom-ViT-B-16)
-- [**Qdrant/Unicom-ViT-B-32**](https://huggingface.co/Qdrant/Unicom-ViT-B-32)
-- [**nomic-ai/nomic-embed-vision-v1.5**](https://huggingface.co/nomic-ai/nomic-embed-vision-v1.5)
+- [**Qdrant/clip-ViT-B-32-vision**](https://huggingface.co/Qdrant/clip-ViT-B-32-vision) `ImageEmbeddingModel::ClipVitB32` - Default
+- [**Qdrant/resnet50-onnx**](https://huggingface.co/Qdrant/resnet50-onnx) `ImageEmbeddingModel::Resnet50`
+- [**Qdrant/Unicom-ViT-B-16**](https://huggingface.co/Qdrant/Unicom-ViT-B-16) `ImageEmbeddingModel::UnicomVitB16`
+- [**Qdrant/Unicom-ViT-B-32**](https://huggingface.co/Qdrant/Unicom-ViT-B-32) `ImageEmbeddingModel::UnicomVitB32`
+- [**nomic-ai/nomic-embed-vision-v1.5**](https://huggingface.co/nomic-ai/nomic-embed-vision-v1.5) `ImageEmbeddingModel::NomicEmbedVisionV15`
 
 </details>
 
@@ -88,10 +88,10 @@ Quantized versions are also available for several models above (append `Q` to th
 
 <details><summary>Click to list models</summary>
   
-- [**BAAI/bge-reranker-base**](https://huggingface.co/BAAI/bge-reranker-base) - Default
-- [**BAAI/bge-reranker-v2-m3**](https://huggingface.co/BAAI/bge-reranker-v2-m3)
-- [**jinaai/jina-reranker-v1-turbo-en**](https://huggingface.co/jinaai/jina-reranker-v1-turbo-en)
-- [**jinaai/jina-reranker-v2-base-multilingual**](https://huggingface.co/jinaai/jina-reranker-v2-base-multilingual)
+- [**BAAI/bge-reranker-base**](https://huggingface.co/BAAI/bge-reranker-base) `RerankerModel::BGERerankerBase` - Default
+- [**BAAI/bge-reranker-v2-m3**](https://huggingface.co/BAAI/bge-reranker-v2-m3) `RerankerModel::BGERerankerV2M3`
+- [**jinaai/jina-reranker-v1-turbo-en**](https://huggingface.co/jinaai/jina-reranker-v1-turbo-en) `RerankerModel::JINARerankerV1TurboEn`
+- [**jinaai/jina-reranker-v2-base-multilingual**](https://huggingface.co/jinaai/jina-reranker-v2-base-multilingual) `RerankerModel::JINARerankerV2BaseMultilingual`
 
 </details>
 
