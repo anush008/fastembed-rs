@@ -151,6 +151,13 @@ for (text, tokens) in documents.iter().zip(model.token_counts(&documents)?) {
 }
 ```
 
+nomic-embed-text-v1.5, mxbai-embed-large-v1 and EmbeddingGemma-300m can return shorter vectors (Matryoshka), which take less space in a vector database:
+
+```rust
+let mut model = TextEmbedding::try_new(TextInitOptions::new(EmbeddingModel::NomicEmbedTextV15))?
+    .with_output_dim(256)?;
+```
+
 Many retrieval models expect a prompt before queries and documents, like `query: ` and `passage: ` for E5. `query_embed` and `passage_embed` add it for you:
 
 ```rust
@@ -279,13 +286,10 @@ Qwen3 embedding models are available behind the `qwen3` feature flag (candle bac
 ```toml
 [dependencies]
 fastembed = { version = "8", features = ["qwen3"] }
-# The candle version that fastembed uses, for `Device` and `DType`.
-candle-core = "0.11"
 ```
 
 ```rust
-use candle_core::{DType, Device};
-use fastembed::Qwen3TextEmbedding;
+use fastembed::{DType, Device, Qwen3TextEmbedding};
 
 let device = Device::Cpu;
 let model = Qwen3TextEmbedding::from_hf(
@@ -310,8 +314,7 @@ println!("Embeddings length: {}", embeddings.len());
 For multimodal text/image usage with `Qwen/Qwen3-VL-Embedding-2B`:
 
 ```rust
-use candle_core::{DType, Device};
-use fastembed::Qwen3VLEmbedding;
+use fastembed::{DType, Device, Qwen3VLEmbedding};
 
 let device = Device::Cpu;
 let model = Qwen3VLEmbedding::from_hf(
@@ -331,8 +334,7 @@ println!("Text embeddings: {}", text_embeddings.len());
 Quantized GGUF files (for example from `Qwen/Qwen3-Embedding-4B-GGUF` or `Qwen/Qwen3-Embedding-8B-GGUF`) load with the same `qwen3` feature. The weights stay quantized in memory, and the tokenizer comes from the original model's repo:
 
 ```rust
-use candle_core::Device;
-use fastembed::Qwen3TextEmbedding;
+use fastembed::{Device, Qwen3TextEmbedding};
 
 let device = Device::Cpu;
 let model = Qwen3TextEmbedding::from_hf_gguf(
@@ -358,12 +360,10 @@ The [nomic-embed-text-v2-moe](https://huggingface.co/nomic-ai/nomic-embed-text-v
 ```toml
 [dependencies]
 fastembed = { version = "8", features = ["nomic-v2-moe"] }
-candle-core = "0.11"
 ```
 
 ```rust
-use candle_core::{DType, Device};
-use fastembed::NomicV2MoeTextEmbedding;
+use fastembed::{DType, Device, NomicV2MoeTextEmbedding};
 
 let device = Device::Cpu;
 let model = NomicV2MoeTextEmbedding::from_hf(
@@ -384,12 +384,10 @@ BERT-family encoders are available behind the `bert-text` feature flag (candle b
 ```toml
 [dependencies]
 fastembed = { version = "8", features = ["bert-text"] }
-candle-core = "0.11"
 ```
 
 ```rust
-use candle_core::{DType, Device};
-use fastembed::BertTextEmbedding;
+use fastembed::{BertTextEmbedding, DType, Device};
 
 let device = Device::Cpu;
 let model = BertTextEmbedding::from_hf(
@@ -416,12 +414,10 @@ On Apple silicon, enable `metal` instead (it enables `bert-text`) and pass `&Dev
 ```toml
 [dependencies]
 fastembed = { version = "8", features = ["embeddinggemma-2"] }
-candle-core = "0.11"
 ```
 
 ```rust
-use candle_core::{DType, Device};
-use fastembed::EmbeddingGemma2TextEmbedding;
+use fastembed::{DType, Device, EmbeddingGemma2TextEmbedding};
 
 let model = EmbeddingGemma2TextEmbedding::from_hf(
     "google/embeddinggemma-2",
@@ -440,6 +436,25 @@ let doc = model.embed_with_prompt(&["The northern lights are caused by charged p
 `embed` uses no prompt, and an unknown prompt name is an error. `with_output_dim(dim)` shortens the vectors (Matryoshka): any `dim` in `128..=768` works, and the model card benchmarks 768, 512, 256 and 128.
 
 On Apple silicon, enable `metal` instead (it enables `embeddinggemma-2`) and pass `&Device::new_metal(0)?`.
+
+### Switching between models
+
+`TextEmbedding`, `Qwen3TextEmbedding`, `NomicV2MoeTextEmbedding`, `BertTextEmbedding` and `EmbeddingGemma2TextEmbedding` all implement `Embed`, so code written against it works with any of them.
+
+```rust
+use fastembed::{DType, Device, Embed, Qwen3TextEmbedding, Result, TextEmbedding};
+
+fn index(model: &mut impl Embed, docs: &[&str]) -> Result<Vec<Vec<f32>>> {
+    model.embed_batch(docs, Some(32))
+}
+
+let mut onnx = TextEmbedding::try_new(Default::default())?;
+let mut candle = Qwen3TextEmbedding::from_hf("Qwen/Qwen3-Embedding-0.6B", &Device::Cpu, DType::F32, 512)?;
+index(&mut onnx, &["Hello, World!"])?;
+index(&mut candle, &["Hello, World!"])?;
+```
+
+`embed_batch` adds no prompt; put any query instruction in the text. `Box<dyn Embed>` also works.
 
 ### BGE-M3 Joint Embeddings
 
@@ -529,7 +544,7 @@ let model = TextEmbedding::try_new(
 
 ## Error handling
 
-The ONNX models return a typed [`fastembed::Error`](https://docs.rs/fastembed/latest/fastembed/enum.Error.html). The type is re-exported from the crate root. The enum is `#[non_exhaustive]`. New variants can be added in minor releases without breaking `match` arms. The candle models return `candle_core::Error`.
+The ONNX models return a typed [`fastembed::Error`](https://docs.rs/fastembed/latest/fastembed/enum.Error.html). The type is re-exported from the crate root. The enum is `#[non_exhaustive]`. New variants can be added in minor releases without breaking `match` arms. The candle models return `candle_core::Error`, which converts into `fastembed::Error` with `?`.
 
 ```rust
 use fastembed::{Error, Result, TextEmbedding};

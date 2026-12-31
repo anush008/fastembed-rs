@@ -22,6 +22,8 @@
 //! `hf-hub` (the `from_hf` loaders); `qwen3-text` alone pulls neither hf-hub nor
 //! the image crates.
 //!
+//! Every dense text model, ONNX or candle, implements [`Embed`].
+//!
 //! # Model cache
 //!
 //! Models download to `./.fastembed_cache` on first use, then load from there.
@@ -100,6 +102,7 @@
 )]
 
 mod common;
+mod embed;
 
 #[cfg(feature = "onnx")]
 mod bgem3_embedding;
@@ -126,6 +129,8 @@ pub use ort::ep::ExecutionProviderDispatch;
 pub use ort::session::builder::AutoDevicePolicy;
 
 pub use crate::common::{get_cache_dir, Embedding, Error, Result, SparseEmbedding, TokenizerFiles};
+pub use crate::embed::Embed;
+
 #[cfg(feature = "onnx")]
 pub use crate::models::{
     model_info::ModelInfo, model_info::RerankerModelInfo, quantization::QuantizationMode,
@@ -134,6 +139,13 @@ pub use crate::models::{
 pub use crate::output::{EmbeddingOutput, OutputKey, OutputPrecedence, SingleBatchOutput};
 #[cfg(feature = "onnx")]
 pub use crate::pooling::Pooling;
+#[cfg(any(
+    feature = "qwen3-text",
+    feature = "nomic-v2-moe",
+    feature = "bert-text",
+    feature = "embeddinggemma-2"
+))]
+pub use candle_core::{DType, Device};
 
 // For all Embedding
 #[cfg(feature = "onnx")]
