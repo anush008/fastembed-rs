@@ -464,11 +464,10 @@ fn truncation_json(truncation: &TruncationParams) -> serde_json::Value {
     })
 }
 
-/// Pads `encodings` to one length, as `tokenizers` pads a batch: to the longest encoding, or to
-/// the fixed length of the strategy, and then up to a multiple of `pad_to_multiple_of`.
+/// The length that `padding` pads a batch whose longest encoding is `longest` to. Encodings longer
+/// than a fixed length are left as they are.
 #[cfg(any(feature = "onnx", feature = "qwen3-text"))]
-pub(crate) fn pad_batch(encodings: &mut [Encoding], padding: &PaddingParams) {
-    let longest = encodings.iter().map(Encoding::len).max().unwrap_or(0);
+fn padded_length(padding: &PaddingParams, longest: usize) -> usize {
     let mut target = match padding.strategy {
         PaddingStrategy::Fixed(size) => size,
         _ => longest,
@@ -478,6 +477,15 @@ pub(crate) fn pad_batch(encodings: &mut [Encoding], padding: &PaddingParams) {
             target += multiple - target % multiple;
         }
     }
+    target
+}
+
+/// Pads `encodings` to one length, as `tokenizers` pads a batch: to the longest encoding, or to
+/// the fixed length of the strategy, and then up to a multiple of `pad_to_multiple_of`.
+#[cfg(any(feature = "onnx", feature = "qwen3-text"))]
+pub(crate) fn pad_batch(encodings: &mut [Encoding], padding: &PaddingParams) {
+    let longest = encodings.iter().map(Encoding::len).max().unwrap_or(0);
+    let target = padded_length(padding, longest);
     for encoding in encodings.iter_mut() {
         let len = encoding.len();
         if len >= target {
@@ -1012,9 +1020,13 @@ pub(crate) fn run_length_sorted(
     mut encode: impl FnMut(std::ops::Range<usize>) -> Result<Vec<Encoding>>,
     mut run: impl FnMut(&[usize], EncodedBatch) -> Result<()>,
 ) -> Result<()> {
-    let right_padded = tokenizer
-        .get_padding()
-        .is_some_and(|padding| padding.direction == PaddingDirection::Right);
+    let right_padding = tokenizer.get_padding().and_then(|padding| {
+        let mut padding = padding.clone();
+        if let Some(length) = fixed_length {
+            padding.strategy = PaddingStrategy::Fixed(length);
+        }
+        (padding.direction == PaddingDirection::Right).then_some(padding)
+    });
     let window = batch_size.saturating_mul(SORT_WINDOW_BATCHES);
     for start in (0..len).step_by(window) {
         let mut encodings: Vec<_> = encode(start..len.min(start + window))?
@@ -1023,10 +1035,12 @@ pub(crate) fn run_length_sorted(
             .map(|(row, encoding)| (start + row, encoding))
             .collect();
         let mut size = batch_size;
-        if right_padded {
+        if let Some(padding) = &right_padding {
             encodings.sort_by_key(|(_, encoding)| encoding.len());
             let lengths: Vec<usize> = encodings.iter().map(|(_, e)| e.len()).collect();
-            size = first_batch_size(&lengths, batch_size);
+            size = first_batch_size(&lengths, batch_size, |longest| {
+                padded_length(padding, longest).max(longest)
+            });
         }
         let mut sorted = encodings.into_iter();
         loop {
@@ -1043,9 +1057,9 @@ pub(crate) fn run_length_sorted(
 
 /// The size of the first batch when `lengths`, sorted shortest first, are cut into batches of
 /// `batch_size`. A partial batch goes first, with the shortest texts, or last, with the longest,
-/// whichever pads fewer tokens.
+/// whichever pads fewer tokens. `width` is the padded width of a batch from its longest text.
 #[cfg(feature = "onnx")]
-fn first_batch_size(lengths: &[usize], batch_size: usize) -> usize {
+fn first_batch_size(lengths: &[usize], batch_size: usize, width: impl Fn(usize) -> usize) -> usize {
     let partial = lengths.len() % batch_size;
     if partial == 0 {
         return batch_size;
@@ -1054,7 +1068,7 @@ fn first_batch_size(lengths: &[usize], batch_size: usize) -> usize {
         let (mut tokens, mut start, mut size) = (0, 0, first);
         while start < lengths.len() {
             let end = lengths.len().min(start + size);
-            tokens += (end - start) * lengths[end - 1];
+            tokens += (end - start) * width(lengths[end - 1]);
             (start, size) = (end, batch_size);
         }
         tokens
@@ -1936,6 +1950,16 @@ pub(crate) mod tests {
         // One long text runs alone, the short ones together.
         let batches = sorted_batches(&words([1, 1, 5, 1, 1]), 4, None);
         assert_eq!(batches, [(vec![0, 1, 3, 4], 3), (vec![2], 7)]);
+    }
+
+    #[test]
+    fn first_batch_size_counts_rounded_widths() {
+        let lengths = [3, 65, 65, 65, 100];
+        // 4 * 65 + 100 tokens beat 3 + 4 * 100.
+        assert_eq!(first_batch_size(&lengths, 4, |longest| longest), 4);
+        // Rounded up to 64: 64 + 4 * 128 tokens beat 4 * 128 + 128.
+        let to_64 = |longest: usize| longest.div_ceil(64) * 64;
+        assert_eq!(first_batch_size(&lengths, 4, to_64), 1);
     }
 
     #[test]
