@@ -27,6 +27,7 @@ pub(crate) struct Style {
     /// The model was trained on lowercased text.
     pub(crate) lowercase: bool,
     /// Punctuation in documents gets no vectors.
+    #[cfg_attr(not(feature = "hf-hub"), allow(dead_code))]
     pub(crate) skip_punctuation: bool,
 }
 
