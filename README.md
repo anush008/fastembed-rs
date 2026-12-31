@@ -134,10 +134,21 @@ let documents = vec![
 ];
 
  // Generate embeddings with the default batch size, 256
- let embeddings = model.embed(documents, None)?;
+ let embeddings = model.embed(&documents, None)?;
 
  println!("Embeddings length: {}", embeddings.len()); // -> Embeddings length: 3
  println!("Embedding dimension: {}", embeddings[0].len()); // -> Embedding dimension: 384
+```
+
+Texts longer than `max_length` tokens (512 by default) are truncated. `token_counts` finds them, so you can chunk them before embedding:
+
+```rust
+let max_length = model.max_length().unwrap_or(usize::MAX);
+for (text, tokens) in documents.iter().zip(model.token_counts(&documents)?) {
+    if tokens > max_length {
+        println!("{text} has {tokens} tokens and will be truncated");
+    }
+}
 ```
 
 nomic-embed-text-v1.5, mxbai-embed-large-v1 and EmbeddingGemma-300m can return shorter vectors (Matryoshka), which take less space in a vector database:
