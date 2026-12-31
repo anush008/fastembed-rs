@@ -159,6 +159,28 @@ jobs:
         if: ${{ !cancelled() }}
         run: cargo clippy --all-targets --no-default-features --features qwen3-text,fancy-regex -- -D warnings
 
+  # Builds with the oldest Rust that Cargo.toml's rust-version promises.
+  msrv:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    env:
+      # Newer lints are not an MSRV failure.
+      RUSTFLAGS: ""
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Install the minimum Rust version
+        run: |
+          MSRV=$(sed -n 's/^rust-version = "\(.*\)"/\1/p' Cargo.toml)
+          rustup toolchain install "$MSRV" --profile minimal
+          echo "MSRV=$MSRV" >> "$GITHUB_ENV"
+      - name: Rust Cache
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          key: msrv
+      - name: Check
+        run: cargo +"$MSRV" check --lib --no-default-features --features qwen3,nomic-v2-moe,bert-text,embeddinggemma-2,hf-hub-native-tls,image-models,ort-download-binaries-native-tls,onig
+
   clippy-directml:
     runs-on: windows-latest
     permissions:
