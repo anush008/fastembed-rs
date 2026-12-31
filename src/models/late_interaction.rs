@@ -14,6 +14,8 @@ pub enum LateInteractionModel {
     MxbaiEdgeColbert17M,
     /// lightonai/LateOn
     LateOn,
+    /// lightonai/mLateOn
+    MLateOn,
 }
 
 /// How a model family marks and pads its inputs.
@@ -24,6 +26,9 @@ pub(crate) struct Style {
     pub(crate) query_expansion: bool,
     /// The model was trained on lowercased text.
     pub(crate) lowercase: bool,
+    /// Punctuation in documents gets no vectors.
+    #[cfg_attr(not(feature = "hf-hub"), allow(dead_code))]
+    pub(crate) skip_punctuation: bool,
 }
 
 impl LateInteractionModel {
@@ -34,6 +39,7 @@ impl LateInteractionModel {
                 document_marker: 2,
                 query_expansion: true,
                 lowercase: false,
+                skip_punctuation: true,
             },
             // PyLate exports, with their own [Q] and [D] tokens.
             Self::MxbaiEdgeColbert17M | Self::LateOn => Style {
@@ -41,6 +47,14 @@ impl LateInteractionModel {
                 document_marker: 50369,
                 query_expansion: false,
                 lowercase: matches!(self, Self::MxbaiEdgeColbert17M),
+                skip_punctuation: true,
+            },
+            Self::MLateOn => Style {
+                query_marker: 256000,
+                document_marker: 256001,
+                query_expansion: false,
+                lowercase: false,
+                skip_punctuation: false,
             },
         }
     }
@@ -88,6 +102,19 @@ pub fn models_list() -> Vec<ModelInfo<LateInteractionModel>> {
                 "English ModernBERT ColBERT model, 128 dimensions per token, 300 token context",
             ),
             model_code: String::from("lightonai/LateOn"),
+            model_file: String::from("model.onnx"),
+            additional_files: Vec::new(),
+            output_key: None,
+            query_prompt: None,
+            passage_prompt: None,
+        },
+        ModelInfo {
+            model: LateInteractionModel::MLateOn,
+            dim: 128,
+            description: String::from(
+                "Multilingual and code ColBERT model, 128 dimensions per token, 8192 token context",
+            ),
+            model_code: String::from("lightonai/mLateOn"),
             model_file: String::from("model.onnx"),
             additional_files: Vec::new(),
             output_key: None,
