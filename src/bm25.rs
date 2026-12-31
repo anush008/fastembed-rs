@@ -1,5 +1,6 @@
 //! BM25 term weights as sparse vectors, for hybrid search in Qdrant.
 
+use std::borrow::Cow;
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 
@@ -260,24 +261,12 @@ impl Bm25 {
             .as_ref()
             .iter()
             .map(|document| {
-                let tokens = self.tokens(document.as_ref());
-                let mut counts: Vec<(&str, usize)> = Vec::new();
-                let mut seen: HashMap<&str, usize> = HashMap::new();
-                for token in &tokens {
-                    match seen.get(token.as_str()) {
-                        Some(&i) => counts[i].1 += 1,
-                        None => {
-                            seen.insert(token, counts.len());
-                            counts.push((token, 1));
-                        }
-                    }
-                }
-                let length_norm =
-                    self.k * (1.0 - self.b + self.b * tokens.len() as f64 / self.avg_len);
+                let (counts, total) = self.counts(document.as_ref());
+                let length_norm = self.k * (1.0 - self.b + self.b * total as f64 / self.avg_len);
                 collect(counts.into_iter().map(|(token, count)| {
                     let count = count as f64;
                     (
-                        token_id(token),
+                        token_id(&token),
                         (count * (self.k + 1.0) / (count + length_norm)) as f32,
                     )
                 }))
@@ -291,29 +280,43 @@ impl Bm25 {
             .as_ref()
             .iter()
             .map(|query| {
-                collect(
-                    self.tokens(query.as_ref())
-                        .iter()
-                        .map(|token| (token_id(token), 1.0)),
-                )
+                let (counts, _) = self.counts(query.as_ref());
+                collect(counts.iter().map(|(token, _)| (token_id(token), 1.0)))
             })
             .collect()
     }
 
-    /// The lowercased words of `text`, without stopwords and words that are too long, stemmed.
-    fn tokens(&self, text: &str) -> Vec<String> {
+    /// Each distinct word of `text` in order of first use, with its count, and the count of all
+    /// words. Words are lowercased and stemmed, without stopwords and words that are too long.
+    fn counts(&self, text: &str) -> (Vec<(String, usize)>, usize) {
         let text = text.to_lowercase();
-        self.word
+        let mut counts: Vec<(String, usize)> = Vec::new();
+        let mut position: HashMap<String, usize> = HashMap::new();
+        let mut total = 0;
+        let words = self
+            .word
             .find_iter(&text)
             .map(|word| word.as_str())
             .filter(|word| word.chars().count() <= self.token_max_length)
-            .filter(|word| !self.stopwords.contains(*word))
-            .map(|word| match &self.stemmer {
-                Some(stemmer) => stemmer.stem(word).into_owned(),
-                None => word.to_string(),
-            })
-            .filter(|word| !word.is_empty())
-            .collect()
+            .filter(|word| !self.stopwords.contains(*word));
+        for word in words {
+            let token = match &self.stemmer {
+                Some(stemmer) => stemmer.stem(word),
+                None => Cow::Borrowed(word),
+            };
+            if token.is_empty() {
+                continue;
+            }
+            total += 1;
+            match position.get(token.as_ref()) {
+                Some(&i) => counts[i].1 += 1,
+                None => {
+                    position.insert(token.to_string(), counts.len());
+                    counts.push((token.into_owned(), 1));
+                }
+            }
+        }
+        (counts, total)
     }
 }
 
