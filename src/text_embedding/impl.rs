@@ -331,7 +331,7 @@ impl TextEmbedding {
 
         let batches = texts
             .chunks(batch_size)
-            .map(|batch| self.run_batch(batch))
+            .map(|batch| self.run_batch(batch, None))
             .collect::<Result<Vec<_>>>()?;
 
         Ok(EmbeddingOutput::new(batches))
@@ -373,8 +373,22 @@ impl TextEmbedding {
         Ok(Some(batch_size))
     }
 
-    fn run_batch<S: AsRef<str> + Send + Sync>(&mut self, batch: &[S]) -> Result<SingleBatchOutput> {
-        let inputs: Vec<&str> = batch.iter().map(|text| text.as_ref()).collect();
+    fn run_batch<S: AsRef<str> + Send + Sync>(
+        &mut self,
+        batch: &[S],
+        prompt: Option<&str>,
+    ) -> Result<SingleBatchOutput> {
+        let prompted: Vec<String>;
+        let inputs: Vec<&str> = match prompt {
+            Some(prompt) => {
+                prompted = batch
+                    .iter()
+                    .map(|text| format!("{prompt}{}", text.as_ref()))
+                    .collect();
+                prompted.iter().map(String::as_str).collect()
+            }
+            None => batch.iter().map(|text| text.as_ref()).collect(),
+        };
         let mut encoded = encode_batch(&self.tokenizer, inputs)?;
         let session_inputs = encoded.session_inputs(self.need_token_type_ids)?;
 
@@ -407,7 +421,35 @@ impl TextEmbedding {
         texts: impl AsRef<[S]>,
         batch_size: Option<usize>,
     ) -> Result<Vec<Embedding>> {
-        let texts = texts.as_ref();
+        self.embed_with_prompt(None, texts.as_ref(), batch_size)
+    }
+
+    /// Like [`TextEmbedding::embed`], with [`ModelInfo::query_prompt`] put before each text.
+    pub fn query_embed<S: AsRef<str> + Send + Sync>(
+        &mut self,
+        texts: impl AsRef<[S]>,
+        batch_size: Option<usize>,
+    ) -> Result<Vec<Embedding>> {
+        let prompt = self.query_prompt.clone();
+        self.embed_with_prompt(prompt.as_deref(), texts.as_ref(), batch_size)
+    }
+
+    /// Like [`TextEmbedding::embed`], with [`ModelInfo::passage_prompt`] put before each text.
+    pub fn passage_embed<S: AsRef<str> + Send + Sync>(
+        &mut self,
+        texts: impl AsRef<[S]>,
+        batch_size: Option<usize>,
+    ) -> Result<Vec<Embedding>> {
+        let prompt = self.passage_prompt.clone();
+        self.embed_with_prompt(prompt.as_deref(), texts.as_ref(), batch_size)
+    }
+
+    fn embed_with_prompt<S: AsRef<str> + Send + Sync>(
+        &mut self,
+        prompt: Option<&str>,
+        texts: &[S],
+        batch_size: Option<usize>,
+    ) -> Result<Vec<Embedding>> {
         let Some(batch_size) = self.batch_size_for(texts.len(), batch_size)? else {
             return Ok(Vec::new());
         };
@@ -422,7 +464,7 @@ impl TextEmbedding {
         // at a time.
         let mut embeddings = Vec::with_capacity(texts.len());
         for (index, batch) in texts.chunks(batch_size).enumerate() {
-            let output = self.run_batch(batch)?;
+            let output = self.run_batch(batch, prompt)?;
             match transformer(std::slice::from_ref(&output)) {
                 Ok(vectors) => embeddings.extend(vectors),
                 Err(error) => {
@@ -430,46 +472,13 @@ impl TextEmbedding {
                     // batch runs before the first one is pooled.
                     drop(output);
                     for later in texts.chunks(batch_size).skip(index + 1) {
-                        self.run_batch(later)?;
+                        self.run_batch(later, prompt)?;
                     }
                     return Err(error);
                 }
             }
         }
         Ok(embeddings)
-    }
-
-    /// Like [`TextEmbedding::embed`], with [`ModelInfo::query_prompt`] put before each text.
-    pub fn query_embed<S: AsRef<str> + Send + Sync>(
-        &mut self,
-        texts: impl AsRef<[S]>,
-        batch_size: Option<usize>,
-    ) -> Result<Vec<Embedding>> {
-        let prompt = self.query_prompt.clone().unwrap_or_default();
-        self.embed_with_prompt(&prompt, texts.as_ref(), batch_size)
-    }
-
-    /// Like [`TextEmbedding::embed`], with [`ModelInfo::passage_prompt`] put before each text.
-    pub fn passage_embed<S: AsRef<str> + Send + Sync>(
-        &mut self,
-        texts: impl AsRef<[S]>,
-        batch_size: Option<usize>,
-    ) -> Result<Vec<Embedding>> {
-        let prompt = self.passage_prompt.clone().unwrap_or_default();
-        self.embed_with_prompt(&prompt, texts.as_ref(), batch_size)
-    }
-
-    fn embed_with_prompt<S: AsRef<str> + Send + Sync>(
-        &mut self,
-        prompt: &str,
-        texts: &[S],
-        batch_size: Option<usize>,
-    ) -> Result<Vec<Embedding>> {
-        let prompted: Vec<String> = texts
-            .iter()
-            .map(|text| format!("{prompt}{}", text.as_ref()))
-            .collect();
-        self.embed(prompted, batch_size)
     }
 }
 
