@@ -230,41 +230,17 @@ impl ImageEmbedding {
     }
 
     /// Decodes and preprocesses the images of one batch on up to [`MAX_DECODE_THREADS`] threads.
-    /// Each thread holds one decoded image at a time, so the batch holds only the model inputs. A
-    /// decode error comes before a preprocessing error, wherever they are in the batch.
     fn preprocess_batch<T: Sync>(
         &self,
         batch: &[T],
         decode: impl Fn(&T) -> Result<DynamicImage> + Sync,
     ) -> Result<Vec<Array3<f32>>> {
-        let preprocess = |image: &T| decode(image).map(|image| self.preprocessor.preprocess(image));
         let threads = std::thread::available_parallelism()
             .map_or(1, |n| n.get())
-            .min(MAX_DECODE_THREADS)
-            .min(batch.len());
-        let results: Vec<Result<Result<Array3<f32>>>> = if threads <= 1 {
-            batch.iter().map(preprocess).collect()
-        } else {
-            let preprocess = &preprocess;
-            std::thread::scope(|scope| {
-                let handles: Vec<_> = batch
-                    .chunks(batch.len().div_ceil(threads))
-                    .map(|images| {
-                        scope.spawn(move || images.iter().map(preprocess).collect::<Vec<_>>())
-                    })
-                    .collect();
-                handles
-                    .into_iter()
-                    .flat_map(|handle| {
-                        handle
-                            .join()
-                            .unwrap_or_else(|panic| std::panic::resume_unwind(panic))
-                    })
-                    .collect()
-            })
-        };
-        let preprocessed: Vec<Result<Array3<f32>>> = results.into_iter().collect::<Result<_>>()?;
-        preprocessed.into_iter().collect()
+            .min(MAX_DECODE_THREADS);
+        preprocess_in_parallel(threads, batch, decode, |image| {
+            self.preprocessor.preprocess(image)
+        })
     }
 
     /// Embed DynamicImages
@@ -367,9 +343,175 @@ impl ImageEmbedding {
     }
 }
 
+/// Decodes and preprocesses `items` in order, split into contiguous groups across `threads`
+/// threads. Each thread holds one decoded image at a time. The first decode error in `items` is
+/// returned, else the first preprocessing error, as one thread working through them in order
+/// would: a thread stops at a decode error, or once a decode error comes before its next item, and
+/// after a preprocessing error items further on are only decoded.
+fn preprocess_in_parallel<T: Sync, I, O: Send>(
+    threads: usize,
+    items: &[T],
+    decode: impl Fn(&T) -> Result<I> + Sync,
+    preprocess: impl Fn(I) -> Result<O> + Sync,
+) -> Result<Vec<O>> {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    struct Group<O> {
+        outputs: Vec<O>,
+        decode_error: Option<Error>,
+        preprocess_error: Option<Error>,
+    }
+
+    let first_decode_error = AtomicUsize::new(usize::MAX);
+    let first_preprocess_error = AtomicUsize::new(usize::MAX);
+    let run = |start: usize, group: &[T]| {
+        let mut done = Group {
+            outputs: Vec::with_capacity(group.len()),
+            decode_error: None,
+            preprocess_error: None,
+        };
+        for (index, item) in (start..).zip(group) {
+            if first_decode_error.load(Ordering::Relaxed) < index {
+                break;
+            }
+            let image = match decode(item) {
+                Ok(image) => image,
+                Err(error) => {
+                    first_decode_error.fetch_min(index, Ordering::Relaxed);
+                    done.decode_error = Some(error);
+                    break;
+                }
+            };
+            if first_preprocess_error.load(Ordering::Relaxed) < index {
+                continue;
+            }
+            match preprocess(image) {
+                Ok(output) => done.outputs.push(output),
+                Err(error) => {
+                    first_preprocess_error.fetch_min(index, Ordering::Relaxed);
+                    done.preprocess_error = Some(error);
+                }
+            }
+        }
+        done
+    };
+
+    let group_size = items.len().div_ceil(threads.max(1)).max(1);
+    let groups: Vec<Group<O>> = if group_size >= items.len() {
+        vec![run(0, items)]
+    } else {
+        let run = &run;
+        std::thread::scope(|scope| {
+            let handles: Vec<_> = items
+                .chunks(group_size)
+                .enumerate()
+                .map(|(group, chunk)| scope.spawn(move || run(group * group_size, chunk)))
+                .collect();
+            handles
+                .into_iter()
+                .map(|handle| {
+                    handle
+                        .join()
+                        .unwrap_or_else(|panic| std::panic::resume_unwind(panic))
+                })
+                .collect()
+        })
+    };
+
+    // Groups are in item order, so the first error of each kind is in the first group that has one.
+    let mut preprocess_error = None;
+    let mut outputs = Vec::with_capacity(items.len());
+    for group in groups {
+        if let Some(error) = group.decode_error {
+            return Err(error);
+        }
+        if preprocess_error.is_none() {
+            preprocess_error = group.preprocess_error;
+        }
+        outputs.extend(group.outputs);
+    }
+    match preprocess_error {
+        Some(error) => Err(error),
+        None => Ok(outputs),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// `preprocess_in_parallel` over 0..n: items in `bad_decode` fail to decode and items in
+    /// `bad_preprocess` fail to preprocess, each error naming its item.
+    fn parallel(
+        threads: usize,
+        n: usize,
+        bad_decode: &[usize],
+        bad_preprocess: &[usize],
+    ) -> String {
+        let items: Vec<usize> = (0..n).collect();
+        let result = preprocess_in_parallel(
+            threads,
+            &items,
+            |&item| match bad_decode.contains(&item) {
+                true => Err(Error::ImageDecode(item.to_string())),
+                false => Ok(item),
+            },
+            |item| match bad_preprocess.contains(&item) {
+                true => Err(Error::Other(item.to_string())),
+                false => Ok(item * 10),
+            },
+        );
+        format!("{result:?}")
+    }
+
+    #[test]
+    fn preprocess_in_parallel_matches_one_thread() {
+        let cases: [(&[usize], &[usize]); 6] = [
+            (&[], &[]),
+            (&[8], &[]),
+            (&[], &[2, 9]),
+            (&[3, 8], &[1, 6]),
+            (&[9], &[0]),
+            (&[0, 10], &[5]),
+        ];
+        for (bad_decode, bad_preprocess) in cases {
+            let one = parallel(1, 11, bad_decode, bad_preprocess);
+            for threads in 2..=5 {
+                assert_eq!(
+                    parallel(threads, 11, bad_decode, bad_preprocess),
+                    one,
+                    "{threads} threads, decode errors {bad_decode:?}, preprocess errors {bad_preprocess:?}"
+                );
+            }
+        }
+        assert_eq!(parallel(3, 4, &[], &[]), "Ok([0, 10, 20, 30])");
+        assert_eq!(
+            parallel(3, 11, &[8], &[1]),
+            parallel(1, 1, &[0], &[]).replace('0', "8")
+        );
+        assert_eq!(parallel(4, 0, &[], &[]), "Ok([])");
+    }
+
+    #[test]
+    fn preprocess_in_parallel_stops_after_a_decode_error() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        let decoded = AtomicUsize::new(0);
+        let items: Vec<usize> = (0..100).collect();
+        let result = preprocess_in_parallel(
+            1,
+            &items,
+            |&item| {
+                decoded.fetch_add(1, Ordering::Relaxed);
+                match item {
+                    0 => Err(Error::ImageDecode("bad".into())),
+                    _ => Ok(item),
+                }
+            },
+            Ok,
+        );
+        assert!(result.is_err());
+        assert_eq!(decoded.load(Ordering::Relaxed), 1);
+    }
 
     #[test]
     fn an_empty_batch_embeds_to_nothing() {
