@@ -140,6 +140,15 @@ let documents = vec![
  println!("Embedding dimension: {}", embeddings[0].len()); // -> Embedding dimension: 384
 ```
 
+For search, many models expect a prompt before queries and documents, such as `query: ` and `passage: ` for E5. `query_embed` and `passage_embed` add the prompt from the model card, and work like `embed` for models without one.
+
+```rust
+let mut model = TextEmbedding::try_new(TextInitOptions::new(EmbeddingModel::MultilingualE5Small))?;
+
+let query = model.query_embed(["how much protein should a female eat"], None)?; // "query: how much ..."
+let documents = model.passage_embed(documents, None)?; // "passage: Hello, World!", ...
+```
+
 ### Sparse Text Embeddings
 
 ```rust
