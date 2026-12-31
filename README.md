@@ -261,6 +261,13 @@ for handle in handles {
 }
 ```
 
+In async code, run `embed` with `tokio::task::spawn_blocking` (or your runtime's equivalent). It is CPU-bound and can take hundreds of milliseconds, so calling it directly stalls the other tasks on that worker thread:
+
+```rust
+let model = Arc::clone(&model);
+let embeddings = tokio::task::spawn_blocking(move || model.embed(texts, None)).await??;
+```
+
 ### Locally Available Models
 
 Alternatively, local model files can be used for inference via the `try_new_from_user_defined(...)` methods of the respective structs.
