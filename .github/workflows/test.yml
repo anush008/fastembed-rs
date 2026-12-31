@@ -172,11 +172,38 @@ jobs:
       - name: Clippy
         run: cargo clippy --all-targets --no-default-features --features directml,hf-hub-native-tls,image-models,onig -- -D warnings
 
+  # macOS runners are the scarcest, so pull requests run the Metal job only when they touch
+  # the candle models, the code they share, or the build. Pushes to main always run it.
+  metal-changes:
+    runs-on: ubuntu-latest
+    permissions:
+      pull-requests: read
+    outputs:
+      run: ${{ steps.filter.outputs.run }}
+    steps:
+      - id: filter
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR: ${{ github.event.pull_request.number }}
+        run: |
+          if [ "$GITHUB_EVENT_NAME" != pull_request ]; then
+            echo run=true >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          files=$(gh api "repos/$GITHUB_REPOSITORY/pulls/$PR/files?per_page=100" --paginate --jq '.[].filename')
+          if grep -qE '^(src/models/|src/(lib|embed|common)\.rs$|Cargo\.toml$|\.github/workflows/)' <<< "$files"; then
+            echo run=true >> "$GITHUB_OUTPUT"
+          else
+            echo run=false >> "$GITHUB_OUTPUT"
+          fi
+
   # Clippy and the in-file tests of the Metal code share one macOS runner, the scarcest kind.
   # The tests cover the fused Qwen3 kernels and the model-level Metal checks. They build
   # random weights, so nothing is downloaded but ONNX Runtime, which
   # `ort-download-binaries-native-tls` adds so that the ONNX unit tests run here too.
   metal:
+    needs: metal-changes
+    if: needs.metal-changes.outputs.run == 'true'
     runs-on: macos-latest
     permissions:
       contents: read
