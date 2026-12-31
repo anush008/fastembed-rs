@@ -5,7 +5,7 @@ use crate::common::HubRepo;
 #[cfg(feature = "hf-hub")]
 use crate::common::{init_session_builder, load_tokenizer_hf_hub};
 use crate::{
-    common::{encode_batch, load_tokenizer, Error, Result},
+    common::{encode_batch, load_tokenizer, token_counts, Error, Result},
     models::{text_embedding::models_list, ModelTrait},
     pooling::Pooling,
     Embedding, EmbeddingModel, EmbeddingOutput, ModelInfo, OutputKey, QuantizationMode,
@@ -301,6 +301,19 @@ impl TextEmbedding {
         })
     }
 
+    /// Texts longer than this many tokens are truncated. `None` if the tokenizer doesn't truncate.
+    pub fn max_length(&self) -> Option<usize> {
+        self.tokenizer
+            .get_truncation()
+            .map(|truncation| truncation.max_length)
+    }
+
+    /// Token count of each text before truncation, special tokens included. Counts above
+    /// [`Self::max_length`] mean the text gets truncated when embedded.
+    pub fn token_counts<S: AsRef<str>>(&self, texts: impl AsRef<[S]>) -> Result<Vec<usize>> {
+        token_counts(&self.tokenizer, texts.as_ref())
+    }
+
     /// Method to generate the raw session outputs wrapped in an [`EmbeddingOutput`]
     /// instance, which can be used to extract the embeddings with default or custom
     /// methods as well as output key precedence.
@@ -411,6 +424,9 @@ impl TextEmbedding {
     /// [`AsRef<str>`], such as `Vec<String>`, `Vec<&str>`, `&[String]`, or `&[&str]`.
     ///
     /// The output is a [`Vec`] with one [`Embedding`] per input text.
+    ///
+    /// Texts longer than [`TextEmbedding::max_length`] tokens are truncated, see
+    /// [`TextEmbedding::token_counts`].
     ///
     /// # Note
     ///
@@ -626,6 +642,25 @@ mod tests {
                     .unwrap()
             );
         }
+    }
+
+    #[test]
+    fn token_counts_ignore_truncation() {
+        let model = token_ids_model(None, None);
+        let texts = ["hello", "hello hello hello hello hello"];
+        assert_eq!(model.max_length(), Some(512));
+        assert_eq!(model.token_counts(texts).unwrap(), [3, 7]);
+        assert!(model.token_counts(Vec::<&str>::new()).unwrap().is_empty());
+
+        let model = UserDefinedEmbeddingModel::new(
+            crate::common::tests::token_ids_model_bytes(None, false),
+            crate::common::tests::bert_tokenizer_files(),
+        );
+        let options = InitOptionsUserDefined::default().with_max_length(5);
+        let mut model = TextEmbedding::try_new_from_user_defined(model, options).unwrap();
+        assert_eq!(model.max_length(), Some(5));
+        assert_eq!(model.token_counts(texts).unwrap(), [3, 7]);
+        assert_eq!(model.embed(texts, None).unwrap()[1].len(), 5);
     }
 
     #[test]

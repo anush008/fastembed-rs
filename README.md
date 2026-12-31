@@ -140,6 +140,17 @@ let documents = vec![
  println!("Embedding dimension: {}", embeddings[0].len()); // -> Embedding dimension: 384
 ```
 
+Texts longer than `max_length` tokens (512 by default) are truncated. `token_counts` finds them, so you can chunk them before embedding:
+
+```rust
+let max_length = model.max_length().unwrap_or(usize::MAX);
+for (text, tokens) in documents.iter().zip(model.token_counts(&documents)?) {
+    if tokens > max_length {
+        println!("{text} has {tokens} tokens and will be truncated");
+    }
+}
+```
+
 Many retrieval models expect a prompt before queries and documents, like `query: ` and `passage: ` for E5. `query_embed` and `passage_embed` add it for you:
 
 ```rust
