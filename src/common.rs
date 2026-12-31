@@ -163,6 +163,29 @@ pub struct TokenizerFiles {
     pub tokenizer_config_file: Vec<u8>,
 }
 
+impl TokenizerFiles {
+    /// Reads `tokenizer.json`, `config.json`, `special_tokens_map.json` and
+    /// `tokenizer_config.json` from `dir`, such as a Hugging Face model repo or an
+    /// `optimum-cli export onnx` output.
+    pub fn from_dir(dir: impl AsRef<std::path::Path>) -> Result<Self> {
+        let read = |name: &str| {
+            let path = dir.as_ref().join(name);
+            std::fs::read(&path).map_err(|e| {
+                Error::Io(std::io::Error::new(
+                    e.kind(),
+                    format!("could not read {}: {e}", path.display()),
+                ))
+            })
+        };
+        Ok(Self {
+            tokenizer_file: read("tokenizer.json")?,
+            config_file: read("config.json")?,
+            special_tokens_map_file: read("special_tokens_map.json")?,
+            tokenizer_config_file: read("tokenizer_config.json")?,
+        })
+    }
+}
+
 /// Loading tokenizer files from the Hugging Face Hub is separate from the main
 /// `load_tokenizer` function, which expects bytes from any source.
 #[cfg(all(feature = "onnx", feature = "hf-hub"))]
@@ -1801,6 +1824,31 @@ pub(crate) mod tests {
     }
 
     /// Tokenizer files whose post-processor adds two special tokens to a text, three to a pair.
+    #[test]
+    fn tokenizer_files_from_dir_reads_each_file_and_names_a_missing_one() {
+        let dir = std::env::temp_dir().join(format!("fastembed-tokenizer-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let files = bert_tokenizer_files();
+        std::fs::write(dir.join("tokenizer.json"), &files.tokenizer_file).unwrap();
+        std::fs::write(dir.join("config.json"), &files.config_file).unwrap();
+        std::fs::write(
+            dir.join("special_tokens_map.json"),
+            &files.special_tokens_map_file,
+        )
+        .unwrap();
+
+        let error = TokenizerFiles::from_dir(&dir).unwrap_err();
+        assert!(error.to_string().contains("tokenizer_config.json"));
+
+        std::fs::write(
+            dir.join("tokenizer_config.json"),
+            &files.tokenizer_config_file,
+        )
+        .unwrap();
+        assert_eq!(TokenizerFiles::from_dir(&dir).unwrap(), files);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
     pub(crate) fn bert_tokenizer_files() -> TokenizerFiles {
         let mut files = tokenizer_files(r#"{"model_max_length": 512, "pad_token": "[PAD]"}"#);
         let mut tokenizer: serde_json::Value =

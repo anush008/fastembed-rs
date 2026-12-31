@@ -263,7 +263,21 @@ for handle in handles {
 
 ### Locally Available Models
 
-Alternatively, local model files can be used for inference via the `try_new_from_user_defined(...)` methods of the respective structs.
+To run a model that is not in the lists above, such as your own fine-tune, export it to ONNX (for example with `optimum-cli export onnx --model <repo> <dir>`) and load it with `try_new_from_user_defined`. `TokenizerFiles::from_dir` reads the tokenizer files from that directory:
+
+```rust
+use fastembed::{Pooling, TextEmbedding, TokenizerFiles, UserDefinedEmbeddingModel};
+
+let dir = std::path::Path::new("my-model");
+let model = UserDefinedEmbeddingModel::new(
+    std::fs::read(dir.join("model.onnx"))?,
+    TokenizerFiles::from_dir(dir)?,
+)
+.with_pooling(Pooling::Mean);
+let model = TextEmbedding::try_new_from_user_defined(model, Default::default())?;
+```
+
+Use the pooling from the model card. The user-defined models of `TextRerank`, `SparseTextEmbedding` and `Bgem3Embedding` take `TokenizerFiles` too.
 
 ### Similarity Search
 

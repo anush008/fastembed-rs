@@ -63,12 +63,7 @@ fn load_model(output: &PathBuf, pooling: Option<Pooling>) -> Result<TextEmbeddin
     let model = UserDefinedEmbeddingModel {
         onnx_file: load_bytes_from_file(&output.join("model.onnx"))?,
         external_initializers: Vec::new(),
-        tokenizer_files: TokenizerFiles {
-            tokenizer_file: load_bytes_from_file(&output.join("tokenizer.json"))?,
-            config_file: load_bytes_from_file(&output.join("config.json"))?,
-            special_tokens_map_file: load_bytes_from_file(&output.join("special_tokens_map.json"))?,
-            tokenizer_config_file: load_bytes_from_file(&output.join("tokenizer_config.json"))?,
-        },
+        tokenizer_files: TokenizerFiles::from_dir(output)?,
         pooling,
         quantization: QuantizationMode::None,
         output_key: None,
