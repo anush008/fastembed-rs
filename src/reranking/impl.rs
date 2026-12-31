@@ -2,8 +2,8 @@
 use crate::common::load_tokenizer_hf_hub;
 use crate::{
     common::{
-        check_pair_truncation, init_session_builder, length_sorted_batches, load_tokenizer, Error,
-        Result, SessionPool, SORT_WINDOW_BATCHES,
+        check_pair_truncation, encode_unpadded, init_session_builder, load_tokenizer,
+        run_length_sorted, Error, Result, SessionPool,
     },
     models::reranking::reranker_model_list,
     similarity::by_score_descending,
@@ -25,10 +25,12 @@ impl TextRerank {
             .input_names()
             .iter()
             .any(|name| name == "token_type_ids");
+        let fixed_length = session.fixed_length();
         Self {
             tokenizer,
             session,
             need_token_type_ids,
+            fixed_length,
         }
     }
 
@@ -168,18 +170,19 @@ impl TextRerank {
         }
         let q = query.as_ref();
 
-        let window = batch_size.saturating_mul(SORT_WINDOW_BATCHES);
         let mut scores = vec![0.0; documents.len()];
-        for (window_index, window_documents) in documents.chunks(window).enumerate() {
-            let offset = window_index * window;
-            let inputs: Vec<(&str, &str)> =
-                window_documents.iter().map(|d| (q, d.as_ref())).collect();
-            for batch in
-                length_sorted_batches(&self.tokenizer, inputs.as_slice(), batch_size, None)?
-            {
-                let (rows, mut encoded) = batch?;
+        run_length_sorted(
+            &self.tokenizer,
+            documents.len(),
+            batch_size,
+            self.fixed_length,
+            |range| {
+                let inputs: Vec<(&str, &str)> =
+                    documents[range].iter().map(|d| (q, d.as_ref())).collect();
+                encode_unpadded(&self.tokenizer, inputs.as_slice())
+            },
+            |rows, mut encoded| {
                 let session_inputs = encoded.session_inputs(self.need_token_type_ids)?;
-
                 let mut session = self.session.get();
                 let outputs = session
                     .run(session_inputs)
@@ -193,11 +196,12 @@ impl TextRerank {
                     .map_err(|e| {
                         Error::TensorExtraction(format!("Failed to extract logits tensor: {e}"))
                     })?;
-                for (row, score) in rows.iter().zip(logits_to_scores(&outputs, rows.len())?) {
-                    scores[offset + row] = score;
+                for (&row, score) in rows.iter().zip(logits_to_scores(&outputs, rows.len())?) {
+                    scores[row] = score;
                 }
-            }
-        }
+                Ok(())
+            },
+        )?;
 
         // Return top_n_result of type Vec<RerankResult> ordered by score in descending order, don't use binary heap
         let mut top_n_result: Vec<RerankResult> = scores

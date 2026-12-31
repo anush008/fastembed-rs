@@ -6,8 +6,8 @@ use crate::common::HubRepo;
 use crate::common::{init_session_builder, load_tokenizer_hf_hub};
 use crate::{
     common::{
-        encode_batch, length_sorted_batches, load_tokenizer, token_counts, EncodedBatch, Error,
-        Result, SessionPool, SORT_WINDOW_BATCHES,
+        encode_batch, encode_unpadded, load_tokenizer, run_length_sorted, token_counts,
+        EncodedBatch, Error, Result, SessionPool,
     },
     models::{text_embedding::models_list, ModelTrait},
     pooling::Pooling,
@@ -141,13 +141,7 @@ impl TextEmbedding {
             .input_names()
             .iter()
             .any(|name| name == "token_type_ids");
-        let fixed_length = session
-            .get()
-            .inputs()
-            .iter()
-            .find(|input| input.name() == "input_ids")
-            .and_then(|input| input.dtype().tensor_shape()?.get(1).copied())
-            .and_then(|length| usize::try_from(length).ok());
+        let fixed_length = session.fixed_length();
 
         Self {
             tokenizer,
@@ -527,42 +521,43 @@ impl TextEmbedding {
             output_dim,
         );
 
-        // Batches are padded to their longest text, so texts of similar length go together.
-        let window = batch_size.saturating_mul(SORT_WINDOW_BATCHES);
         let mut embeddings = vec![Embedding::new(); texts.len()];
         // A session error in a later batch is returned before a pooling error.
         let mut pooling_error = None;
-        for (window_index, window_texts) in texts.chunks(window).enumerate() {
-            let offset = window_index * window;
-            let prompted: Vec<String>;
-            let inputs: Vec<&str> = match prompt {
+        run_length_sorted(
+            &self.tokenizer,
+            texts.len(),
+            batch_size,
+            self.fixed_length,
+            |range| match prompt {
                 Some(prompt) => {
-                    prompted = window_texts
+                    let prompted: Vec<String> = texts[range]
                         .iter()
                         .map(|text| format!("{prompt}{}", text.as_ref()))
                         .collect();
-                    prompted.iter().map(String::as_str).collect()
+                    let inputs: Vec<&str> = prompted.iter().map(String::as_str).collect();
+                    encode_unpadded(&self.tokenizer, inputs)
                 }
-                None => window_texts.iter().map(|text| text.as_ref()).collect(),
-            };
-            let batches =
-                length_sorted_batches(&self.tokenizer, inputs, batch_size, self.fixed_length)?;
-            for batch in batches {
-                let (rows, batch) = batch?;
+                None => {
+                    let inputs: Vec<&str> = texts[range].iter().map(|text| text.as_ref()).collect();
+                    encode_unpadded(&self.tokenizer, inputs)
+                }
+            },
+            |rows, batch| {
                 let output = self.run_encoded(batch)?;
-                if pooling_error.is_some() {
-                    continue;
-                }
-                match transformer(std::slice::from_ref(&output)) {
-                    Ok(vectors) => {
-                        for (row, vector) in rows.into_iter().zip(vectors) {
-                            embeddings[offset + row] = vector;
+                if pooling_error.is_none() {
+                    match transformer(std::slice::from_ref(&output)) {
+                        Ok(vectors) => {
+                            for (&row, vector) in rows.iter().zip(vectors) {
+                                embeddings[row] = vector;
+                            }
                         }
+                        Err(error) => pooling_error = Some(error),
                     }
-                    Err(error) => pooling_error = Some(error),
                 }
-            }
-        }
+                Ok(())
+            },
+        )?;
         match pooling_error {
             Some(error) => Err(error),
             None => Ok(embeddings),

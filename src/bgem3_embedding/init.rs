@@ -46,5 +46,6 @@ pub struct Bgem3Embedding {
     pub tokenizer: Tokenizer,
     pub(crate) session: crate::common::SessionPool,
     pub(crate) need_token_type_ids: bool,
+    pub(crate) fixed_length: Option<usize>,
     pub model: Bgem3Model,
 }

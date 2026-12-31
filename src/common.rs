@@ -996,34 +996,46 @@ pub(crate) fn pad_to_batch(
 
 /// How many batches are sorted by length at a time, to bound the encodings held in memory.
 #[cfg(feature = "onnx")]
-pub(crate) const SORT_WINDOW_BATCHES: usize = 8;
+const SORT_WINDOW_BATCHES: usize = 8;
 
-/// Tokenizes `inputs` into padded batches of at most `batch_size`, each with the positions in
-/// `inputs` of its rows. With right padding, texts of similar token length share a batch, so one
-/// long text doesn't pad the short ones. Left padding moves the first token, which CLS pooling
-/// reads, and without padding only texts of one length can share a batch, so both keep the order.
+/// Runs `len` texts in padded batches of at most `batch_size`, passing `run` the positions of
+/// each batch's rows. `encode` tokenizes a range of the texts without padding. With right padding,
+/// texts of similar token length share a batch, so one long text doesn't pad the short ones. Left
+/// padding moves the first token, which CLS pooling reads, and without padding only texts of one
+/// length can share a batch, so both keep the order.
 #[cfg(feature = "onnx")]
-pub(crate) fn length_sorted_batches<'t>(
-    tokenizer: &'t Tokenizer,
-    inputs: impl Into<Inputs>,
+pub(crate) fn run_length_sorted(
+    tokenizer: &Tokenizer,
+    len: usize,
     batch_size: usize,
     fixed_length: Option<usize>,
-) -> Result<impl Iterator<Item = Result<(Vec<usize>, EncodedBatch)>> + 't> {
-    let mut encodings: Vec<_> = encode_unpadded(tokenizer, inputs)?
-        .into_iter()
-        .enumerate()
-        .collect();
+    mut encode: impl FnMut(std::ops::Range<usize>) -> Result<Vec<Encoding>>,
+    mut run: impl FnMut(&[usize], EncodedBatch) -> Result<()>,
+) -> Result<()> {
     let right_padded = tokenizer
         .get_padding()
         .is_some_and(|padding| padding.direction == PaddingDirection::Right);
-    if right_padded {
-        encodings.sort_by_key(|(_, encoding)| encoding.len());
+    let window = batch_size.saturating_mul(SORT_WINDOW_BATCHES);
+    for start in (0..len).step_by(window) {
+        let mut encodings: Vec<_> = encode(start..len.min(start + window))?
+            .into_iter()
+            .enumerate()
+            .map(|(row, encoding)| (start + row, encoding))
+            .collect();
+        // Longest first, so that a partial last batch holds the shortest texts.
+        if right_padded {
+            encodings.sort_by_key(|(_, encoding)| std::cmp::Reverse(encoding.len()));
+        }
+        let mut sorted = encodings.into_iter();
+        loop {
+            let (rows, batch): (Vec<usize>, Vec<_>) = sorted.by_ref().take(batch_size).unzip();
+            if rows.is_empty() {
+                break;
+            }
+            run(&rows, pad_to_batch(tokenizer, batch, fixed_length)?)?;
+        }
     }
-    let mut sorted = encodings.into_iter();
-    Ok(std::iter::from_fn(move || {
-        let (rows, batch): (Vec<usize>, Vec<_>) = sorted.by_ref().take(batch_size).unzip();
-        (!rows.is_empty()).then(|| Ok((rows, pad_to_batch(tokenizer, batch, fixed_length)?)))
-    }))
+    Ok(())
 }
 
 #[cfg(feature = "onnx")]
@@ -1142,6 +1154,16 @@ impl SessionPool {
 
     pub(crate) fn input_names(&self) -> &[String] {
         &self.input_names
+    }
+
+    /// The sequence length of a model whose `input_ids` take only one.
+    pub(crate) fn fixed_length(&self) -> Option<usize> {
+        self.get()
+            .inputs()
+            .iter()
+            .find(|input| input.name() == "input_ids")
+            .and_then(|input| input.dtype().tensor_shape()?.get(1).copied())
+            .and_then(|length| usize::try_from(length).ok())
     }
 
     /// Waits for an idle session.
@@ -1832,25 +1854,67 @@ pub(crate) mod tests {
         assert_eq!(ids("hello [mask]"), [2, 3]);
     }
 
-    /// Tokenizer files whose post-processor adds two special tokens to a text, three to a pair.
-    #[test]
-    fn length_sorted_batches_cover_every_text_once() {
+    /// Batches of `texts` from [`run_length_sorted`]: the rows of each, and its width.
+    fn sorted_batches(
+        texts: &[String],
+        batch_size: usize,
+        fixed_length: Option<usize>,
+    ) -> Vec<(Vec<usize>, usize)> {
         let tokenizer = load_tokenizer(bert_tokenizer_files(), 512).unwrap();
-        let texts = ["hello hello hello", "hello", "hello hello", "hello"];
-        let mut seen = Vec::new();
-        let mut widths = Vec::new();
-        for batch in length_sorted_batches(&tokenizer, texts.as_slice(), 2, None).unwrap() {
-            let (rows, batch) = batch.unwrap();
-            assert_eq!(batch.input_ids.nrows(), rows.len());
-            widths.push(batch.input_ids.ncols());
-            seen.extend(rows);
-        }
-        seen.sort();
-        assert_eq!(seen, [0, 1, 2, 3]);
-        // The two one-word texts share a batch: [CLS] hello [SEP].
-        assert_eq!(widths, [3, 5]);
+        let mut batches = Vec::new();
+        run_length_sorted(
+            &tokenizer,
+            texts.len(),
+            batch_size,
+            fixed_length,
+            |range| {
+                let inputs: Vec<&str> = texts[range].iter().map(String::as_str).collect();
+                encode_unpadded(&tokenizer, inputs)
+            },
+            |rows, batch| {
+                // Each row holds its own text: [CLS], one id per word, [SEP], then padding.
+                for (row, ids) in rows.iter().zip(batch.input_ids.rows()) {
+                    let words = texts[*row].split(' ').count();
+                    assert_eq!(ids.iter().filter(|&&id| id == 2).count(), words);
+                }
+                batches.push((rows.to_vec(), batch.input_ids.ncols()));
+                Ok(())
+            },
+        )
+        .unwrap();
+        batches
     }
 
+    #[test]
+    fn run_length_sorted_runs_every_text_once_in_its_own_row() {
+        // Three windows of 16 texts, the last one partial, of 1 to 5 words each.
+        let texts: Vec<String> = (0..37)
+            .map(|i| ["hello"; 5][..i % 5 + 1].join(" "))
+            .collect();
+        let batches = sorted_batches(&texts, 2, None);
+        let mut rows: Vec<usize> = batches.iter().flat_map(|(rows, _)| rows.clone()).collect();
+        rows.sort();
+        assert_eq!(rows, (0..37).collect::<Vec<_>>());
+    }
+
+    #[test]
+    fn run_length_sorted_leaves_the_shortest_texts_for_a_partial_batch() {
+        let texts: Vec<String> = ["a a a a", "a", "a a a a", "a a a a", "a a a a"]
+            .map(|text| text.replace('a', "hello"))
+            .to_vec();
+        let batches = sorted_batches(&texts, 4, None);
+        assert_eq!(batches, [(vec![0, 2, 3, 4], 6), (vec![1], 3)]);
+    }
+
+    #[test]
+    fn run_length_sorted_pads_to_a_fixed_length() {
+        let texts = ["hello".to_string(), "hello hello".to_string()];
+        for (_, width) in sorted_batches(&texts, 1, Some(8)) {
+            assert_eq!(width, 8);
+        }
+    }
+
+    /// Tokenizer files whose post-processor adds two special tokens to a text, three to a pair.
     pub(crate) fn bert_tokenizer_files() -> TokenizerFiles {
         let mut files = tokenizer_files(r#"{"model_max_length": 512, "pad_token": "[PAD]"}"#);
         let mut tokenizer: serde_json::Value =

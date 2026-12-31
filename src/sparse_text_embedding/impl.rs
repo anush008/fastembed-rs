@@ -6,8 +6,8 @@ use crate::common::{init_session_builder, load_tokenizer_hf_hub};
 use crate::models::sparse::IDF_FILE;
 use crate::{
     common::{
-        length_sorted_batches, load_tokenizer, token_counts, Error, Result, SessionPool,
-        SORT_WINDOW_BATCHES,
+        encode_unpadded, load_tokenizer, run_length_sorted, token_counts, Error, Result,
+        SessionPool,
     },
     models::sparse::{models_list, SparseModel},
     text_embedding::InitOptionsUserDefined,
@@ -135,10 +135,12 @@ impl SparseTextEmbedding {
             .filter(|(_, token)| token.special)
             .map(|(id, _)| id as usize)
             .collect();
+        let fixed_length = session.fixed_length();
         Self {
             tokenizer,
             session,
             need_token_type_ids,
+            fixed_length,
             model,
             special_token_ids,
             token_id_to_idf,
@@ -216,13 +218,17 @@ impl SparseTextEmbedding {
             ));
         }
 
-        let window = batch_size.saturating_mul(SORT_WINDOW_BATCHES);
         let mut output = vec![SparseEmbedding::default(); texts.len()];
-        for (window_index, window_texts) in texts.chunks(window).enumerate() {
-            let offset = window_index * window;
-            let inputs: Vec<&str> = window_texts.iter().map(|text| text.as_ref()).collect();
-            for batch in length_sorted_batches(&self.tokenizer, inputs, batch_size, None)? {
-                let (rows, mut encoded) = batch?;
+        run_length_sorted(
+            &self.tokenizer,
+            texts.len(),
+            batch_size,
+            self.fixed_length,
+            |range| {
+                let inputs: Vec<&str> = texts[range].iter().map(|text| text.as_ref()).collect();
+                encode_unpadded(&self.tokenizer, inputs)
+            },
+            |rows, mut encoded| {
                 let session_inputs = encoded.session_inputs(self.need_token_type_ids)?;
 
                 let mut session = self.session.get();
@@ -259,11 +265,12 @@ impl SparseTextEmbedding {
                         )?
                     }
                 };
-                for (row, embedding) in rows.into_iter().zip(embeddings) {
-                    output[offset + row] = embedding;
+                for (&row, embedding) in rows.iter().zip(embeddings) {
+                    output[row] = embedding;
                 }
-            }
-        }
+                Ok(())
+            },
+        )?;
 
         Ok(output)
     }
