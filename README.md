@@ -158,6 +158,13 @@ let mut model = TextEmbedding::try_new(TextInitOptions::new(EmbeddingModel::Nomi
     .with_output_dim(256)?;
 ```
 
+Many retrieval models expect a prompt before queries and documents, like `query: ` and `passage: ` for E5. `query_embed` and `passage_embed` add it for you:
+
+```rust
+let query = model.query_embed(["how much protein should a female eat"], None)?;
+let documents = model.passage_embed(documents, None)?;
+```
+
 ### Sparse Text Embeddings
 
 ```rust

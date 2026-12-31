@@ -95,6 +95,8 @@ impl TextEmbedding {
             TextEmbedding::get_quantization_mode(&model_name),
             model_info.output_key.clone(),
         );
+        model.query_prompt = model_info.query_prompt.clone();
+        model.passage_prompt = model_info.passage_prompt.clone();
         model.dim = Some(model_info.dim);
         model.matryoshka = matryoshka(&model_name);
         Ok(model)
@@ -158,6 +160,8 @@ impl TextEmbedding {
             pooling: post_process,
             quantization,
             output_key,
+            query_prompt: None,
+            passage_prompt: None,
             dim: None,
             matryoshka: None,
             output_dim: None,
@@ -388,7 +392,7 @@ impl TextEmbedding {
 
         let batches = texts
             .chunks(batch_size)
-            .map(|batch| self.run_batch(batch))
+            .map(|batch| self.run_batch(batch, None))
             .collect::<Result<Vec<_>>>()?;
 
         Ok(EmbeddingOutput::new(batches))
@@ -430,8 +434,22 @@ impl TextEmbedding {
         Ok(Some(batch_size))
     }
 
-    fn run_batch<S: AsRef<str> + Send + Sync>(&self, batch: &[S]) -> Result<SingleBatchOutput> {
-        let inputs: Vec<&str> = batch.iter().map(|text| text.as_ref()).collect();
+    fn run_batch<S: AsRef<str> + Send + Sync>(
+        &self,
+        batch: &[S],
+        prompt: Option<&str>,
+    ) -> Result<SingleBatchOutput> {
+        let prompted: Vec<String>;
+        let inputs: Vec<&str> = match prompt {
+            Some(prompt) => {
+                prompted = batch
+                    .iter()
+                    .map(|text| format!("{prompt}{}", text.as_ref()))
+                    .collect();
+                prompted.iter().map(String::as_str).collect()
+            }
+            None => batch.iter().map(|text| text.as_ref()).collect(),
+        };
         self.run_encoded(encode_batch(&self.tokenizer, inputs)?)
     }
 
@@ -471,7 +489,33 @@ impl TextEmbedding {
         texts: impl AsRef<[S]>,
         batch_size: Option<usize>,
     ) -> Result<Vec<Embedding>> {
-        let texts = texts.as_ref();
+        self.embed_with_prompt(None, texts.as_ref(), batch_size)
+    }
+
+    /// Like [`TextEmbedding::embed`], with [`ModelInfo::query_prompt`] put before each text.
+    pub fn query_embed<S: AsRef<str> + Send + Sync>(
+        &self,
+        texts: impl AsRef<[S]>,
+        batch_size: Option<usize>,
+    ) -> Result<Vec<Embedding>> {
+        self.embed_with_prompt(self.query_prompt.as_deref(), texts.as_ref(), batch_size)
+    }
+
+    /// Like [`TextEmbedding::embed`], with [`ModelInfo::passage_prompt`] put before each text.
+    pub fn passage_embed<S: AsRef<str> + Send + Sync>(
+        &self,
+        texts: impl AsRef<[S]>,
+        batch_size: Option<usize>,
+    ) -> Result<Vec<Embedding>> {
+        self.embed_with_prompt(self.passage_prompt.as_deref(), texts.as_ref(), batch_size)
+    }
+
+    fn embed_with_prompt<S: AsRef<str> + Send + Sync>(
+        &self,
+        prompt: Option<&str>,
+        texts: &[S],
+        batch_size: Option<usize>,
+    ) -> Result<Vec<Embedding>> {
         let Some(batch_size) = self.batch_size_for(texts.len(), batch_size)? else {
             return Ok(Vec::new());
         };
@@ -493,7 +537,17 @@ impl TextEmbedding {
         let mut pooling_error = None;
         for (window_index, window_texts) in texts.chunks(window).enumerate() {
             let offset = window_index * window;
-            let inputs: Vec<&str> = window_texts.iter().map(|text| text.as_ref()).collect();
+            let prompted: Vec<String>;
+            let inputs: Vec<&str> = match prompt {
+                Some(prompt) => {
+                    prompted = window_texts
+                        .iter()
+                        .map(|text| format!("{prompt}{}", text.as_ref()))
+                        .collect();
+                    prompted.iter().map(String::as_str).collect()
+                }
+                None => window_texts.iter().map(|text| text.as_ref()).collect(),
+            };
             let mut encodings: Vec<_> = encode_unpadded(&self.tokenizer, inputs)?
                 .into_iter()
                 .enumerate()
@@ -699,6 +753,32 @@ mod tests {
         assert!(model.tokenizer.get_padding().is_none());
         let texts = ["hello hello", "hello hello", "hello"];
         assert_eq!(model.embed(texts, Some(2)).unwrap().len(), 3);
+    }
+
+    #[test]
+    fn query_and_passage_embed_put_the_prompt_before_each_text() {
+        let mut model = token_ids_model(None, None);
+        let texts = ["hello", "hello hello"];
+        let plain = model.embed(texts, None).unwrap();
+        assert_eq!(model.query_embed(texts, None).unwrap(), plain);
+        assert_eq!(model.passage_embed(texts, None).unwrap(), plain);
+
+        model.query_prompt = Some("hello ".into());
+        model.passage_prompt = Some("hello hello ".into());
+        for batch_size in [None, Some(1)] {
+            assert_eq!(
+                model.query_embed(texts, batch_size).unwrap(),
+                model
+                    .embed(["hello hello", "hello hello hello"], batch_size)
+                    .unwrap()
+            );
+            assert_eq!(
+                model.passage_embed(texts, batch_size).unwrap(),
+                model
+                    .embed(["hello hello hello", "hello hello hello hello"], batch_size)
+                    .unwrap()
+            );
+        }
     }
 
     #[test]

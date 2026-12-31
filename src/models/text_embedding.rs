@@ -2,6 +2,9 @@ use std::{collections::HashMap, convert::TryFrom, fmt::Display, str::FromStr, sy
 
 use super::{model_info::ModelInfo, ModelTrait};
 
+const BGE_QUERY: &str = "Represent this sentence for searching relevant passages: ";
+const BGE_ZH_QUERY: &str = "为这个句子生成表示以用于检索相关文章：";
+
 /// Lazy static list of all available models.
 static MODEL_MAP: OnceLock<HashMap<EmbeddingModel, ModelInfo<EmbeddingModel>>> = OnceLock::new();
 
@@ -113,6 +116,8 @@ pub fn models_list() -> Vec<ModelInfo<EmbeddingModel>> {
             model_file: String::from("model.onnx"),
             additional_files: Vec::new(),
             output_key: None,
+            query_prompt: None,
+            passage_prompt: None,
         },
         ModelInfo {
             model: EmbeddingModel::AllMiniLML6V2Q,
@@ -122,6 +127,8 @@ pub fn models_list() -> Vec<ModelInfo<EmbeddingModel>> {
             model_file: String::from("onnx/model_quantized.onnx"),
             additional_files: Vec::new(),
             output_key: None,
+            query_prompt: None,
+            passage_prompt: None,
         },
         ModelInfo {
             model: EmbeddingModel::AllMiniLML12V2,
@@ -131,6 +138,8 @@ pub fn models_list() -> Vec<ModelInfo<EmbeddingModel>> {
             model_file: String::from("onnx/model.onnx"),
             additional_files: Vec::new(),
             output_key: None,
+            query_prompt: None,
+            passage_prompt: None,
         },
         ModelInfo {
             model: EmbeddingModel::AllMiniLML12V2Q,
@@ -140,6 +149,8 @@ pub fn models_list() -> Vec<ModelInfo<EmbeddingModel>> {
             model_file: String::from("onnx/model_quantized.onnx"),
             additional_files: Vec::new(),
             output_key: None,
+            query_prompt: None,
+            passage_prompt: None,
         },
         ModelInfo {
             model: EmbeddingModel::AllMpnetBaseV2,
@@ -149,6 +160,8 @@ pub fn models_list() -> Vec<ModelInfo<EmbeddingModel>> {
             model_file: String::from("onnx/model.onnx"),
             additional_files: Vec::new(),
             output_key: None,
+            query_prompt: None,
+            passage_prompt: None,
         },
         ModelInfo {
             model: EmbeddingModel::BGEBaseENV15,
@@ -158,6 +171,8 @@ pub fn models_list() -> Vec<ModelInfo<EmbeddingModel>> {
             model_file: String::from("onnx/model.onnx"),
             additional_files: Vec::new(),
             output_key: None,
+            query_prompt: Some(String::from(BGE_QUERY)),
+            passage_prompt: None,
         },
         ModelInfo {
             model: EmbeddingModel::BGEBaseENV15Q,
@@ -167,6 +182,8 @@ pub fn models_list() -> Vec<ModelInfo<EmbeddingModel>> {
             model_file: String::from("model_optimized.onnx"),
             additional_files: Vec::new(),
             output_key: None,
+            query_prompt: Some(String::from(BGE_QUERY)),
+            passage_prompt: None,
         },
         ModelInfo {
             model: EmbeddingModel::BGELargeENV15,
@@ -176,6 +193,8 @@ pub fn models_list() -> Vec<ModelInfo<EmbeddingModel>> {
             model_file: String::from("onnx/model.onnx"),
             additional_files: Vec::new(),
             output_key: None,
+            query_prompt: Some(String::from(BGE_QUERY)),
+            passage_prompt: None,
         },
         ModelInfo {
             model: EmbeddingModel::BGELargeENV15Q,
@@ -185,6 +204,8 @@ pub fn models_list() -> Vec<ModelInfo<EmbeddingModel>> {
             model_file: String::from("model_optimized.onnx"),
             additional_files: Vec::new(),
             output_key: None,
+            query_prompt: Some(String::from(BGE_QUERY)),
+            passage_prompt: None,
         },
         ModelInfo {
             model: EmbeddingModel::BGESmallENV15,
@@ -194,6 +215,8 @@ pub fn models_list() -> Vec<ModelInfo<EmbeddingModel>> {
             model_file: String::from("onnx/model.onnx"),
             additional_files: Vec::new(),
             output_key: None,
+            query_prompt: Some(String::from(BGE_QUERY)),
+            passage_prompt: None,
         },
         ModelInfo {
             model: EmbeddingModel::BGESmallENV15Q,
@@ -205,6 +228,8 @@ pub fn models_list() -> Vec<ModelInfo<EmbeddingModel>> {
             model_file: String::from("model_optimized.onnx"),
             additional_files: Vec::new(),
             output_key: None,
+            query_prompt: Some(String::from(BGE_QUERY)),
+            passage_prompt: None,
         },
         ModelInfo {
             model: EmbeddingModel::NomicEmbedTextV1,
@@ -214,6 +239,8 @@ pub fn models_list() -> Vec<ModelInfo<EmbeddingModel>> {
             model_file: String::from("onnx/model.onnx"),
             additional_files: Vec::new(),
             output_key: None,
+            query_prompt: Some(String::from("search_query: ")),
+            passage_prompt: Some(String::from("search_document: ")),
         },
         ModelInfo {
             model: EmbeddingModel::NomicEmbedTextV15,
@@ -223,6 +250,8 @@ pub fn models_list() -> Vec<ModelInfo<EmbeddingModel>> {
             model_file: String::from("onnx/model.onnx"),
             additional_files: Vec::new(),
             output_key: None,
+            query_prompt: Some(String::from("search_query: ")),
+            passage_prompt: Some(String::from("search_document: ")),
         },
         ModelInfo {
             model: EmbeddingModel::NomicEmbedTextV15Q,
@@ -234,6 +263,8 @@ pub fn models_list() -> Vec<ModelInfo<EmbeddingModel>> {
             model_file: String::from("onnx/model_quantized.onnx"),
             additional_files: Vec::new(),
             output_key: None,
+            query_prompt: Some(String::from("search_query: ")),
+            passage_prompt: Some(String::from("search_document: ")),
         },
         ModelInfo {
             model: EmbeddingModel::ParaphraseMLMiniLML12V2Q,
@@ -243,6 +274,8 @@ pub fn models_list() -> Vec<ModelInfo<EmbeddingModel>> {
             model_file: String::from("model_optimized.onnx"),
             additional_files: Vec::new(),
             output_key: None,
+            query_prompt: None,
+            passage_prompt: None,
         },
         ModelInfo {
             model: EmbeddingModel::ParaphraseMLMiniLML12V2,
@@ -252,6 +285,8 @@ pub fn models_list() -> Vec<ModelInfo<EmbeddingModel>> {
             model_file: String::from("onnx/model.onnx"),
             additional_files: Vec::new(),
             output_key: None,
+            query_prompt: None,
+            passage_prompt: None,
         },
         ModelInfo {
             model: EmbeddingModel::ParaphraseMLMpnetBaseV2,
@@ -263,6 +298,8 @@ pub fn models_list() -> Vec<ModelInfo<EmbeddingModel>> {
             model_file: String::from("onnx/model.onnx"),
             additional_files: Vec::new(),
             output_key: None,
+            query_prompt: None,
+            passage_prompt: None,
         },
         ModelInfo {
             model: EmbeddingModel::BGESmallZHV15,
@@ -272,6 +309,8 @@ pub fn models_list() -> Vec<ModelInfo<EmbeddingModel>> {
             model_file: String::from("onnx/model.onnx"),
             additional_files: Vec::new(),
             output_key: None,
+            query_prompt: Some(String::from(BGE_ZH_QUERY)),
+            passage_prompt: None,
         },
         ModelInfo {
             model: EmbeddingModel::BGELargeZHV15,
@@ -281,6 +320,8 @@ pub fn models_list() -> Vec<ModelInfo<EmbeddingModel>> {
             model_file: String::from("onnx/model.onnx"),
             additional_files: Vec::new(),
             output_key: None,
+            query_prompt: Some(String::from(BGE_ZH_QUERY)),
+            passage_prompt: None,
         },
         ModelInfo {
             model: EmbeddingModel::BGEM3,
@@ -295,6 +336,8 @@ pub fn models_list() -> Vec<ModelInfo<EmbeddingModel>> {
                 "onnx/Constant_7_attr__value".to_string(),
             ],
             output_key: None,
+            query_prompt: None,
+            passage_prompt: None,
         },
         ModelInfo {
             model: EmbeddingModel::ModernBertEmbedLarge,
@@ -304,6 +347,8 @@ pub fn models_list() -> Vec<ModelInfo<EmbeddingModel>> {
             model_file: String::from("onnx/model.onnx"),
             additional_files: Vec::new(),
             output_key: None,
+            query_prompt: Some(String::from("search_query: ")),
+            passage_prompt: Some(String::from("search_document: ")),
         },
         ModelInfo {
             model: EmbeddingModel::MultilingualE5Small,
@@ -313,6 +358,8 @@ pub fn models_list() -> Vec<ModelInfo<EmbeddingModel>> {
             model_file: String::from("onnx/model.onnx"),
             additional_files: Vec::new(),
             output_key: None,
+            query_prompt: Some(String::from("query: ")),
+            passage_prompt: Some(String::from("passage: ")),
         },
         ModelInfo {
             model: EmbeddingModel::MultilingualE5Base,
@@ -322,6 +369,8 @@ pub fn models_list() -> Vec<ModelInfo<EmbeddingModel>> {
             model_file: String::from("onnx/model.onnx"),
             additional_files: Vec::new(),
             output_key: None,
+            query_prompt: Some(String::from("query: ")),
+            passage_prompt: Some(String::from("passage: ")),
         },
         ModelInfo {
             model: EmbeddingModel::MultilingualE5Large,
@@ -331,6 +380,8 @@ pub fn models_list() -> Vec<ModelInfo<EmbeddingModel>> {
             model_file: String::from("model.onnx"),
             additional_files: vec!["model.onnx_data".to_string()],
             output_key: None,
+            query_prompt: Some(String::from("query: ")),
+            passage_prompt: Some(String::from("passage: ")),
         },
         ModelInfo {
             model: EmbeddingModel::MxbaiEmbedLargeV1,
@@ -340,6 +391,8 @@ pub fn models_list() -> Vec<ModelInfo<EmbeddingModel>> {
             model_file: String::from("onnx/model.onnx"),
             additional_files: Vec::new(),
             output_key: None,
+            query_prompt: Some(String::from(BGE_QUERY)),
+            passage_prompt: None,
         },
         ModelInfo {
             model: EmbeddingModel::MxbaiEmbedLargeV1Q,
@@ -349,6 +402,8 @@ pub fn models_list() -> Vec<ModelInfo<EmbeddingModel>> {
             model_file: String::from("onnx/model_quantized.onnx"),
             additional_files: Vec::new(),
             output_key: None,
+            query_prompt: Some(String::from(BGE_QUERY)),
+            passage_prompt: None,
         },
         ModelInfo {
             model: EmbeddingModel::GTEBaseENV15,
@@ -358,6 +413,8 @@ pub fn models_list() -> Vec<ModelInfo<EmbeddingModel>> {
             model_file: String::from("onnx/model.onnx"),
             additional_files: Vec::new(),
             output_key: None,
+            query_prompt: None,
+            passage_prompt: None,
         },
         ModelInfo {
             model: EmbeddingModel::GTEBaseENV15Q,
@@ -367,6 +424,8 @@ pub fn models_list() -> Vec<ModelInfo<EmbeddingModel>> {
             model_file: String::from("onnx/model_quantized.onnx"),
             additional_files: Vec::new(),
             output_key: None,
+            query_prompt: None,
+            passage_prompt: None,
         },
         ModelInfo {
             model: EmbeddingModel::GTELargeENV15,
@@ -376,6 +435,8 @@ pub fn models_list() -> Vec<ModelInfo<EmbeddingModel>> {
             model_file: String::from("onnx/model.onnx"),
             additional_files: Vec::new(),
             output_key: None,
+            query_prompt: None,
+            passage_prompt: None,
         },
         ModelInfo {
             model: EmbeddingModel::GTELargeENV15Q,
@@ -385,6 +446,8 @@ pub fn models_list() -> Vec<ModelInfo<EmbeddingModel>> {
             model_file: String::from("onnx/model_quantized.onnx"),
             additional_files: Vec::new(),
             output_key: None,
+            query_prompt: None,
+            passage_prompt: None,
         },
         ModelInfo {
             model: EmbeddingModel::ClipVitB32,
@@ -394,6 +457,8 @@ pub fn models_list() -> Vec<ModelInfo<EmbeddingModel>> {
             model_file: String::from("model.onnx"),
             additional_files: Vec::new(),
             output_key: None,
+            query_prompt: None,
+            passage_prompt: None,
         },
         ModelInfo {
             model: EmbeddingModel::JinaEmbeddingsV2BaseCode,
@@ -403,6 +468,8 @@ pub fn models_list() -> Vec<ModelInfo<EmbeddingModel>> {
             model_file: String::from("onnx/model.onnx"),
             additional_files: Vec::new(),
             output_key: None,
+            query_prompt: None,
+            passage_prompt: None,
         },
         ModelInfo {
             model: EmbeddingModel::JinaEmbeddingsV2BaseEN,
@@ -412,6 +479,8 @@ pub fn models_list() -> Vec<ModelInfo<EmbeddingModel>> {
             model_file: String::from("model.onnx"),
             additional_files: Vec::new(),
             output_key: None,
+            query_prompt: None,
+            passage_prompt: None,
         },
         ModelInfo {
             model: EmbeddingModel::EmbeddingGemma300M,
@@ -421,6 +490,8 @@ pub fn models_list() -> Vec<ModelInfo<EmbeddingModel>> {
             model_file: String::from("onnx/model.onnx"),
             additional_files: vec!["onnx/model.onnx_data".to_string()],
             output_key: Some(crate::OutputKey::ByName("sentence_embedding")),
+            query_prompt: Some(String::from("task: search result | query: ")),
+            passage_prompt: Some(String::from("title: none | text: ")),
         },
         ModelInfo {
             model: EmbeddingModel::EmbeddingGemma300MQ4,
@@ -432,6 +503,8 @@ pub fn models_list() -> Vec<ModelInfo<EmbeddingModel>> {
             model_file: String::from("onnx/model_q4.onnx"),
             additional_files: vec!["onnx/model_q4.onnx_data".to_string()],
             output_key: Some(crate::OutputKey::ByName("sentence_embedding")),
+            query_prompt: Some(String::from("task: search result | query: ")),
+            passage_prompt: Some(String::from("title: none | text: ")),
         },
         ModelInfo {
             model: EmbeddingModel::EmbeddingGemma300MQ,
@@ -441,6 +514,8 @@ pub fn models_list() -> Vec<ModelInfo<EmbeddingModel>> {
             model_file: String::from("onnx/model_quantized.onnx"),
             additional_files: vec!["onnx/model_quantized.onnx_data".to_string()],
             output_key: Some(crate::OutputKey::ByName("sentence_embedding")),
+            query_prompt: Some(String::from("task: search result | query: ")),
+            passage_prompt: Some(String::from("title: none | text: ")),
         },
         ModelInfo {
             model: EmbeddingModel::SnowflakeArcticEmbedXS,
@@ -450,6 +525,8 @@ pub fn models_list() -> Vec<ModelInfo<EmbeddingModel>> {
             model_file: String::from("onnx/model.onnx"),
             additional_files: Vec::new(),
             output_key: None,
+            query_prompt: Some(String::from(BGE_QUERY)),
+            passage_prompt: None,
         },
         ModelInfo {
             model: EmbeddingModel::SnowflakeArcticEmbedXSQ,
@@ -459,6 +536,8 @@ pub fn models_list() -> Vec<ModelInfo<EmbeddingModel>> {
             model_file: String::from("onnx/model_quantized.onnx"),
             additional_files: Vec::new(),
             output_key: None,
+            query_prompt: Some(String::from(BGE_QUERY)),
+            passage_prompt: None,
         },
         ModelInfo {
             model: EmbeddingModel::SnowflakeArcticEmbedS,
@@ -468,6 +547,8 @@ pub fn models_list() -> Vec<ModelInfo<EmbeddingModel>> {
             model_file: String::from("onnx/model.onnx"),
             additional_files: Vec::new(),
             output_key: None,
+            query_prompt: Some(String::from(BGE_QUERY)),
+            passage_prompt: None,
         },
         ModelInfo {
             model: EmbeddingModel::SnowflakeArcticEmbedSQ,
@@ -477,6 +558,8 @@ pub fn models_list() -> Vec<ModelInfo<EmbeddingModel>> {
             model_file: String::from("onnx/model_quantized.onnx"),
             additional_files: Vec::new(),
             output_key: None,
+            query_prompt: Some(String::from(BGE_QUERY)),
+            passage_prompt: None,
         },
         ModelInfo {
             model: EmbeddingModel::SnowflakeArcticEmbedM,
@@ -486,6 +569,8 @@ pub fn models_list() -> Vec<ModelInfo<EmbeddingModel>> {
             model_file: String::from("onnx/model.onnx"),
             additional_files: Vec::new(),
             output_key: None,
+            query_prompt: Some(String::from(BGE_QUERY)),
+            passage_prompt: None,
         },
         ModelInfo {
             model: EmbeddingModel::SnowflakeArcticEmbedMQ,
@@ -495,6 +580,8 @@ pub fn models_list() -> Vec<ModelInfo<EmbeddingModel>> {
             model_file: String::from("onnx/model_quantized.onnx"),
             additional_files: Vec::new(),
             output_key: None,
+            query_prompt: Some(String::from(BGE_QUERY)),
+            passage_prompt: None,
         },
         ModelInfo {
             model: EmbeddingModel::SnowflakeArcticEmbedMLong,
@@ -504,6 +591,8 @@ pub fn models_list() -> Vec<ModelInfo<EmbeddingModel>> {
             model_file: String::from("onnx/model.onnx"),
             additional_files: Vec::new(),
             output_key: None,
+            query_prompt: Some(String::from(BGE_QUERY)),
+            passage_prompt: None,
         },
         ModelInfo {
             model: EmbeddingModel::SnowflakeArcticEmbedMLongQ,
@@ -515,6 +604,8 @@ pub fn models_list() -> Vec<ModelInfo<EmbeddingModel>> {
             model_file: String::from("onnx/model_quantized.onnx"),
             additional_files: Vec::new(),
             output_key: None,
+            query_prompt: Some(String::from(BGE_QUERY)),
+            passage_prompt: None,
         },
         ModelInfo {
             model: EmbeddingModel::SnowflakeArcticEmbedL,
@@ -524,6 +615,8 @@ pub fn models_list() -> Vec<ModelInfo<EmbeddingModel>> {
             model_file: String::from("onnx/model.onnx"),
             additional_files: Vec::new(),
             output_key: None,
+            query_prompt: Some(String::from(BGE_QUERY)),
+            passage_prompt: None,
         },
         ModelInfo {
             model: EmbeddingModel::SnowflakeArcticEmbedLQ,
@@ -533,6 +626,8 @@ pub fn models_list() -> Vec<ModelInfo<EmbeddingModel>> {
             model_file: String::from("onnx/model_quantized.onnx"),
             additional_files: Vec::new(),
             output_key: None,
+            query_prompt: Some(String::from(BGE_QUERY)),
+            passage_prompt: None,
         },
     ]
 }

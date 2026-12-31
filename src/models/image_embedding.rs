@@ -27,6 +27,8 @@ pub fn models_list() -> Vec<ModelInfo<ImageEmbeddingModel>> {
             model_file: String::from("model.onnx"),
             additional_files: Vec::new(),
             output_key: None,
+            query_prompt: None,
+            passage_prompt: None,
         },
         ModelInfo {
             model: ImageEmbeddingModel::Resnet50,
@@ -36,6 +38,8 @@ pub fn models_list() -> Vec<ModelInfo<ImageEmbeddingModel>> {
             model_file: String::from("model.onnx"),
             additional_files: Vec::new(),
             output_key: None,
+            query_prompt: None,
+            passage_prompt: None,
         },
         ModelInfo {
             model: ImageEmbeddingModel::UnicomVitB16,
@@ -45,6 +49,8 @@ pub fn models_list() -> Vec<ModelInfo<ImageEmbeddingModel>> {
             model_file: String::from("model.onnx"),
             additional_files: Vec::new(),
             output_key: None,
+            query_prompt: None,
+            passage_prompt: None,
         },
         ModelInfo {
             model: ImageEmbeddingModel::UnicomVitB32,
@@ -54,6 +60,8 @@ pub fn models_list() -> Vec<ModelInfo<ImageEmbeddingModel>> {
             model_file: String::from("model.onnx"),
             additional_files: Vec::new(),
             output_key: None,
+            query_prompt: None,
+            passage_prompt: None,
         },
         ModelInfo {
             model: ImageEmbeddingModel::NomicEmbedVisionV15,
@@ -63,6 +71,8 @@ pub fn models_list() -> Vec<ModelInfo<ImageEmbeddingModel>> {
             model_file: String::from("onnx/model.onnx"),
             additional_files: Vec::new(),
             output_key: None,
+            query_prompt: None,
+            passage_prompt: None,
         },
     ];
 
