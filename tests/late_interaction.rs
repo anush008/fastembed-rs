@@ -105,3 +105,36 @@ fn late_interaction_queries_of_any_length_batch_like_single_ones() {
     assert_eq!(together[0].len(), 32);
     assert!(together[1].len() > 32);
 }
+
+#[test]
+fn colbert_v2_embeddings_match_python() {
+    let model = LateInteractionTextEmbedding::try_new(LateInteractionInitOptions::new(
+        LateInteractionModel::ColbertV2,
+    ))
+    .unwrap();
+
+    // Expected values from Python fastembed 0.10.1:
+    // LateInteractionTextEmbedding("colbert-ir/colbertv2.0")
+    let documents = model
+        .embed(["Qdrant is a vector database, written in Rust!"], None)
+        .unwrap();
+    assert_eq!(documents[0].len(), 13);
+    assert_eq!(documents[0][0].len(), 128);
+    assert_close(
+        &documents[0][0],
+        &[0.07158027, 0.02140193, 0.03818231, 0.03244381, 0.06726975],
+    );
+    assert_close(
+        &documents[0][12],
+        &[0.04082254, -0.02019321, 0.01280638, 0.01505807, 0.08552346],
+    );
+
+    let queries = model
+        .query_embed(["which database is written in rust?"], None)
+        .unwrap();
+    assert_eq!(queries[0].len(), 32);
+    assert_close(
+        &queries[0][0],
+        &[0.1278623, 0.04256866, 0.15813777, -0.05917064, 0.08380291],
+    );
+}

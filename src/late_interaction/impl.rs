@@ -87,12 +87,10 @@ impl LateInteractionTextEmbedding {
         })
     }
 
-    /// The supported models.
     pub fn list_supported_models() -> Vec<ModelInfo<LateInteractionModel>> {
         models_list()
     }
 
-    /// The [`ModelInfo`] of `model`.
     pub fn get_model_info(model: &LateInteractionModel) -> ModelInfo<LateInteractionModel> {
         models_list()
             .into_iter()
@@ -100,7 +98,6 @@ impl LateInteractionTextEmbedding {
             .expect("Model not found in supported models list. This is a bug - please report it.")
     }
 
-    /// The model this instance runs.
     pub fn model(&self) -> &LateInteractionModel {
         &self.model
     }
