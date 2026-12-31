@@ -284,16 +284,20 @@ impl StaticEmbedding {
                 .and_then(|token| tokenizer.token_to_id(&token)),
         };
 
-        // Ids past the table, which the tokenizer's added tokens may have, are refused here
-        // rather than at embed time.
+        // Ids past the table, which the tokenizer's added tokens or a vocabulary with gaps may
+        // have, are refused here rather than at embed time.
         let ids = mapping.as_ref().map_or(rows, Vec::len);
-        if weights.as_ref().is_some_and(|w| w.len() < ids) || tokenizer.get_vocab_size(true) > ids {
+        let ids = weights
+            .as_ref()
+            .map_or(ids, |weights| ids.min(weights.len()));
+        if let Some(id) = tokenizer
+            .get_vocab(true)
+            .map(|(_, id)| id as usize)
+            .find(|&id| id >= ids)
+        {
             return Err(invalid(
                 "model.safetensors",
-                &format!(
-                    "it has {ids} token vectors or weights for a vocabulary of {}",
-                    tokenizer.get_vocab_size(true)
-                ),
+                &format!("the tokenizer has id {id}, but there are vectors for {ids} ids"),
             ));
         }
 
@@ -456,6 +460,10 @@ mod tests {
             ("mapping", "I64", vec![3], mapping),
         ]);
         assert!(StaticEmbedding::from_bytes(&file, TOKENIZER.as_bytes()).is_err());
+
+        let gap = TOKENIZER.replace(r#""b": 2"#, r#""b": 99"#);
+        let file = safetensors(&[("embeddings", "F32", vec![3, 2], f32s(&[0.0; 6]))]);
+        assert!(StaticEmbedding::from_bytes(&file, gap.as_bytes()).is_err());
     }
 
     #[test]
