@@ -56,7 +56,7 @@ use tokenizers::PaddingParams;
     feature = "embeddinggemma-2"
 ))]
 use tokenizers::{EncodeOptions, Tokenizer, TruncationParams};
-#[cfg(feature = "qwen3-text")]
+#[cfg(any(feature = "onnx", feature = "qwen3-text"))]
 use tokenizers::{PaddingDirection, PaddingStrategy, Token};
 
 const DEFAULT_CACHE_DIR: &str = ".fastembed_cache";
@@ -390,7 +390,7 @@ pub(crate) fn encode_options(
 
 /// The attention mask of an encoding. tokenizers returns none for an encoding it did not pad, and
 /// then every token is attended to.
-#[cfg(any(feature = "qwen3-text", feature = "nomic-v2-moe"))]
+#[cfg(any(feature = "onnx", feature = "qwen3-text", feature = "nomic-v2-moe"))]
 pub(crate) fn attention_mask_of(encoding: &Encoding) -> std::borrow::Cow<'_, [u8]> {
     match encoding.attention_mask() {
         Some(mask) => std::borrow::Cow::Borrowed(mask),
@@ -466,7 +466,7 @@ fn truncation_json(truncation: &TruncationParams) -> serde_json::Value {
 
 /// Pads `encodings` to one length, as `tokenizers` pads a batch: to the longest encoding, or to
 /// the fixed length of the strategy, and then up to a multiple of `pad_to_multiple_of`.
-#[cfg(feature = "qwen3-text")]
+#[cfg(any(feature = "onnx", feature = "qwen3-text"))]
 pub(crate) fn pad_batch(encodings: &mut [Encoding], padding: &PaddingParams) {
     let longest = encodings.iter().map(Encoding::len).max().unwrap_or(0);
     let mut target = match padding.strategy {
@@ -956,6 +956,41 @@ pub(crate) fn encode_batch(
         .encode(inputs, &EncodeOptions::default())
         .wait()
         .map_err(|e| Error::Tokenization(format!("Failed to encode the batch: {e}")))?;
+    encodings_to_batch(&encodings)
+}
+
+/// Tokenize a batch without padding, each text truncated as the tokenizer is set to.
+#[cfg(feature = "onnx")]
+pub(crate) fn encode_unpadded(
+    tokenizer: &Tokenizer,
+    inputs: impl Into<Inputs>,
+) -> Result<Vec<Encoding>> {
+    let options = encode_options(
+        tokenizers::Override::Off,
+        tokenizers::Override::InheritConfig,
+    );
+    tokenizer
+        .encode(inputs, &options)
+        .wait()
+        .map_err(|e| Error::Tokenization(format!("Failed to encode the batch: {e}")))
+}
+
+/// Pads encodings from [`encode_unpadded`] with the tokenizer's padding, as [`encode_batch`]
+/// would have padded them together, into `[batch, sequence]` tensors. `fixed_length` pads to the
+/// sequence length of a model that takes only one.
+#[cfg(feature = "onnx")]
+pub(crate) fn pad_to_batch(
+    tokenizer: &Tokenizer,
+    mut encodings: Vec<Encoding>,
+    fixed_length: Option<usize>,
+) -> Result<EncodedBatch> {
+    if let Some(padding) = tokenizer.get_padding() {
+        let mut padding = padding.clone();
+        if let Some(length) = fixed_length {
+            padding.strategy = PaddingStrategy::Fixed(length);
+        }
+        pad_batch(&mut encodings, &padding);
+    }
     encodings_to_batch(&encodings)
 }
 
@@ -1817,6 +1852,25 @@ pub(crate) mod tests {
         assert_eq!(batch.input_ids[[0, 1]], 0);
         assert_eq!(batch.input_ids.row(1).to_vec(), vec![2, 2]);
         assert!(encode_batch(&tokenizer, Vec::<&str>::new()).is_err());
+    }
+
+    #[test]
+    fn pad_to_batch_matches_encode_batch() {
+        let mut files = tokenizer_files(r#"{"model_max_length": 3, "pad_token": "[PAD]"}"#);
+        files.config_file = b"{}".to_vec();
+        let tokenizer = load_tokenizer(files, 3).unwrap();
+        assert_eq!(tokenizer.get_padding().unwrap().pad_id, 1);
+        let texts = vec!["hello", "hello hello hello hello", "hello hello"];
+        let batched = encode_batch(&tokenizer, texts.clone()).unwrap();
+        let padded = pad_to_batch(
+            &tokenizer,
+            encode_unpadded(&tokenizer, texts).unwrap(),
+            None,
+        )
+        .unwrap();
+        assert_eq!(padded.input_ids, batched.input_ids);
+        assert_eq!(padded.attention_mask, batched.attention_mask);
+        assert_eq!(padded.token_type_ids, batched.token_type_ids);
     }
 
     #[test]

@@ -5,7 +5,10 @@ use crate::common::HubRepo;
 #[cfg(feature = "hf-hub")]
 use crate::common::{init_session_builder, load_tokenizer_hf_hub};
 use crate::{
-    common::{encode_batch, load_tokenizer, token_counts, Error, Result, SessionPool},
+    common::{
+        encode_batch, encode_unpadded, load_tokenizer, pad_to_batch, token_counts, EncodedBatch,
+        Error, Result, SessionPool,
+    },
     models::{text_embedding::models_list, ModelTrait},
     pooling::Pooling,
     Embedding, EmbeddingModel, EmbeddingOutput, ModelInfo, OutputKey, QuantizationMode,
@@ -13,13 +16,16 @@ use crate::{
 };
 #[cfg(feature = "hf-hub")]
 use std::path::PathBuf;
-use tokenizers::Tokenizer;
+use tokenizers::{PaddingDirection, Tokenizer};
 
 #[cfg(feature = "hf-hub")]
 use super::TextInitOptions;
 use super::{
     output, InitOptionsUserDefined, TextEmbedding, UserDefinedEmbeddingModel, DEFAULT_BATCH_SIZE,
 };
+
+/// How many batches `embed` sorts by length at a time, to bound the encodings held in memory.
+const SORT_WINDOW_BATCHES: usize = 8;
 
 impl TextEmbedding {
     /// Try to create a new TextEmbedding instance
@@ -138,11 +144,19 @@ impl TextEmbedding {
             .input_names()
             .iter()
             .any(|name| name == "token_type_ids");
+        let fixed_length = session
+            .get()
+            .inputs()
+            .iter()
+            .find(|input| input.name() == "input_ids")
+            .and_then(|input| input.dtype().tensor_shape()?.get(1).copied())
+            .and_then(|length| usize::try_from(length).ok());
 
         Self {
             tokenizer,
             session,
             need_token_type_ids,
+            fixed_length,
             pooling: post_process,
             quantization,
             output_key,
@@ -436,7 +450,10 @@ impl TextEmbedding {
             }
             None => batch.iter().map(|text| text.as_ref()).collect(),
         };
-        let mut encoded = encode_batch(&self.tokenizer, inputs)?;
+        self.run_encoded(encode_batch(&self.tokenizer, inputs)?)
+    }
+
+    fn run_encoded(&self, mut encoded: EncodedBatch) -> Result<SingleBatchOutput> {
         let session_inputs = encoded.session_inputs(self.need_token_type_ids)?;
 
         let outputs_map = self
@@ -513,25 +530,62 @@ impl TextEmbedding {
             output_dim,
         );
 
-        // Each batch is pooled before the next one runs, so one batch of model output is held
-        // at a time.
-        let mut embeddings = Vec::with_capacity(texts.len());
-        for (index, batch) in texts.chunks(batch_size).enumerate() {
-            let output = self.run_batch(batch, prompt)?;
-            match transformer(std::slice::from_ref(&output)) {
-                Ok(vectors) => embeddings.extend(vectors),
-                Err(error) => {
-                    // An error in running a later batch comes first, as it does when every
-                    // batch runs before the first one is pooled.
-                    drop(output);
-                    for later in texts.chunks(batch_size).skip(index + 1) {
-                        self.run_batch(later, prompt)?;
+        // Batches are padded to their longest text, so texts of similar length go together.
+        let window = batch_size.saturating_mul(SORT_WINDOW_BATCHES);
+        let mut embeddings = vec![Embedding::new(); texts.len()];
+        // A session error in a later batch is returned before a pooling error.
+        let mut pooling_error = None;
+        for (window_index, window_texts) in texts.chunks(window).enumerate() {
+            let offset = window_index * window;
+            let prompted: Vec<String>;
+            let inputs: Vec<&str> = match prompt {
+                Some(prompt) => {
+                    prompted = window_texts
+                        .iter()
+                        .map(|text| format!("{prompt}{}", text.as_ref()))
+                        .collect();
+                    prompted.iter().map(String::as_str).collect()
+                }
+                None => window_texts.iter().map(|text| text.as_ref()).collect(),
+            };
+            let mut encodings: Vec<_> = encode_unpadded(&self.tokenizer, inputs)?
+                .into_iter()
+                .enumerate()
+                .collect();
+            // Left padding moves the first token, which CLS pooling reads, and without padding
+            // only texts of one length can share a batch, so both keep the given batches.
+            let right_padded = self
+                .tokenizer
+                .get_padding()
+                .is_some_and(|padding| padding.direction == PaddingDirection::Right);
+            if right_padded {
+                encodings.sort_by_key(|(_, encoding)| encoding.len());
+            }
+            let mut sorted = encodings.into_iter();
+            loop {
+                let (rows, batch): (Vec<usize>, Vec<_>) = sorted.by_ref().take(batch_size).unzip();
+                if rows.is_empty() {
+                    break;
+                }
+                let output =
+                    self.run_encoded(pad_to_batch(&self.tokenizer, batch, self.fixed_length)?)?;
+                if pooling_error.is_some() {
+                    continue;
+                }
+                match transformer(std::slice::from_ref(&output)) {
+                    Ok(vectors) => {
+                        for (row, vector) in rows.into_iter().zip(vectors) {
+                            embeddings[offset + row] = vector;
+                        }
                     }
-                    return Err(error);
+                    Err(error) => pooling_error = Some(error),
                 }
             }
         }
-        Ok(embeddings)
+        match pooling_error {
+            Some(error) => Err(error),
+            None => Ok(embeddings),
+        }
     }
 }
 
@@ -610,16 +664,10 @@ mod tests {
     }
 
     #[test]
-    fn embed_gives_the_vectors_of_transform_for_every_batch_size() {
+    fn embed_gives_the_vectors_of_transform_in_one_batch() {
         let model = token_ids_model(None, None);
-        let texts = [
-            "hello",
-            "hello hello hello",
-            "hello hello",
-            "hello",
-            "hello hello",
-        ];
-        for batch_size in [None, Some(1), Some(2), Some(3), Some(usize::MAX)] {
+        let texts = ["hello", "hello hello hello", "hello hello"];
+        for batch_size in [None, Some(usize::MAX)] {
             let embedded = model.embed(texts, batch_size).unwrap();
             let transformed = model
                 .transform(texts, batch_size)
@@ -631,7 +679,6 @@ mod tests {
                 ))
                 .unwrap();
             assert_eq!(embedded, transformed, "batch size {batch_size:?}");
-            assert_eq!(embedded.len(), texts.len());
         }
         // One text alone: its ids 0, 2 and 1, normalized.
         let alone = &model.embed(["hello"], None).unwrap()[0];
@@ -639,6 +686,28 @@ mod tests {
         for (value, id) in alone.iter().zip([0.0, 2.0, 1.0]) {
             assert!((value - id / norm).abs() < 1e-6, "{alone:?}");
         }
+    }
+
+    #[test]
+    fn embed_batches_texts_by_length_and_keeps_their_order() {
+        let model = token_ids_model(None, None);
+        let texts = ["hello", "hello hello hello", "hello hello"].repeat(34);
+        let alone: Vec<Embedding> = texts[..3]
+            .iter()
+            .map(|text| model.embed([text], None).unwrap().remove(0))
+            .collect();
+        // Padding shows up as trailing zeros.
+        let unpadded = |v: &Embedding| v[..=v.iter().rposition(|&x| x != 0.0).unwrap()].to_vec();
+        for batch_size in [None, Some(1), Some(2), Some(4)] {
+            let embedded = model.embed(&texts, batch_size).unwrap();
+            assert_eq!(embedded.len(), texts.len());
+            for (vector, alone) in embedded.iter().zip(alone.iter().cycle()) {
+                assert_eq!(&unpadded(vector), alone, "batch size {batch_size:?}");
+            }
+        }
+        // Two texts of each length in batches of two: nothing is padded.
+        let embedded = model.embed(&texts[..6], Some(2)).unwrap();
+        assert_eq!(embedded, [alone.clone(), alone].concat());
     }
 
     #[test]
@@ -676,6 +745,27 @@ mod tests {
 
         let model = token_ids_model(Some(3), None);
         assert_eq!(model.embed([fits, fits], Some(1)).unwrap().len(), 2);
+
+        // Texts shorter than a fixed-length model's input are padded to it.
+        let model = token_ids_model(Some(5), None);
+        let texts = [fits, too_long].repeat(2);
+        assert_eq!(model.embed(&texts, Some(2)).unwrap().len(), 4);
+
+        // Without padding, batches keep the given order.
+        let mut model = token_ids_model(None, None);
+        let file = crate::common::tests::bert_tokenizer_files().tokenizer_file;
+        model.tokenizer = tokenizers::from_bytes(&file).unwrap();
+        assert!(model.tokenizer.get_padding().is_none());
+        let texts = ["hello hello", "hello hello", "hello"];
+        assert_eq!(model.embed(texts, Some(2)).unwrap().len(), 3);
+
+        // With left padding too: no text gains padding in front of it.
+        let mut json: serde_json::Value = serde_json::from_slice(&file).unwrap();
+        json["padding"] = serde_json::json!({"strategy": "BatchLongest", "direction": "Left",
+            "pad_to_multiple_of": null, "pad_id": 0, "pad_type_id": 0, "pad_token": "[PAD]"});
+        model.tokenizer = tokenizers::from_bytes(serde_json::to_vec(&json).unwrap()).unwrap();
+        let embedded = model.embed(texts, Some(2)).unwrap();
+        assert_eq!(embedded[2], model.embed(["hello"], None).unwrap()[0]);
     }
 
     #[test]
