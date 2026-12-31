@@ -651,6 +651,8 @@ pub fn pull_from_hf(
         .with_endpoint(endpoint)
         .with_token(token)
         .with_progress(show_download_progress)
+        // A download cut off midway resumes where it stopped.
+        .with_retries(3)
         .build()
         .map_err(|e| Error::Other(format!("Failed to initialize HuggingFace API: {e}")))?;
 
@@ -691,14 +693,55 @@ impl HubRepo {
     ///
     /// hf-hub returns an error for a file that another thread or process has been downloading
     /// for five seconds. This waits while that download writes to disk, and through a minute
-    /// in which it writes nothing, and then finds the file in the cache.
+    /// in which it writes nothing, and then finds the file in the cache. A request that is
+    /// rate limited, fails on the server or loses its connection is tried again.
     pub fn get(&self, file: &str) -> std::result::Result<PathBuf, ApiError> {
-        wait_for_download(
-            || self.repo.get(file),
-            || self.cache.get(file),
-            || std::thread::sleep(std::time::Duration::from_secs(1)),
+        retry_transient(
+            || {
+                wait_for_download(
+                    || self.repo.get(file),
+                    || self.cache.get(file),
+                    || std::thread::sleep(std::time::Duration::from_secs(1)),
+                )
+            },
+            |seconds| std::thread::sleep(std::time::Duration::from_secs(seconds)),
         )
     }
+}
+
+/// `fetch`, tried up to three more times, after 1, 2 and 4 seconds, while it fails in a way
+/// that may pass: a status of 429 or 5xx, or a connection that fails or times out.
+#[cfg(all(
+    feature = "hf-hub",
+    any(
+        feature = "onnx",
+        feature = "qwen3-text",
+        feature = "nomic-v2-moe",
+        feature = "bert-text",
+        feature = "embeddinggemma-2"
+    )
+))]
+fn retry_transient<T>(
+    mut fetch: impl FnMut() -> std::result::Result<T, ApiError>,
+    mut pause: impl FnMut(u64),
+) -> std::result::Result<T, ApiError> {
+    let transient = |error: &ApiError| match error {
+        ApiError::RequestError(error) => matches!(
+            **error,
+            ureq::Error::StatusCode(429 | 500..=599)
+                | ureq::Error::Io(_)
+                | ureq::Error::Timeout(_)
+                | ureq::Error::ConnectionFailed
+        ),
+        _ => false,
+    };
+    for seconds in [1, 2, 4] {
+        match fetch() {
+            Err(error) if transient(&error) => pause(seconds),
+            result => return result,
+        }
+    }
+    fetch()
 }
 
 /// `fetch`, tried again when it fails on the lock of a download that writes to disk. `cached`
@@ -1571,6 +1614,51 @@ pub(crate) mod tests {
             [none, started, stalled, grew, finished, gone],
             [false, true, false, true, true, false]
         );
+    }
+
+    #[cfg(feature = "hf-hub")]
+    #[test]
+    fn a_download_is_tried_again_only_when_it_may_pass() {
+        let status = |code| ApiError::RequestError(Box::new(ureq::Error::StatusCode(code)));
+
+        // Rate limited twice, then downloaded.
+        let (mut tries, mut pauses) = (0, Vec::new());
+        let result = retry_transient(
+            || {
+                tries += 1;
+                match tries {
+                    1..=2 => Err(status(429)),
+                    _ => Ok("model.onnx"),
+                }
+            },
+            |seconds| pauses.push(seconds),
+        );
+        assert_eq!(result.unwrap(), "model.onnx");
+        assert_eq!(pauses, [1, 2]);
+
+        // A server that keeps failing: four tries, then its error.
+        let (mut tries, mut pauses) = (0, Vec::new());
+        let result = retry_transient::<()>(
+            || {
+                tries += 1;
+                Err(status(503))
+            },
+            |seconds| pauses.push(seconds),
+        );
+        assert!(matches!(result, Err(ApiError::RequestError(_))));
+        assert_eq!((tries, pauses), (4, vec![1, 2, 4]));
+
+        // A missing file does not appear on a second try.
+        let mut tries = 0;
+        let result = retry_transient::<()>(
+            || {
+                tries += 1;
+                Err(status(404))
+            },
+            |_| unreachable!(),
+        );
+        assert!(result.is_err());
+        assert_eq!(tries, 1);
     }
 
     #[cfg(feature = "hf-hub")]
