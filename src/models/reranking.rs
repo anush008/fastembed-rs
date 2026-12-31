@@ -66,19 +66,23 @@ impl Display for RerankerModel {
 }
 
 impl FromStr for RerankerModel {
-    type Err = String;
+    type Err = crate::Error;
 
     fn from_str(s: &str) -> Result<Self, Self::Err> {
         reranker_model_list()
             .into_iter()
             .find(|m| m.model_code.eq_ignore_ascii_case(s))
             .map(|m| m.model)
-            .ok_or_else(|| format!("Unknown reranker model: {s}"))
+            .ok_or_else(|| crate::Error::UnknownModel {
+                kind: "reranker model",
+                name: s.to_string(),
+                expected: format!("a model code such as {}", Self::default()),
+            })
     }
 }
 
 impl TryFrom<String> for RerankerModel {
-    type Error = String;
+    type Error = crate::Error;
 
     fn try_from(value: String) -> Result<Self, Self::Error> {
         value.parse()
