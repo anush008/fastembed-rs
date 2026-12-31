@@ -277,6 +277,8 @@ pub struct TextEmbedding {
     pub(crate) pooling: Option<Pooling>,
     pub(crate) session: SessionPool,
     pub(crate) need_token_type_ids: bool,
+    /// The sequence length of a model that takes only one.
+    pub(crate) fixed_length: Option<usize>,
     pub(crate) quantization: QuantizationMode,
     pub(crate) output_key: Option<OutputKey>,
     pub(crate) dim: Option<usize>,

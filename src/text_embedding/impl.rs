@@ -142,11 +142,19 @@ impl TextEmbedding {
             .input_names()
             .iter()
             .any(|name| name == "token_type_ids");
+        let fixed_length = session
+            .get()
+            .inputs()
+            .iter()
+            .find(|input| input.name() == "input_ids")
+            .and_then(|input| input.dtype().tensor_shape()?.get(1).copied())
+            .and_then(|length| usize::try_from(length).ok());
 
         Self {
             tokenizer,
             session,
             need_token_type_ids,
+            fixed_length,
             pooling: post_process,
             quantization,
             output_key,
@@ -479,15 +487,6 @@ impl TextEmbedding {
         );
 
         // Batches are padded to their longest text, so texts of similar length go together.
-        // A model with a fixed sequence length needs every batch padded to it.
-        let fixed_length = self
-            .session
-            .get()
-            .inputs()
-            .iter()
-            .find(|input| input.name() == "input_ids")
-            .and_then(|input| input.dtype().tensor_shape()?.get(1).copied())
-            .and_then(|length| usize::try_from(length).ok());
         let window = batch_size.saturating_mul(SORT_WINDOW_BATCHES);
         let mut embeddings = vec![Embedding::new(); texts.len()];
         // A session error in a later batch is returned before a pooling error.
@@ -510,7 +509,7 @@ impl TextEmbedding {
                     break;
                 }
                 let output =
-                    self.run_encoded(pad_to_batch(&self.tokenizer, batch, fixed_length)?)?;
+                    self.run_encoded(pad_to_batch(&self.tokenizer, batch, self.fixed_length)?)?;
                 if pooling_error.is_some() {
                     continue;
                 }
