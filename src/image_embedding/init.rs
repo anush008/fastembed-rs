@@ -6,9 +6,7 @@ use crate::{
 use image::DynamicImage;
 use ndarray::Array3;
 use ort::{
-    environment::Environment,
-    ep::ExecutionProviderDispatch,
-    session::{builder::AutoDevicePolicy, Session},
+    environment::Environment, ep::ExecutionProviderDispatch, session::builder::AutoDevicePolicy,
 };
 use std::sync::Arc;
 
@@ -18,7 +16,7 @@ pub type ImageInitOptions = InitOptions<ImageEmbeddingModel>;
 /// Options for initializing UserDefinedImageEmbeddingModel
 ///
 /// Model files are held by the UserDefinedImageEmbeddingModel struct
-#[derive(Clone, Default)]
+#[derive(Clone)]
 #[non_exhaustive]
 pub struct ImageInitOptionsUserDefined {
     pub environment: Option<Environment>,
@@ -39,6 +37,12 @@ pub struct ImageInitOptionsUserDefined {
     /// execution provider automatically. Execution providers passed through
     /// `execution_providers` take precedence over automatic selection.
     pub auto_device: Option<AutoDevicePolicy>,
+    /// Number of ONNX Runtime sessions the model keeps, 1 by default. Calls made from
+    /// different threads at once run on different sessions in parallel, and wait for a free
+    /// session when all are busy. Each session holds its own copy of the model weights, so
+    /// memory grows with this number. When `intra_threads` is `None`, the CPU cores are split
+    /// evenly between the sessions.
+    pub sessions: usize,
 }
 
 impl std::fmt::Debug for ImageInitOptionsUserDefined {
@@ -52,7 +56,21 @@ impl std::fmt::Debug for ImageInitOptionsUserDefined {
             .field("intra_threads", &self.intra_threads)
             .field("session_config", &self.session_config)
             .field("auto_device", &self.auto_device)
+            .field("sessions", &self.sessions)
             .finish()
+    }
+}
+
+impl Default for ImageInitOptionsUserDefined {
+    fn default() -> Self {
+        Self {
+            environment: None,
+            execution_providers: Vec::new(),
+            intra_threads: None,
+            session_config: Vec::new(),
+            auto_device: None,
+            sessions: 1,
+        }
     }
 }
 
@@ -99,6 +117,14 @@ impl ImageInitOptionsUserDefined {
         self.auto_device = Some(policy);
         self
     }
+
+    /// Set the number of ONNX Runtime sessions the model keeps, so that this many calls from
+    /// different threads can run at the same time. Each session holds its own copy of the
+    /// model weights. See the `sessions` field.
+    pub fn with_sessions(mut self, sessions: usize) -> Self {
+        self.sessions = sessions;
+        self
+    }
 }
 
 /// Convert ImageInitOptions to ImageInitOptionsUserDefined
@@ -112,6 +138,7 @@ impl From<ImageInitOptions> for ImageInitOptionsUserDefined {
             intra_threads: options.intra_threads,
             session_config: options.session_config,
             auto_device: options.auto_device,
+            sessions: options.sessions,
         }
     }
 }
@@ -184,7 +211,7 @@ impl ImagePreprocessor {
 
 pub struct ImageEmbedding {
     pub(crate) preprocessor: ImagePreprocessor,
-    pub(crate) session: Session,
+    pub(crate) session: crate::common::SessionPool,
 }
 
 #[cfg(test)]

@@ -55,7 +55,7 @@ fn environment() -> Environment {
 #[test]
 fn test_bgem3_joint_embeddings_match_python() {
     let _guard = MODEL_LOCK.lock().unwrap_or_else(|err| err.into_inner());
-    let mut model = Bgem3Embedding::try_new(
+    let model = Bgem3Embedding::try_new(
         Bgem3InitOptions::new(Bgem3Model::BGEM3Q).with_environment(environment()),
     )
     .expect("Failed to initialize BGEM3Q model");
@@ -209,7 +209,7 @@ fn test_bgem3_user_defined_model() {
     };
 
     let user_model = UserDefinedBgem3Model::new(onnx_file, tokenizer_files);
-    let mut model = Bgem3Embedding::try_new_from_user_defined(
+    let model = Bgem3Embedding::try_new_from_user_defined(
         user_model,
         InitOptionsUserDefined::default().with_environment(environment()),
     )
@@ -243,7 +243,7 @@ fn test_bgem3_user_defined_model() {
 fn test_bgem3_custom_max_length() {
     let _guard = MODEL_LOCK.lock().unwrap_or_else(|err| err.into_inner());
     // Verify that the user can override the max length (e.g. to 5 tokens) and it successfully truncates
-    let mut model = Bgem3Embedding::try_new(
+    let model = Bgem3Embedding::try_new(
         Bgem3InitOptions::new(Bgem3Model::BGEM3Q)
             .with_environment(environment())
             .with_max_length(5),

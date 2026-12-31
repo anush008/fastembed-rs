@@ -43,6 +43,12 @@ pub struct InitOptionsWithLength<M> {
     /// execution provider automatically. Execution providers passed through
     /// `execution_providers` take precedence over automatic selection.
     pub auto_device: Option<AutoDevicePolicy>,
+    /// Number of ONNX Runtime sessions the model keeps, 1 by default. Calls made from
+    /// different threads at once run on different sessions in parallel, and wait for a free
+    /// session when all are busy. Each session holds its own copy of the model weights, so
+    /// memory grows with this number. When `intra_threads` is `None`, the CPU cores are split
+    /// evenly between the sessions.
+    pub sessions: usize,
 }
 
 #[derive(Clone)]
@@ -69,6 +75,12 @@ pub struct InitOptions<M> {
     /// execution provider automatically. Execution providers passed through
     /// `execution_providers` take precedence over automatic selection.
     pub auto_device: Option<AutoDevicePolicy>,
+    /// Number of ONNX Runtime sessions the model keeps, 1 by default. Calls made from
+    /// different threads at once run on different sessions in parallel, and wait for a free
+    /// session when all are busy. Each session holds its own copy of the model weights, so
+    /// memory grows with this number. When `intra_threads` is `None`, the CPU cores are split
+    /// evenly between the sessions.
+    pub sessions: usize,
 }
 
 impl<M: fmt::Debug> fmt::Debug for InitOptionsWithLength<M> {
@@ -86,6 +98,7 @@ impl<M: fmt::Debug> fmt::Debug for InitOptionsWithLength<M> {
             .field("intra_threads", &self.intra_threads)
             .field("session_config", &self.session_config)
             .field("auto_device", &self.auto_device)
+            .field("sessions", &self.sessions)
             .finish()
     }
 }
@@ -104,6 +117,7 @@ impl<M: fmt::Debug> fmt::Debug for InitOptions<M> {
             .field("intra_threads", &self.intra_threads)
             .field("session_config", &self.session_config)
             .field("auto_device", &self.auto_device)
+            .field("sessions", &self.sessions)
             .finish()
     }
 }
@@ -120,6 +134,7 @@ impl<M: Default + HasMaxLength> Default for InitOptionsWithLength<M> {
             intra_threads: None,
             session_config: Vec::new(),
             auto_device: None,
+            sessions: 1,
         }
     }
 }
@@ -135,6 +150,7 @@ impl<M: Default> Default for InitOptions<M> {
             intra_threads: None,
             session_config: Vec::new(),
             auto_device: None,
+            sessions: 1,
         }
     }
 }
@@ -200,6 +216,14 @@ impl<M: Default + HasMaxLength> InitOptionsWithLength<M> {
         self
     }
 
+    /// Set the number of ONNX Runtime sessions the model keeps, so that this many calls from
+    /// different threads can run at the same time. Each session holds its own copy of the
+    /// model weights. See the `sessions` field.
+    pub fn with_sessions(mut self, sessions: usize) -> Self {
+        self.sessions = sessions;
+        self
+    }
+
     /// Set whether to show download progress
     pub fn with_show_download_progress(mut self, show_download_progress: bool) -> Self {
         self.show_download_progress = show_download_progress;
@@ -259,6 +283,14 @@ impl<M: Default> InitOptions<M> {
     /// node on the CPU when no execution provider is registered explicitly.
     pub fn with_auto_device(mut self, policy: AutoDevicePolicy) -> Self {
         self.auto_device = Some(policy);
+        self
+    }
+
+    /// Set the number of ONNX Runtime sessions the model keeps, so that this many calls from
+    /// different threads can run at the same time. Each session holds its own copy of the
+    /// model weights. See the `sessions` field.
+    pub fn with_sessions(mut self, sessions: usize) -> Self {
+        self.sessions = sessions;
         self
     }
 

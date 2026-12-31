@@ -1,4 +1,3 @@
-use ort::session::Session;
 use tokenizers::Tokenizer;
 
 use crate::{
@@ -45,7 +44,7 @@ impl UserDefinedBgem3Model {
 /// Rust representation of the BGE-M3 joint embedding model
 pub struct Bgem3Embedding {
     pub tokenizer: Tokenizer,
-    pub(crate) session: Session,
+    pub(crate) session: crate::common::SessionPool,
     pub(crate) need_token_type_ids: bool,
     pub model: Bgem3Model,
 }

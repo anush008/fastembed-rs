@@ -82,7 +82,7 @@
 ```
 # use fastembed::{TextEmbedding, TextInitOptions, EmbeddingModel};
 # fn embedding_demo() -> fastembed::Result<()> {
-# let mut model: TextEmbedding = TextEmbedding::try_new(Default::default())?;
+# let model: TextEmbedding = TextEmbedding::try_new(Default::default())?;
  let documents = vec![
     "Hello, World!",
     "This is an example passage.",

@@ -2,7 +2,7 @@
 //!
 
 use crate::{
-    common::{init_session_builder, Error, Result, TokenizerFiles},
+    common::{init_session_builder, Error, Result, SessionPool, TokenizerFiles},
     init::{HasMaxLength, InitOptionsWithLength, ProviderNames},
     pooling::Pooling,
     EmbeddingModel, OutputKey, QuantizationMode,
@@ -10,10 +10,7 @@ use crate::{
 use ort::{
     environment::Environment,
     ep::ExecutionProviderDispatch,
-    session::{
-        builder::{AutoDevicePolicy, SessionBuilder},
-        Session,
-    },
+    session::builder::{AutoDevicePolicy, SessionBuilder},
 };
 use tokenizers::Tokenizer;
 
@@ -59,6 +56,12 @@ pub struct InitOptionsUserDefined {
     /// execution provider automatically. Execution providers passed through
     /// `execution_providers` take precedence over automatic selection.
     pub auto_device: Option<AutoDevicePolicy>,
+    /// Number of ONNX Runtime sessions the model keeps, 1 by default. Calls made from
+    /// different threads at once run on different sessions in parallel, and wait for a free
+    /// session when all are busy. Each session holds its own copy of the model weights, so
+    /// memory grows with this number. When `intra_threads` is `None`, the CPU cores are split
+    /// evenly between the sessions.
+    pub sessions: usize,
 }
 
 impl std::fmt::Debug for InitOptionsUserDefined {
@@ -75,6 +78,7 @@ impl std::fmt::Debug for InitOptionsUserDefined {
             .field("dimension_overrides", &self.dimension_overrides)
             .field("session_config", &self.session_config)
             .field("auto_device", &self.auto_device)
+            .field("sessions", &self.sessions)
             .finish()
     }
 }
@@ -140,8 +144,17 @@ impl InitOptionsUserDefined {
         self
     }
 
-    /// A session builder with every option applied, plus the requested tokenizer max length.
-    pub(crate) fn into_session_builder(self) -> Result<(SessionBuilder, usize)> {
+    /// Set the number of ONNX Runtime sessions the model keeps, so that this many calls from
+    /// different threads can run at the same time. Each session holds its own copy of the
+    /// model weights. See the `sessions` field.
+    pub fn with_sessions(mut self, sessions: usize) -> Self {
+        self.sessions = sessions;
+        self
+    }
+
+    /// A session builder with every option applied, plus the requested tokenizer max length and
+    /// number of sessions.
+    pub(crate) fn into_session_builder(self) -> Result<(SessionBuilder, usize, usize)> {
         let Self {
             environment,
             execution_providers,
@@ -151,6 +164,7 @@ impl InitOptionsUserDefined {
             dimension_overrides,
             session_config,
             auto_device,
+            sessions,
         } = self;
 
         let builder_error = |err: ort::Error<SessionBuilder>| Error::OrtBuilder(err.to_string());
@@ -160,6 +174,7 @@ impl InitOptionsUserDefined {
             intra_threads,
             session_config,
             auto_device,
+            sessions,
         )?;
         if disable_cpu_fallback {
             builder = builder.with_disable_cpu_fallback().map_err(builder_error)?;
@@ -169,7 +184,7 @@ impl InitOptionsUserDefined {
                 .with_dimension_override(name, size)
                 .map_err(builder_error)?;
         }
-        Ok((builder, max_length))
+        Ok((builder, max_length, sessions))
     }
 }
 
@@ -184,6 +199,7 @@ impl Default for InitOptionsUserDefined {
             dimension_overrides: Vec::new(),
             session_config: Vec::new(),
             auto_device: None,
+            sessions: 1,
         }
     }
 }
@@ -202,6 +218,7 @@ impl From<TextInitOptions> for InitOptionsUserDefined {
             dimension_overrides: Vec::new(),
             session_config: options.session_config,
             auto_device: options.auto_device,
+            sessions: options.sessions,
         }
     }
 }
@@ -262,7 +279,7 @@ impl UserDefinedEmbeddingModel {
 pub struct TextEmbedding {
     pub tokenizer: Tokenizer,
     pub(crate) pooling: Option<Pooling>,
-    pub(crate) session: Session,
+    pub(crate) session: SessionPool,
     pub(crate) need_token_type_ids: bool,
     pub(crate) quantization: QuantizationMode,
     pub(crate) output_key: Option<OutputKey>,

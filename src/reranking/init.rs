@@ -4,16 +4,14 @@ use crate::{
     RerankerModel, TokenizerFiles,
 };
 use ort::{
-    environment::Environment,
-    ep::ExecutionProviderDispatch,
-    session::{builder::AutoDevicePolicy, Session},
+    environment::Environment, ep::ExecutionProviderDispatch, session::builder::AutoDevicePolicy,
 };
 use std::path::PathBuf;
 use tokenizers::Tokenizer;
 
 pub struct TextRerank {
     pub tokenizer: Tokenizer,
-    pub(crate) session: Session,
+    pub(crate) session: crate::common::SessionPool,
     pub(crate) need_token_type_ids: bool,
 }
 
@@ -65,6 +63,12 @@ pub struct RerankInitOptionsUserDefined {
     /// execution provider automatically. Execution providers passed through
     /// `execution_providers` take precedence over automatic selection.
     pub auto_device: Option<AutoDevicePolicy>,
+    /// Number of ONNX Runtime sessions the model keeps, 1 by default. Calls made from
+    /// different threads at once run on different sessions in parallel, and wait for a free
+    /// session when all are busy. Each session holds its own copy of the model weights, so
+    /// memory grows with this number. When `intra_threads` is `None`, the CPU cores are split
+    /// evenly between the sessions.
+    pub sessions: usize,
 }
 
 impl Default for RerankInitOptionsUserDefined {
@@ -78,6 +82,7 @@ impl Default for RerankInitOptionsUserDefined {
             dimension_overrides: Vec::new(),
             session_config: Vec::new(),
             auto_device: None,
+            sessions: 1,
         }
     }
 }
@@ -96,6 +101,7 @@ impl std::fmt::Debug for RerankInitOptionsUserDefined {
             .field("dimension_overrides", &self.dimension_overrides)
             .field("session_config", &self.session_config)
             .field("auto_device", &self.auto_device)
+            .field("sessions", &self.sessions)
             .finish()
     }
 }
@@ -160,6 +166,14 @@ impl RerankInitOptionsUserDefined {
         self.auto_device = Some(policy);
         self
     }
+
+    /// Set the number of ONNX Runtime sessions the model keeps, so that this many calls from
+    /// different threads can run at the same time. Each session holds its own copy of the
+    /// model weights. See the `sessions` field.
+    pub fn with_sessions(mut self, sessions: usize) -> Self {
+        self.sessions = sessions;
+        self
+    }
 }
 
 /// Convert RerankInitOptions to RerankInitOptionsUserDefined
@@ -176,6 +190,7 @@ impl From<RerankInitOptions> for RerankInitOptionsUserDefined {
             dimension_overrides: Vec::new(),
             session_config: options.session_config,
             auto_device: options.auto_device,
+            sessions: options.sessions,
         }
     }
 }
