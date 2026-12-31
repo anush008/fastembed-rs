@@ -1,8 +1,15 @@
 name: "Cargo Tests"
 on:
   pull_request:
+    paths-ignore: ["**.md", "LICENSE"]
   push:
     branches: [main]
+    paths-ignore: ["**.md", "LICENSE"]
+
+# A new push to a pull request cancels its older run, so stale runs don't hold runners.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.sha }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 env:
   CARGO_TERM_COLOR: always
@@ -51,13 +58,11 @@ jobs:
       fail-fast: false
       matrix:
         suite:
-          - { name: bgem3, filter: "--test bgem3 --test bgem3_comparison" }
-          - { name: if-splade, filter: "--test if_splade" }
+          - { name: bgem3-splade, filter: "--test bgem3 --test bgem3_comparison --test if_splade" }
           - { name: text,  filter: "--test text-embeddings -- --skip test_batch_size_default" }
-          - { name: text-models-0, filter: "--test text-embeddings test_batch_size_default", shard: "0/4" }
-          - { name: text-models-1, filter: "--test text-embeddings test_batch_size_default", shard: "1/4" }
-          - { name: text-models-2, filter: "--test text-embeddings test_batch_size_default", shard: "2/4" }
-          - { name: text-models-3, filter: "--test text-embeddings test_batch_size_default", shard: "3/4" }
+          - { name: text-models-0, filter: "--test text-embeddings test_batch_size_default", shard: "0/3" }
+          - { name: text-models-1, filter: "--test text-embeddings test_batch_size_default", shard: "1/3" }
+          - { name: text-models-2, filter: "--test text-embeddings test_batch_size_default", shard: "2/3" }
           - { name: image, filter: "--test image-embeddings" }
           - { name: qwen3, filter: "--features qwen3 --lib --test qwen3", cache: test-qwen3 }
           - { name: nomic-v2-moe, filter: "--features nomic-v2-moe --test nomic_v2_moe", cache: test-nomic-v2-moe }
@@ -117,57 +122,61 @@ jobs:
       - name: Cargo FMT
         run: cargo fmt --all -- --check
 
+  # One job runs every feature combination: each takes under two minutes, and a job per
+  # combination held a runner each and queued behind other pull requests.
   clippy-features:
-    runs-on: ${{ matrix.os }}
+    runs-on: ubuntu-latest
     permissions:
       contents: read
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - os: ubuntu-latest
-            name: qwen3
-            features: "qwen3,hf-hub-native-tls,onig"
-          - os: ubuntu-latest
-            name: qwen3-text
-            features: "qwen3-text,onig"
-          - os: ubuntu-latest
-            name: nomic-v2-moe
-            features: "nomic-v2-moe,hf-hub-native-tls,onig"
-          - os: ubuntu-latest
-            name: bert-text
-            features: "bert-text,hf-hub-native-tls,onig"
-          - os: ubuntu-latest
-            name: rustls-image
-            features: "hf-hub-rustls-tls,image-models,onig"
-          - os: ubuntu-latest
-            name: ort-load-dynamic
-            features: "ort-load-dynamic,hf-hub-native-tls,image-models,onig"
-          - os: ubuntu-latest
-            name: fancy-regex-bert-text
-            features: "bert-text,hf-hub-native-tls,fancy-regex"
-          - os: ubuntu-latest
-            name: fancy-regex-qwen3-text
-            features: "qwen3-text,fancy-regex"
-          - os: windows-latest
-            name: directml
-            features: "directml,hf-hub-native-tls,image-models,onig"
-          - os: macos-latest
-            name: metal
-            features: "qwen3,nomic-v2-moe,metal,hf-hub-native-tls,ort-download-binaries-native-tls,onig"
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Rust Cache
         uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
-          key: ${{ matrix.name }}
-      - name: Clippy
-        run: cargo clippy --all-targets --no-default-features --features ${{ matrix.features }} -- -D warnings
+          key: clippy-features
+      - name: Clippy (qwen3)
+        if: ${{ !cancelled() }}
+        run: cargo clippy --all-targets --no-default-features --features qwen3,hf-hub-native-tls,onig -- -D warnings
+      - name: Clippy (qwen3-text)
+        if: ${{ !cancelled() }}
+        run: cargo clippy --all-targets --no-default-features --features qwen3-text,onig -- -D warnings
+      - name: Clippy (nomic-v2-moe)
+        if: ${{ !cancelled() }}
+        run: cargo clippy --all-targets --no-default-features --features nomic-v2-moe,hf-hub-native-tls,onig -- -D warnings
+      - name: Clippy (bert-text)
+        if: ${{ !cancelled() }}
+        run: cargo clippy --all-targets --no-default-features --features bert-text,hf-hub-native-tls,onig -- -D warnings
+      - name: Clippy (rustls-image)
+        if: ${{ !cancelled() }}
+        run: cargo clippy --all-targets --no-default-features --features hf-hub-rustls-tls,image-models,onig -- -D warnings
+      - name: Clippy (ort-load-dynamic)
+        if: ${{ !cancelled() }}
+        run: cargo clippy --all-targets --no-default-features --features ort-load-dynamic,hf-hub-native-tls,image-models,onig -- -D warnings
+      - name: Clippy (fancy-regex-bert-text)
+        if: ${{ !cancelled() }}
+        run: cargo clippy --all-targets --no-default-features --features bert-text,hf-hub-native-tls,fancy-regex -- -D warnings
+      - name: Clippy (fancy-regex-qwen3-text)
+        if: ${{ !cancelled() }}
+        run: cargo clippy --all-targets --no-default-features --features qwen3-text,fancy-regex -- -D warnings
 
-  # The in-file tests of the Metal code: the fused Qwen3 kernels and the model-level
-  # Metal checks. They build random weights, so nothing is downloaded but ONNX Runtime,
-  # which `ort-download-binaries-native-tls` adds so that the ONNX unit tests run here too.
-  test-metal:
+  clippy-directml:
+    runs-on: windows-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Rust Cache
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          key: directml
+      - name: Clippy
+        run: cargo clippy --all-targets --no-default-features --features directml,hf-hub-native-tls,image-models,onig -- -D warnings
+
+  # Clippy and the in-file tests of the Metal code share one macOS runner, the scarcest kind.
+  # The tests cover the fused Qwen3 kernels and the model-level Metal checks. They build
+  # random weights, so nothing is downloaded but ONNX Runtime, which
+  # `ort-download-binaries-native-tls` adds so that the ONNX unit tests run here too.
+  metal:
     runs-on: macos-latest
     permissions:
       contents: read
@@ -177,7 +186,11 @@ jobs:
       - name: Rust Cache
         uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
-          key: test-metal
+          key: metal
+
+      - name: Clippy
+        run: cargo clippy --all-targets --no-default-features --features qwen3,nomic-v2-moe,metal,hf-hub-native-tls,ort-download-binaries-native-tls,onig -- -D warnings
 
       - name: Cargo Test (Metal, in-file tests)
+        if: ${{ !cancelled() }}
         run: cargo test --release --no-default-features --features qwen3,nomic-v2-moe,metal,ort-download-binaries-native-tls,onig --lib
