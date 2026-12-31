@@ -23,15 +23,21 @@ pub enum EmbeddingModel {
     /// BAAI/bge-base-en-v1.5
     BGEBaseENV15,
     /// Half-precision (fp16) BAAI/bge-base-en-v1.5
+    ///
+    /// Half the download, but slower than the full model on most CPUs.
     BGEBaseENV15Q,
     /// BAAI/bge-large-en-v1.5
     BGELargeENV15,
     /// Half-precision (fp16) BAAI/bge-large-en-v1.5
+    ///
+    /// Half the download, but slower than the full model on most CPUs.
     BGELargeENV15Q,
     /// BAAI/bge-small-en-v1.5 - Default
     #[default]
     BGESmallENV15,
     /// Half-precision (fp16) BAAI/bge-small-en-v1.5
+    ///
+    /// Half the download, but slower than the full model on most CPUs.
     BGESmallENV15Q,
     /// nomic-ai/nomic-embed-text-v1
     NomicEmbedTextV1,
@@ -42,6 +48,8 @@ pub enum EmbeddingModel {
     /// sentence-transformers/paraphrase-multilingual-MiniLM-L12-v2
     ParaphraseMLMiniLML12V2,
     /// Half-precision (fp16) sentence-transformers/paraphrase-multilingual-MiniLM-L12-v2
+    ///
+    /// Half the download, but slower than the full model on most CPUs.
     ParaphraseMLMiniLML12V2Q,
     /// sentence-transformers/paraphrase-multilingual-mpnet-base-v2
     ParaphraseMLMpnetBaseV2,
@@ -177,7 +185,9 @@ pub fn models_list() -> Vec<ModelInfo<EmbeddingModel>> {
         ModelInfo {
             model: EmbeddingModel::BGEBaseENV15Q,
             dim: 768,
-            description: String::from("Quantized v1.5 release of the base English model"),
+            description: String::from(
+                "Half-precision (fp16) v1.5 release of the base English model",
+            ),
             model_code: String::from("Qdrant/bge-base-en-v1.5-onnx-Q"),
             model_file: String::from("model_optimized.onnx"),
             additional_files: Vec::new(),
@@ -199,7 +209,9 @@ pub fn models_list() -> Vec<ModelInfo<EmbeddingModel>> {
         ModelInfo {
             model: EmbeddingModel::BGELargeENV15Q,
             dim: 1024,
-            description: String::from("Quantized v1.5 release of the large English model"),
+            description: String::from(
+                "Half-precision (fp16) v1.5 release of the large English model",
+            ),
             model_code: String::from("Qdrant/bge-large-en-v1.5-onnx-Q"),
             model_file: String::from("model_optimized.onnx"),
             additional_files: Vec::new(),
@@ -222,7 +234,7 @@ pub fn models_list() -> Vec<ModelInfo<EmbeddingModel>> {
             model: EmbeddingModel::BGESmallENV15Q,
             dim: 384,
             description: String::from(
-                "Quantized v1.5 release of the fast and default English model",
+                "Half-precision (fp16) v1.5 release of the fast and default English model",
             ),
             model_code: String::from("Qdrant/bge-small-en-v1.5-onnx-Q"),
             model_file: String::from("model_optimized.onnx"),
@@ -269,7 +281,7 @@ pub fn models_list() -> Vec<ModelInfo<EmbeddingModel>> {
         ModelInfo {
             model: EmbeddingModel::ParaphraseMLMiniLML12V2Q,
             dim: 384,
-            description: String::from("Quantized Multi-lingual model"),
+            description: String::from("Half-precision (fp16) multi-lingual model"),
             model_code: String::from("Qdrant/paraphrase-multilingual-MiniLM-L12-v2-onnx-Q"),
             model_file: String::from("model_optimized.onnx"),
             additional_files: Vec::new(),
