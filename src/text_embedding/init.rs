@@ -2,7 +2,7 @@
 //!
 
 use crate::{
-    common::{init_session_builder, Error, Result, TokenizerFiles},
+    common::{init_session_builder, Error, Result, SessionPool, TokenizerFiles},
     init::{HasMaxLength, InitOptionsWithLength, ProviderNames},
     pooling::Pooling,
     EmbeddingModel, OutputKey, QuantizationMode,
@@ -10,10 +10,7 @@ use crate::{
 use ort::{
     environment::Environment,
     ep::ExecutionProviderDispatch,
-    session::{
-        builder::{AutoDevicePolicy, SessionBuilder},
-        Session,
-    },
+    session::builder::{AutoDevicePolicy, SessionBuilder},
 };
 use tokenizers::Tokenizer;
 
@@ -36,8 +33,9 @@ pub struct InitOptionsUserDefined {
     pub execution_providers: Vec<ExecutionProviderDispatch>,
     pub max_length: usize,
     /// Number of intra-op threads for ONNX Runtime. `None` (the default) uses
-    /// every available CPU core via `std::thread::available_parallelism`, or
-    /// ONNX Runtime's own default when the core count cannot be read.
+    /// every available CPU core via `std::thread::available_parallelism`, split
+    /// between `sessions`, or ONNX Runtime's own default when the core count
+    /// cannot be read.
     /// Set this to cap CPU usage (e.g. on laptops) at the cost of throughput.
     pub intra_threads: Option<usize>,
     /// Refuse session creation when any graph node would fall back to the CPU
@@ -59,6 +57,10 @@ pub struct InitOptionsUserDefined {
     /// execution provider automatically. Execution providers passed through
     /// `execution_providers` take precedence over automatic selection.
     pub auto_device: Option<AutoDevicePolicy>,
+    /// Number of sessions, so that this many calls can run in parallel. Default 1.
+    /// Each session holds its own copy of the model weights. Unless `intra_threads`
+    /// is set, the cores are split between them.
+    pub sessions: usize,
 }
 
 impl std::fmt::Debug for InitOptionsUserDefined {
@@ -75,6 +77,7 @@ impl std::fmt::Debug for InitOptionsUserDefined {
             .field("dimension_overrides", &self.dimension_overrides)
             .field("session_config", &self.session_config)
             .field("auto_device", &self.auto_device)
+            .field("sessions", &self.sessions)
             .finish()
     }
 }
@@ -140,8 +143,14 @@ impl InitOptionsUserDefined {
         self
     }
 
-    /// A session builder with every option applied, plus the requested tokenizer max length.
-    pub(crate) fn into_session_builder(self) -> Result<(SessionBuilder, usize)> {
+    /// Set the number of sessions, so that this many calls can run in parallel.
+    pub fn with_sessions(mut self, sessions: usize) -> Self {
+        self.sessions = sessions;
+        self
+    }
+
+    /// A session builder with every option applied, plus the max length and session count.
+    pub(crate) fn into_session_builder(self) -> Result<(SessionBuilder, usize, usize)> {
         let Self {
             environment,
             execution_providers,
@@ -151,6 +160,7 @@ impl InitOptionsUserDefined {
             dimension_overrides,
             session_config,
             auto_device,
+            sessions,
         } = self;
 
         let builder_error = |err: ort::Error<SessionBuilder>| Error::OrtBuilder(err.to_string());
@@ -160,6 +170,7 @@ impl InitOptionsUserDefined {
             intra_threads,
             session_config,
             auto_device,
+            sessions,
         )?;
         if disable_cpu_fallback {
             builder = builder.with_disable_cpu_fallback().map_err(builder_error)?;
@@ -169,7 +180,7 @@ impl InitOptionsUserDefined {
                 .with_dimension_override(name, size)
                 .map_err(builder_error)?;
         }
-        Ok((builder, max_length))
+        Ok((builder, max_length, sessions))
     }
 }
 
@@ -184,6 +195,7 @@ impl Default for InitOptionsUserDefined {
             dimension_overrides: Vec::new(),
             session_config: Vec::new(),
             auto_device: None,
+            sessions: 1,
         }
     }
 }
@@ -202,6 +214,7 @@ impl From<TextInitOptions> for InitOptionsUserDefined {
             dimension_overrides: Vec::new(),
             session_config: options.session_config,
             auto_device: options.auto_device,
+            sessions: options.sessions,
         }
     }
 }
@@ -262,10 +275,13 @@ impl UserDefinedEmbeddingModel {
 pub struct TextEmbedding {
     pub tokenizer: Tokenizer,
     pub(crate) pooling: Option<Pooling>,
-    pub(crate) session: Session,
+    pub(crate) session: SessionPool,
     pub(crate) need_token_type_ids: bool,
     pub(crate) quantization: QuantizationMode,
     pub(crate) output_key: Option<OutputKey>,
+    pub(crate) dim: Option<usize>,
+    pub(crate) matryoshka: Option<super::output::Matryoshka>,
+    pub(crate) output_dim: Option<usize>,
 }
 
 #[cfg(test)]

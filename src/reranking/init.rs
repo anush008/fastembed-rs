@@ -4,16 +4,14 @@ use crate::{
     RerankerModel, TokenizerFiles,
 };
 use ort::{
-    environment::Environment,
-    ep::ExecutionProviderDispatch,
-    session::{builder::AutoDevicePolicy, Session},
+    environment::Environment, ep::ExecutionProviderDispatch, session::builder::AutoDevicePolicy,
 };
 use std::path::PathBuf;
 use tokenizers::Tokenizer;
 
 pub struct TextRerank {
     pub tokenizer: Tokenizer,
-    pub(crate) session: Session,
+    pub(crate) session: crate::common::SessionPool,
     pub(crate) need_token_type_ids: bool,
 }
 
@@ -44,8 +42,9 @@ pub struct RerankInitOptionsUserDefined {
     pub execution_providers: Vec<ExecutionProviderDispatch>,
     pub max_length: usize,
     /// Number of intra-op threads for ONNX Runtime. `None` (the default) uses
-    /// every available CPU core via `std::thread::available_parallelism`, or
-    /// ONNX Runtime's own default when the core count cannot be read.
+    /// every available CPU core via `std::thread::available_parallelism`, split
+    /// between `sessions`, or ONNX Runtime's own default when the core count
+    /// cannot be read.
     /// Set this to cap CPU usage (e.g. on laptops) at the cost of throughput.
     pub intra_threads: Option<usize>,
     /// Refuse session creation when any graph node would fall back to ORT's
@@ -65,6 +64,10 @@ pub struct RerankInitOptionsUserDefined {
     /// execution provider automatically. Execution providers passed through
     /// `execution_providers` take precedence over automatic selection.
     pub auto_device: Option<AutoDevicePolicy>,
+    /// Number of sessions, so that this many calls can run in parallel. Default 1.
+    /// Each session holds its own copy of the model weights. Unless `intra_threads`
+    /// is set, the cores are split between them.
+    pub sessions: usize,
 }
 
 impl Default for RerankInitOptionsUserDefined {
@@ -78,6 +81,7 @@ impl Default for RerankInitOptionsUserDefined {
             dimension_overrides: Vec::new(),
             session_config: Vec::new(),
             auto_device: None,
+            sessions: 1,
         }
     }
 }
@@ -96,6 +100,7 @@ impl std::fmt::Debug for RerankInitOptionsUserDefined {
             .field("dimension_overrides", &self.dimension_overrides)
             .field("session_config", &self.session_config)
             .field("auto_device", &self.auto_device)
+            .field("sessions", &self.sessions)
             .finish()
     }
 }
@@ -160,6 +165,12 @@ impl RerankInitOptionsUserDefined {
         self.auto_device = Some(policy);
         self
     }
+
+    /// Set the number of sessions, so that this many calls can run in parallel.
+    pub fn with_sessions(mut self, sessions: usize) -> Self {
+        self.sessions = sessions;
+        self
+    }
 }
 
 /// Convert RerankInitOptions to RerankInitOptionsUserDefined
@@ -176,6 +187,7 @@ impl From<RerankInitOptions> for RerankInitOptionsUserDefined {
             dimension_overrides: Vec::new(),
             session_config: options.session_config,
             auto_device: options.auto_device,
+            sessions: options.sessions,
         }
     }
 }

@@ -169,7 +169,7 @@ macro_rules! create_embeddings_test {
                 .enumerate()
                 .filter(|(position, _)| in_shard(*position))
                 .for_each(|(_, supported_model)| {
-                    let mut model: TextEmbedding = TextEmbedding::try_new(
+                    let model: TextEmbedding = TextEmbedding::try_new(
                         TextInitOptions::new(supported_model.model.clone()).with_environment(environment())
                     )
                     .unwrap();
@@ -240,7 +240,7 @@ fn test_sparse_embeddings() {
                 .all(|f| f != "idf.json")
         })
         .for_each(|supported_model| {
-            let mut model: SparseTextEmbedding = SparseTextEmbedding::try_new(
+            let model: SparseTextEmbedding = SparseTextEmbedding::try_new(
                 SparseInitOptions::new(supported_model.model.clone())
                     .with_environment(environment()),
             )
@@ -337,7 +337,7 @@ fn test_user_defined_embedding_model() {
         UserDefinedEmbeddingModel::new(onnx_file, tokenizer_files).with_pooling(Pooling::Mean);
 
     // Try creating a TextEmbedding instance from the user-defined model
-    let mut user_defined_text_embedding = TextEmbedding::try_new_from_user_defined(
+    let user_defined_text_embedding = TextEmbedding::try_new_from_user_defined(
         user_defined_model,
         InitOptionsUserDefined::default().with_environment(environment()),
     )
@@ -362,7 +362,7 @@ fn test_user_defined_embedding_model() {
 
 #[test]
 fn test_dynamic_quantization_runs_the_texts_of_a_call_as_one_batch() {
-    let mut model = TextEmbedding::try_new(
+    let model = TextEmbedding::try_new(
         TextInitOptions::new(EmbeddingModel::AllMiniLML6V2Q).with_environment(environment()),
     )
     .unwrap();
@@ -387,7 +387,7 @@ fn test_rerank() {
     let test_one_model = |supported_model: &RerankerModelInfo| {
         println!("supported_model: {:?}", supported_model);
 
-        let mut result = TextRerank::try_new(
+        let result = TextRerank::try_new(
             RerankInitOptions::new(supported_model.model.clone()).with_environment(environment()),
         )
         .unwrap();
@@ -472,7 +472,7 @@ fn test_user_defined_reranking_large_model() {
 
     let model = UserDefinedRerankingModel::new(onnx_source, tokenizer_files);
 
-    let mut user_defined_reranker = TextRerank::try_new_from_user_defined(
+    let user_defined_reranker = TextRerank::try_new_from_user_defined(
         model,
         RerankInitOptionsUserDefined::default().with_environment(environment()),
     )
@@ -573,7 +573,7 @@ fn test_user_defined_reranking_model() {
     let user_defined_model = UserDefinedRerankingModel::new(onnx_file, tokenizer_files);
 
     // Try creating a TextEmbedding instance from the user-defined model
-    let mut user_defined_reranker = TextRerank::try_new_from_user_defined(
+    let user_defined_reranker = TextRerank::try_new_from_user_defined(
         user_defined_model,
         RerankInitOptionsUserDefined::default().with_environment(environment()),
     )
@@ -609,7 +609,7 @@ fn get_sample_text() -> String {
 
 #[test]
 fn test_batch_size_does_not_change_output() {
-    let mut model = TextEmbedding::try_new(
+    let model = TextEmbedding::try_new(
         TextInitOptions::new(EmbeddingModel::AllMiniLML6V2)
             .with_environment(environment())
             .with_max_length(384),
@@ -643,7 +643,7 @@ fn test_batch_size_does_not_change_output() {
 
 #[test]
 fn test_bgesmallen1point5_match_python_counterpart() {
-    let mut model = TextEmbedding::try_new(
+    let model = TextEmbedding::try_new(
         TextInitOptions::new(EmbeddingModel::BGESmallENV15)
             .with_environment(environment())
             .with_max_length(384),
@@ -684,7 +684,7 @@ fn test_bgesmallen1point5_match_python_counterpart() {
 
 #[test]
 fn test_allminilml6v2_match_python_counterpart() {
-    let mut model = TextEmbedding::try_new(
+    let model = TextEmbedding::try_new(
         TextInitOptions::new(EmbeddingModel::AllMiniLML6V2)
             .with_environment(environment())
             .with_max_length(256),
@@ -725,7 +725,7 @@ fn test_allminilml6v2_match_python_counterpart() {
 #[test]
 fn clip_vit_b32_deterministic_across_calls() {
     let q = "red car";
-    let mut fe = TextEmbedding::try_new(
+    let fe = TextEmbedding::try_new(
         TextInitOptions::new(EmbeddingModel::ClipVitB32).with_environment(environment()),
     )
     .unwrap();
@@ -734,4 +734,63 @@ fn clip_vit_b32_deterministic_across_calls() {
         let vecs = fe.embed(vec![q], None).unwrap();
         assert_eq!(vecs[0], first, "Embedding changed after {i} iterations");
     }
+}
+
+#[test]
+fn test_output_dim_matches_python_counterparts() {
+    let texts = ["search_query: What is TSNE?", "Hello, world!"];
+    // nomic: the ONNX model in Python with the model card's layer_norm, truncate, normalize.
+    // mxbai: SentenceTransformer(truncate_dim=512, normalize_embeddings=True).
+    let cases = [
+        (
+            EmbeddingModel::NomicEmbedTextV15,
+            256,
+            [
+                [
+                    -0.007484, 0.093989, -0.311044, -0.080156, 0.064759, 0.010779,
+                ],
+                [
+                    0.025728, -0.001521, -0.260426, -0.021143, -0.029463, 0.10001,
+                ],
+            ],
+        ),
+        (
+            EmbeddingModel::MxbaiEmbedLargeV1,
+            512,
+            [
+                [
+                    -0.024704, 0.050446, -0.022217, 0.070862, -0.045898, -0.00753,
+                ],
+                [0.025528, 0.065918, 0.000761, -0.013145, -0.067017, 0.012444],
+            ],
+        ),
+    ];
+    for (model_name, dim, expected) in cases {
+        let model = TextEmbedding::try_new(
+            TextInitOptions::new(model_name.clone()).with_environment(environment()),
+        )
+        .unwrap()
+        .with_output_dim(dim)
+        .unwrap();
+        assert_eq!(model.output_dim(), Some(dim));
+        let embeddings = model.embed(texts, None).unwrap();
+        for (embedding, expected) in embeddings.iter().zip(expected) {
+            assert_eq!(embedding.len(), dim, "{model_name:?}");
+            for (actual, expected) in embedding.iter().zip(expected) {
+                assert!(
+                    (actual - expected).abs() < 2e-3,
+                    "{model_name:?}: {actual} != {expected}"
+                );
+            }
+        }
+    }
+
+    let model = || {
+        TextEmbedding::try_new(
+            TextInitOptions::new(EmbeddingModel::NomicEmbedTextV15).with_environment(environment()),
+        )
+        .unwrap()
+    };
+    assert!(model().with_output_dim(32).is_err());
+    assert!(model().with_output_dim(769).is_err());
 }

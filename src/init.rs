@@ -28,8 +28,9 @@ pub struct InitOptionsWithLength<M> {
     pub show_download_progress: bool,
     pub max_length: usize,
     /// Number of intra-op threads for ONNX Runtime. `None` (the default) uses
-    /// every available CPU core via `std::thread::available_parallelism`, or
-    /// ONNX Runtime's own default when the core count cannot be read.
+    /// every available CPU core via `std::thread::available_parallelism`, split
+    /// between `sessions`, or ONNX Runtime's own default when the core count
+    /// cannot be read.
     /// Set this to cap CPU usage (e.g. on laptops) at the cost of throughput.
     pub intra_threads: Option<usize>,
     /// ONNX Runtime session configuration entries, applied with
@@ -43,6 +44,10 @@ pub struct InitOptionsWithLength<M> {
     /// execution provider automatically. Execution providers passed through
     /// `execution_providers` take precedence over automatic selection.
     pub auto_device: Option<AutoDevicePolicy>,
+    /// Number of sessions, so that this many calls can run in parallel. Default 1.
+    /// Each session holds its own copy of the model weights. Unless `intra_threads`
+    /// is set, the cores are split between them.
+    pub sessions: usize,
 }
 
 #[derive(Clone)]
@@ -54,8 +59,9 @@ pub struct InitOptions<M> {
     pub cache_dir: PathBuf,
     pub show_download_progress: bool,
     /// Number of intra-op threads for ONNX Runtime. `None` (the default) uses
-    /// every available CPU core via `std::thread::available_parallelism`, or
-    /// ONNX Runtime's own default when the core count cannot be read.
+    /// every available CPU core via `std::thread::available_parallelism`, split
+    /// between `sessions`, or ONNX Runtime's own default when the core count
+    /// cannot be read.
     /// Set this to cap CPU usage (e.g. on laptops) at the cost of throughput.
     pub intra_threads: Option<usize>,
     /// ONNX Runtime session configuration entries, applied with
@@ -69,6 +75,10 @@ pub struct InitOptions<M> {
     /// execution provider automatically. Execution providers passed through
     /// `execution_providers` take precedence over automatic selection.
     pub auto_device: Option<AutoDevicePolicy>,
+    /// Number of sessions, so that this many calls can run in parallel. Default 1.
+    /// Each session holds its own copy of the model weights. Unless `intra_threads`
+    /// is set, the cores are split between them.
+    pub sessions: usize,
 }
 
 impl<M: fmt::Debug> fmt::Debug for InitOptionsWithLength<M> {
@@ -86,6 +96,7 @@ impl<M: fmt::Debug> fmt::Debug for InitOptionsWithLength<M> {
             .field("intra_threads", &self.intra_threads)
             .field("session_config", &self.session_config)
             .field("auto_device", &self.auto_device)
+            .field("sessions", &self.sessions)
             .finish()
     }
 }
@@ -104,6 +115,7 @@ impl<M: fmt::Debug> fmt::Debug for InitOptions<M> {
             .field("intra_threads", &self.intra_threads)
             .field("session_config", &self.session_config)
             .field("auto_device", &self.auto_device)
+            .field("sessions", &self.sessions)
             .finish()
     }
 }
@@ -120,6 +132,7 @@ impl<M: Default + HasMaxLength> Default for InitOptionsWithLength<M> {
             intra_threads: None,
             session_config: Vec::new(),
             auto_device: None,
+            sessions: 1,
         }
     }
 }
@@ -135,6 +148,7 @@ impl<M: Default> Default for InitOptions<M> {
             intra_threads: None,
             session_config: Vec::new(),
             auto_device: None,
+            sessions: 1,
         }
     }
 }
@@ -200,6 +214,12 @@ impl<M: Default + HasMaxLength> InitOptionsWithLength<M> {
         self
     }
 
+    /// Set the number of sessions, so that this many calls can run in parallel.
+    pub fn with_sessions(mut self, sessions: usize) -> Self {
+        self.sessions = sessions;
+        self
+    }
+
     /// Set whether to show download progress
     pub fn with_show_download_progress(mut self, show_download_progress: bool) -> Self {
         self.show_download_progress = show_download_progress;
@@ -259,6 +279,12 @@ impl<M: Default> InitOptions<M> {
     /// node on the CPU when no execution provider is registered explicitly.
     pub fn with_auto_device(mut self, policy: AutoDevicePolicy) -> Self {
         self.auto_device = Some(policy);
+        self
+    }
+
+    /// Set the number of sessions, so that this many calls can run in parallel.
+    pub fn with_sessions(mut self, sessions: usize) -> Self {
+        self.sessions = sessions;
         self
     }
 

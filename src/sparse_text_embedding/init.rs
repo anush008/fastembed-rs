@@ -1,4 +1,3 @@
-use ort::session::Session;
 use std::collections::{HashMap, HashSet};
 use tokenizers::Tokenizer;
 
@@ -50,7 +49,7 @@ impl UserDefinedSparseModel {
 /// Rust representation of the SparseTextEmbedding model
 pub struct SparseTextEmbedding {
     pub tokenizer: Tokenizer,
-    pub(crate) session: Session,
+    pub(crate) session: crate::common::SessionPool,
     pub(crate) need_token_type_ids: bool,
     pub(crate) model: SparseModel,
     /// Ids of the tokenizer's special tokens, excluded from every embedding produced by

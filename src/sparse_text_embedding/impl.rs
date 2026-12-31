@@ -5,13 +5,13 @@ use crate::common::{init_session_builder, load_tokenizer_hf_hub};
 #[cfg(feature = "hf-hub")]
 use crate::models::sparse::IDF_FILE;
 use crate::{
-    common::{encode_batch, load_tokenizer, token_counts, Error, Result},
+    common::{encode_batch, load_tokenizer, token_counts, Error, Result, SessionPool},
     models::sparse::{models_list, SparseModel},
     text_embedding::InitOptionsUserDefined,
     ModelInfo, SparseEmbedding,
 };
 use ndarray::{Array2, ArrayView1, ArrayViewD};
-use ort::session::{Session, SessionOutputs};
+use ort::session::SessionOutputs;
 use std::collections::{HashMap, HashSet};
 #[cfg(feature = "hf-hub")]
 use std::path::PathBuf;
@@ -41,6 +41,7 @@ impl SparseTextEmbedding {
             intra_threads,
             session_config,
             auto_device,
+            sessions,
         } = options;
 
         let model_repo = SparseTextEmbedding::retrieve_model(
@@ -71,14 +72,17 @@ impl SparseTextEmbedding {
             }
         }
 
-        let session = init_session_builder(
+        let mut session_builder = init_session_builder(
             environment,
             execution_providers,
             intra_threads,
             session_config,
             auto_device,
-        )?
-        .commit_from_file(model_file_reference)?;
+            sessions,
+        )?;
+        let session = SessionPool::build(sessions, || {
+            Ok(session_builder.commit_from_file(&model_file_reference)?)
+        })?;
 
         let tokenizer = load_tokenizer_hf_hub(model_repo, max_length)?;
         // Models declaring an `idf.json` embed queries from a lookup table instead of
@@ -97,8 +101,10 @@ impl SparseTextEmbedding {
         model: UserDefinedSparseModel,
         options: InitOptionsUserDefined,
     ) -> Result<Self> {
-        let (mut session_builder, max_length) = options.into_session_builder()?;
-        let session = session_builder.commit_from_memory(&model.onnx_file)?;
+        let (mut session_builder, max_length, sessions) = options.into_session_builder()?;
+        let session = SessionPool::build(sessions, || {
+            Ok(session_builder.commit_from_memory(&model.onnx_file)?)
+        })?;
 
         let tokenizer = load_tokenizer(model.tokenizer_files, max_length)?;
         let token_id_to_idf = model
@@ -112,14 +118,14 @@ impl SparseTextEmbedding {
     /// Private method to return an instance
     fn new(
         tokenizer: Tokenizer,
-        session: Session,
+        session: SessionPool,
         model: SparseModel,
         token_id_to_idf: Option<HashMap<usize, f32>>,
     ) -> Self {
         let need_token_type_ids = session
-            .inputs()
+            .input_names()
             .iter()
-            .any(|input| input.name() == "token_type_ids");
+            .any(|name| name == "token_type_ids");
         let special_token_ids = tokenizer
             .get_added_vocabulary()
             .get_added_tokens_decoder()
@@ -194,7 +200,7 @@ impl SparseTextEmbedding {
     /// Texts longer than [`SparseTextEmbedding::max_length`] tokens are truncated, see
     /// [`SparseTextEmbedding::token_counts`].
     pub fn embed<S: AsRef<str> + Send + Sync>(
-        &mut self,
+        &self,
         texts: impl AsRef<[S]>,
         batch_size: Option<usize>,
     ) -> Result<Vec<SparseEmbedding>> {
@@ -213,8 +219,8 @@ impl SparseTextEmbedding {
             let mut encoded = encode_batch(&self.tokenizer, inputs)?;
             let session_inputs = encoded.session_inputs(self.need_token_type_ids)?;
 
-            let outputs = self
-                .session
+            let mut session = self.session.get();
+            let outputs = session
                 .run(session_inputs)
                 .map_err(|e| Error::OrtSession(e.to_string()))?;
 

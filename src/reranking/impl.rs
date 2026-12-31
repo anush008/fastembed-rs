@@ -3,13 +3,13 @@ use crate::common::load_tokenizer_hf_hub;
 use crate::{
     common::{
         check_pair_truncation, encode_batch, init_session_builder, load_tokenizer, Error, Result,
+        SessionPool,
     },
     models::reranking::reranker_model_list,
     similarity::by_score_descending,
     RerankerModel, RerankerModelInfo,
 };
 use ndarray::{s, ArrayViewD};
-use ort::session::Session;
 use tokenizers::Tokenizer;
 
 #[cfg(feature = "hf-hub")]
@@ -20,11 +20,11 @@ use super::{
 };
 
 impl TextRerank {
-    fn new(tokenizer: Tokenizer, session: Session) -> Self {
+    fn new(tokenizer: Tokenizer, session: SessionPool) -> Self {
         let need_token_type_ids = session
-            .inputs()
+            .input_names()
             .iter()
-            .any(|input| input.name() == "token_type_ids");
+            .any(|name| name == "token_type_ids");
         Self {
             tokenizer,
             session,
@@ -58,6 +58,7 @@ impl TextRerank {
             intra_threads,
             session_config,
             auto_device,
+            sessions,
         } = options;
 
         let model_repo = pull_from_hf(model_name.to_string(), cache_dir, show_download_progress)?;
@@ -79,14 +80,17 @@ impl TextRerank {
                 })?;
         }
 
-        let session = init_session_builder(
+        let mut session_builder = init_session_builder(
             environment,
             execution_providers,
             intra_threads,
             session_config,
             auto_device,
-        )?
-        .commit_from_file(model_file_reference)?;
+            sessions,
+        )?;
+        let session = SessionPool::build(sessions, || {
+            Ok(session_builder.commit_from_file(&model_file_reference)?)
+        })?;
 
         let tokenizer = load_tokenizer_hf_hub(model_repo, max_length)?;
         check_pair_truncation(&tokenizer)?;
@@ -109,6 +113,7 @@ impl TextRerank {
             dimension_overrides,
             session_config,
             auto_device,
+            sessions,
         } = options;
 
         let mut session_builder = init_session_builder(
@@ -117,6 +122,7 @@ impl TextRerank {
             intra_threads,
             session_config,
             auto_device,
+            sessions,
         )?;
         let builder_error = |err: ort::Error<ort::session::builder::SessionBuilder>| {
             Error::OrtBuilder(err.to_string())
@@ -131,10 +137,12 @@ impl TextRerank {
                 .with_dimension_override(name, size)
                 .map_err(builder_error)?;
         }
-        let session = match &model.onnx_source {
-            OnnxSource::Memory(bytes) => session_builder.commit_from_memory(bytes)?,
-            OnnxSource::File(path) => session_builder.commit_from_file(path)?,
-        };
+        let session = SessionPool::build(sessions, || {
+            Ok(match &model.onnx_source {
+                OnnxSource::Memory(bytes) => session_builder.commit_from_memory(bytes)?,
+                OnnxSource::File(path) => session_builder.commit_from_file(path)?,
+            })
+        })?;
 
         let tokenizer = load_tokenizer(model.tokenizer_files, max_length)?;
         check_pair_truncation(&tokenizer)?;
@@ -145,7 +153,7 @@ impl TextRerank {
     ///
     /// Accepts a query and a collection of documents implementing [`AsRef<str>`].
     pub fn rerank<S: AsRef<str> + Send + Sync>(
-        &mut self,
+        &self,
         query: S,
         documents: impl AsRef<[S]>,
         return_documents: bool,
@@ -166,8 +174,8 @@ impl TextRerank {
             let mut encoded = encode_batch(&self.tokenizer, inputs.as_slice())?;
             let session_inputs = encoded.session_inputs(self.need_token_type_ids)?;
 
-            let outputs = self
-                .session
+            let mut session = self.session.get();
+            let outputs = session
                 .run(session_inputs)
                 .map_err(|e| Error::OrtSession(e.to_string()))?;
             let outputs = outputs

@@ -11,7 +11,7 @@ const BATCH_SIZE: usize = 4;
 
 #[test]
 fn test_if_splade_embeddings_match_python() {
-    let mut model = SparseTextEmbedding::try_new(SparseInitOptions::new(
+    let model = SparseTextEmbedding::try_new(SparseInitOptions::new(
         SparseModel::OpenSearchNeuralSparseDocV3Gte,
     ))
     .expect("Failed to initialize the inference-free SPLADE model");
