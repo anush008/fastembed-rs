@@ -69,6 +69,7 @@ Quantized versions are also available for several models above (append `Q` to th
 - [**prithivida/Splade_PP_en_v1**](https://huggingface.co/prithivida/Splade_PP_en_v1) `SparseModel::SPLADEPPV1` - Default
 - [**BAAI/bge-m3**](https://huggingface.co/BAAI/bge-m3) `SparseModel::BGEM3`
 - [**opensearch-project/opensearch-neural-sparse-encoding-doc-v3-gte**](https://huggingface.co/Qdrant/opensearch-neural-sparse-encoding-doc-v3-gte) `SparseModel::OpenSearchNeuralSparseDocV3Gte` - [Inference-free](#inference-free-sparse-embeddings)
+- [**Qdrant/bm25**](https://huggingface.co/Qdrant/bm25) `Bm25` - [BM25](#bm25)
 
 </details>
 
@@ -201,6 +202,22 @@ let documents = vec![
 // so a large batch of long documents needs a lot of memory.
 let embeddings: Vec<SparseEmbedding> = model.embed(documents, None)?;
 ```
+
+### BM25
+
+BM25 runs no model, only a stemmer and a stopword list, so it needs no ONNX Runtime. Index its vectors in Qdrant with the `idf` modifier, which adds the inverse document frequency. They match the vectors of Python fastembed's `Qdrant/bm25`.
+
+```rust
+use fastembed::{Bm25, Bm25Language, Bm25Options};
+
+// Downloads the stopword list of the language, a few KB.
+let bm25 = Bm25::try_new(Bm25Options::new(Bm25Language::English))?;
+
+let documents = bm25.embed(["Qdrant is a vector database written in Rust"]);
+let query = bm25.query_embed(["vector database"]);
+```
+
+`Bm25::new` downloads nothing, and drops only the stopwords you pass with `with_stopwords`.
 
 ### Late Interaction Embeddings
 
