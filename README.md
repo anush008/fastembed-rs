@@ -72,6 +72,15 @@ Quantized versions are also available for several models above (append `Q` to th
 
 </details>
 
+### Late Interaction (ColBERT)
+
+<details><summary>Click to list models</summary>
+
+- [**answerdotai/answerai-colbert-small-v1**](https://huggingface.co/answerdotai/answerai-colbert-small-v1) `LateInteractionModel::AnswerAIColbertSmallV1` - Default
+- [**colbert-ir/colbertv2.0**](https://huggingface.co/colbert-ir/colbertv2.0) `LateInteractionModel::ColbertV2`
+
+</details>
+
 ### Image Embedding
 
 <details><summary>Click to list models</summary>
@@ -188,6 +197,25 @@ let documents = vec![
 // This model emits one score per vocabulary entry per token,
 // so a large batch of long documents needs a lot of memory.
 let embeddings: Vec<SparseEmbedding> = model.embed(documents, None)?;
+```
+
+### Late Interaction Embeddings
+
+ColBERT models give one vector per token, for multivector search in Qdrant or for reranking with `max_sim`. Queries and documents are embedded differently, so use `query_embed` for queries and `embed` for documents.
+
+```rust
+use fastembed::{similarity::max_sim, LateInteractionTextEmbedding};
+
+let model = LateInteractionTextEmbedding::try_new(Default::default())?;
+
+let documents = vec!["Qdrant is a vector database, written in Rust", "ColBERT keeps one vector per token"];
+let document_vectors = model.embed(&documents, None)?;
+let query_vectors = model.query_embed(["which database is written in Rust?"], None)?;
+
+let scores: Vec<f32> = document_vectors
+    .iter()
+    .map(|document| max_sim(&query_vectors[0], document))
+    .collect();
 ```
 
 ### Image Embeddings

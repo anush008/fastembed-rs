@@ -1,0 +1,140 @@
+#![cfg(all(feature = "onnx", feature = "hf-hub"))]
+
+use fastembed::{
+    similarity::max_sim, LateInteractionInitOptions, LateInteractionModel,
+    LateInteractionTextEmbedding,
+};
+
+const EPS: f32 = 1e-4;
+
+fn assert_close(actual: &[f32], expected: &[f32]) {
+    for (a, e) in actual.iter().zip(expected) {
+        assert!((a - e).abs() < EPS, "{actual:?} != {expected:?}");
+    }
+}
+
+#[test]
+fn late_interaction_embeddings_match_python() {
+    let model = LateInteractionTextEmbedding::try_new(LateInteractionInitOptions::new(
+        LateInteractionModel::AnswerAIColbertSmallV1,
+    ))
+    .unwrap();
+
+    // Expected values from Python fastembed 0.10.1:
+    // LateInteractionTextEmbedding("answerdotai/answerai-colbert-small-v1")
+    let documents = [
+        "Qdrant is a vector database, written in Rust!",
+        "ColBERT keeps one vector per token.",
+        "short",
+    ];
+    let embeddings = model.embed(documents, Some(2)).unwrap();
+    // Punctuation and padding have no vectors.
+    let counts: Vec<usize> = embeddings.iter().map(Vec::len).collect();
+    assert_eq!(counts, [13, 9, 4]);
+    assert_eq!(embeddings[0][0].len(), 96);
+    assert_close(
+        &embeddings[0][0],
+        &[
+            -0.06638138,
+            0.04939425,
+            -0.04683724,
+            0.00383686,
+            -0.07941557,
+        ],
+    );
+    assert_close(
+        &embeddings[0][12],
+        &[
+            -0.06638145,
+            0.04939436,
+            -0.04683667,
+            0.00383852,
+            -0.07941476,
+        ],
+    );
+
+    let queries = model
+        .query_embed(["which database is written in rust?"], None)
+        .unwrap();
+    // Short queries are padded with [MASK] to 32 tokens, and each one has a vector.
+    assert_eq!(queries[0].len(), 32);
+    assert_close(
+        &queries[0][0],
+        &[
+            -0.06710963,
+            0.05042196,
+            -0.03964455,
+            -0.00365298,
+            -0.07867277,
+        ],
+    );
+    assert_close(
+        &queries[0][31],
+        &[
+            -0.04774918,
+            0.06632238,
+            -0.05260761,
+            -0.02469205,
+            -0.05860012,
+        ],
+    );
+
+    let scores: Vec<f32> = embeddings
+        .iter()
+        .map(|document| max_sim(&queries[0], document))
+        .collect();
+    assert!(scores[0] > scores[1] && scores[0] > scores[2], "{scores:?}");
+}
+
+#[test]
+fn late_interaction_queries_of_any_length_batch_like_single_ones() {
+    let model = LateInteractionTextEmbedding::try_new(LateInteractionInitOptions::new(
+        LateInteractionModel::AnswerAIColbertSmallV1,
+    ))
+    .unwrap();
+    let long = "a long query ".repeat(20);
+    let queries = ["short", long.as_str(), "another short one"];
+    let together = model.query_embed(queries, None).unwrap();
+    for (query, batched) in queries.iter().zip(&together) {
+        let alone = model.query_embed([query], None).unwrap();
+        assert_eq!(alone[0].len(), batched.len());
+        for (a, b) in alone[0].iter().zip(batched) {
+            assert_close(a, b);
+        }
+    }
+    assert_eq!(together[0].len(), 32);
+    assert!(together[1].len() > 32);
+}
+
+#[test]
+fn colbert_v2_embeddings_match_python() {
+    let model = LateInteractionTextEmbedding::try_new(LateInteractionInitOptions::new(
+        LateInteractionModel::ColbertV2,
+    ))
+    .unwrap();
+
+    // Expected values from Python fastembed 0.10.1:
+    // LateInteractionTextEmbedding("colbert-ir/colbertv2.0")
+    let documents = model
+        .embed(["Qdrant is a vector database, written in Rust!"], None)
+        .unwrap();
+    assert_eq!(documents[0].len(), 13);
+    assert_eq!(documents[0][0].len(), 128);
+    assert_close(
+        &documents[0][0],
+        &[0.07158027, 0.02140193, 0.03818231, 0.03244381, 0.06726975],
+    );
+    assert_close(
+        &documents[0][12],
+        &[0.04082254, -0.02019321, 0.01280638, 0.01505807, 0.08552346],
+    );
+
+    let queries = model
+        .query_embed(["which database is written in rust?"], None)
+        .unwrap();
+    assert_eq!(queries[0].len(), 32);
+    assert_close(
+        &queries[0][0],
+        &[0.1278623, 0.04256866, 0.15813777, -0.05917064, 0.08380291],
+    );
+}
