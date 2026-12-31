@@ -13,6 +13,7 @@ pub struct TextRerank {
     pub tokenizer: Tokenizer,
     pub(crate) session: crate::common::SessionPool,
     pub(crate) need_token_type_ids: bool,
+    pub(crate) fixed_length: Option<usize>,
 }
 
 // `tokenizers::Tokenizer` has no `Debug` in 1.0, so the tokenizer is left out.

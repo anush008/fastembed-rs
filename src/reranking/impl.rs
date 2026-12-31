@@ -2,8 +2,8 @@
 use crate::common::load_tokenizer_hf_hub;
 use crate::{
     common::{
-        check_pair_truncation, encode_batch, init_session_builder, load_tokenizer, Error, Result,
-        SessionPool,
+        check_pair_truncation, encode_unpadded, init_session_builder, load_tokenizer,
+        run_length_sorted, Error, Result, SessionPool,
     },
     models::reranking::reranker_model_list,
     similarity::by_score_descending,
@@ -25,10 +25,12 @@ impl TextRerank {
             .input_names()
             .iter()
             .any(|name| name == "token_type_ids");
+        let fixed_length = session.fixed_length();
         Self {
             tokenizer,
             session,
             need_token_type_ids,
+            fixed_length,
         }
     }
 
@@ -169,27 +171,38 @@ impl TextRerank {
         }
         let q = query.as_ref();
 
-        let mut scores: Vec<f32> = Vec::with_capacity(documents.len());
-        for batch in documents.chunks(batch_size) {
-            let inputs: Vec<(&str, &str)> = batch.iter().map(|d| (q, d.as_ref())).collect();
-            let mut encoded = encode_batch(&self.tokenizer, inputs.as_slice())?;
-            let session_inputs = encoded.session_inputs(self.need_token_type_ids)?;
-
-            let mut session = self.session.get();
-            let outputs = session
-                .run(session_inputs)
-                .map_err(|e| Error::OrtSession(e.to_string()))?;
-            let outputs = outputs
-                .get("logits")
-                .ok_or_else(|| Error::OutputKeyMissing {
-                    key: "logits".into(),
-                })?
-                .try_extract_array::<f32>()
-                .map_err(|e| {
-                    Error::TensorExtraction(format!("Failed to extract logits tensor: {e}"))
-                })?;
-            scores.extend(logits_to_scores(&outputs, batch.len())?);
-        }
+        let mut scores = vec![0.0; documents.len()];
+        run_length_sorted(
+            &self.tokenizer,
+            documents.len(),
+            batch_size,
+            self.fixed_length,
+            |range| {
+                let inputs: Vec<(&str, &str)> =
+                    documents[range].iter().map(|d| (q, d.as_ref())).collect();
+                encode_unpadded(&self.tokenizer, inputs.as_slice())
+            },
+            |rows, mut encoded| {
+                let session_inputs = encoded.session_inputs(self.need_token_type_ids)?;
+                let mut session = self.session.get();
+                let outputs = session
+                    .run(session_inputs)
+                    .map_err(|e| Error::OrtSession(e.to_string()))?;
+                let outputs = outputs
+                    .get("logits")
+                    .ok_or_else(|| Error::OutputKeyMissing {
+                        key: "logits".into(),
+                    })?
+                    .try_extract_array::<f32>()
+                    .map_err(|e| {
+                        Error::TensorExtraction(format!("Failed to extract logits tensor: {e}"))
+                    })?;
+                for (&row, score) in rows.iter().zip(logits_to_scores(&outputs, rows.len())?) {
+                    scores[row] = score;
+                }
+                Ok(())
+            },
+        )?;
 
         // Return top_n_result of type Vec<RerankResult> ordered by score in descending order, don't use binary heap
         let mut top_n_result: Vec<RerankResult> = scores
