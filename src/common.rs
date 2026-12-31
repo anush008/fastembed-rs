@@ -131,6 +131,15 @@ pub enum Error {
     #[error("an ONNX Runtime environment already exists in this process, pass it with `with_environment`")]
     EnvironmentRequired,
 
+    #[cfg(any(
+        feature = "qwen3-text",
+        feature = "nomic-v2-moe",
+        feature = "bert-text",
+        feature = "embeddinggemma-2"
+    ))]
+    #[error("candle error: {0}")]
+    Candle(#[from] candle_core::Error),
+
     #[error("{0}")]
     Other(String),
 }
