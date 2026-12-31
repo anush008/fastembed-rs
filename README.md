@@ -261,12 +261,10 @@ Qwen3 embedding models are available behind the `qwen3` feature flag (candle bac
 ```toml
 [dependencies]
 fastembed = { version = "8", features = ["qwen3"] }
-# The candle version that fastembed uses, for `Device` and `DType`.
-candle-core = "0.11"
 ```
 
 ```rust
-use candle_core::{DType, Device};
+use fastembed::{DType, Device};
 use fastembed::Qwen3TextEmbedding;
 
 let device = Device::Cpu;
@@ -292,7 +290,7 @@ println!("Embeddings length: {}", embeddings.len());
 For multimodal text/image usage with `Qwen/Qwen3-VL-Embedding-2B`:
 
 ```rust
-use candle_core::{DType, Device};
+use fastembed::{DType, Device};
 use fastembed::Qwen3VLEmbedding;
 
 let device = Device::Cpu;
@@ -313,7 +311,7 @@ println!("Text embeddings: {}", text_embeddings.len());
 Quantized GGUF files (for example from `Qwen/Qwen3-Embedding-4B-GGUF` or `Qwen/Qwen3-Embedding-8B-GGUF`) load with the same `qwen3` feature. The weights stay quantized in memory, and the tokenizer comes from the original model's repo:
 
 ```rust
-use candle_core::Device;
+use fastembed::Device;
 use fastembed::Qwen3TextEmbedding;
 
 let device = Device::Cpu;
@@ -340,11 +338,10 @@ The [nomic-embed-text-v2-moe](https://huggingface.co/nomic-ai/nomic-embed-text-v
 ```toml
 [dependencies]
 fastembed = { version = "8", features = ["nomic-v2-moe"] }
-candle-core = "0.11"
 ```
 
 ```rust
-use candle_core::{DType, Device};
+use fastembed::{DType, Device};
 use fastembed::NomicV2MoeTextEmbedding;
 
 let device = Device::Cpu;
@@ -366,11 +363,10 @@ BERT-family encoders are available behind the `bert-text` feature flag (candle b
 ```toml
 [dependencies]
 fastembed = { version = "8", features = ["bert-text"] }
-candle-core = "0.11"
 ```
 
 ```rust
-use candle_core::{DType, Device};
+use fastembed::{DType, Device};
 use fastembed::BertTextEmbedding;
 
 let device = Device::Cpu;
@@ -398,11 +394,10 @@ On Apple silicon, enable `metal` instead (it enables `bert-text`) and pass `&Dev
 ```toml
 [dependencies]
 fastembed = { version = "8", features = ["embeddinggemma-2"] }
-candle-core = "0.11"
 ```
 
 ```rust
-use candle_core::{DType, Device};
+use fastembed::{DType, Device};
 use fastembed::EmbeddingGemma2TextEmbedding;
 
 let model = EmbeddingGemma2TextEmbedding::from_hf(
@@ -422,6 +417,29 @@ let doc = model.embed_with_prompt(&["The northern lights are caused by charged p
 `embed` uses no prompt, and an unknown prompt name is an error. `with_output_dim(dim)` shortens the vectors (Matryoshka): any `dim` in `128..=768` works, and the model card benchmarks 768, 512, 256 and 128.
 
 On Apple silicon, enable `metal` instead (it enables `embeddinggemma-2`) and pass `&Device::new_metal(0)?`.
+
+### Switching between models
+
+Every dense text model implements the `Embed` trait: `TextEmbedding` on ONNX Runtime, and `Qwen3TextEmbedding`, `NomicV2MoeTextEmbedding`, `BertTextEmbedding` and `EmbeddingGemma2TextEmbedding` on candle. Code that takes an `Embed` works with any of them, so changing models changes only the line that loads one.
+
+```rust
+use fastembed::{DType, Device, Embed, Qwen3TextEmbedding, Result, TextEmbedding};
+
+fn index(model: &mut impl Embed, docs: &[&str]) -> Result<Vec<Vec<f32>>> {
+    // `None` is the model's default batch size.
+    model.embed_batch(docs, Some(32))
+}
+
+let mut onnx = TextEmbedding::try_new(Default::default())?;
+let mut candle = Qwen3TextEmbedding::from_hf("Qwen/Qwen3-Embedding-0.6B", &Device::Cpu, DType::F32, 512)?;
+index(&mut onnx, &["Hello, World!"])?;
+index(&mut candle, &["Hello, World!"])?;
+
+// The trait is dyn compatible, for a model picked at run time.
+let model: Box<dyn Embed> = Box::new(onnx);
+```
+
+`embed_batch` adds no task prompt, so put any query instruction or prefix in the text. The models' own `embed` methods are unchanged.
 
 ### BGE-M3 Joint Embeddings
 
@@ -511,7 +529,7 @@ let model = TextEmbedding::try_new(
 
 ## Error handling
 
-The ONNX models return a typed [`fastembed::Error`](https://docs.rs/fastembed/latest/fastembed/enum.Error.html). The type is re-exported from the crate root. The enum is `#[non_exhaustive]`. New variants can be added in minor releases without breaking `match` arms. The candle models return `candle_core::Error`.
+The ONNX models return a typed [`fastembed::Error`](https://docs.rs/fastembed/latest/fastembed/enum.Error.html). The type is re-exported from the crate root. The enum is `#[non_exhaustive]`. New variants can be added in minor releases without breaking `match` arms. The candle models' own methods return `candle_core::Error`, which converts into `fastembed::Error` with `?`, and the shared [`Embed`](#switching-between-models) call returns `fastembed::Error` for every model.
 
 ```rust
 use fastembed::{Error, Result, TextEmbedding};

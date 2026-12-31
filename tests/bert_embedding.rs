@@ -126,3 +126,36 @@ fn mxbai_metal_matches_cpu_and_normalizes() {
         assert!((n - 1.0).abs() < 1e-3, "metal vector norm {n}");
     }
 }
+
+/// The shared [`fastembed::Embed`] call gives the model's own vectors, in chunks or not, and the
+/// device and dtype come from fastembed's own re-exports.
+#[test]
+fn embed_trait_matches_inherent_embed() {
+    use fastembed::Embed;
+
+    let mut model = BertTextEmbedding::from_hf(
+        "sentence-transformers/all-distilroberta-v1",
+        &fastembed::Device::Cpu,
+        fastembed::DType::F32,
+        512,
+    )
+    .expect("load");
+    let own = model.embed(&TEXTS).expect("embed");
+    for batch_size in [None, Some(1), Some(2)] {
+        let shared = model.embed_batch(&TEXTS, batch_size).expect("embed_batch");
+        assert_eq!(shared.len(), own.len());
+        for (a, b) in shared.iter().zip(&own) {
+            let c = cos(a, b);
+            assert!(c > 0.999_9, "batch size {batch_size:?}: cosine {c}");
+        }
+    }
+    let mut boxed: Box<dyn Embed> = Box::new(model);
+    assert_eq!(
+        boxed.embed_batch(&TEXTS, None).expect("boxed").len(),
+        TEXTS.len()
+    );
+    assert!(matches!(
+        boxed.embed_batch(&TEXTS, Some(0)),
+        Err(fastembed::Error::InvalidArgument(_))
+    ));
+}
