@@ -135,12 +135,12 @@ impl SparseTextEmbedding {
             .filter(|(_, token)| token.special)
             .map(|(id, _)| id as usize)
             .collect();
-        let fixed_length = session.fixed_length();
+        let input_shape = session.input_shape();
         Self {
             tokenizer,
             session,
             need_token_type_ids,
-            fixed_length,
+            input_shape,
             model,
             special_token_ids,
             token_id_to_idf,
@@ -226,7 +226,7 @@ impl SparseTextEmbedding {
             &self.tokenizer,
             texts.len(),
             batch_size,
-            self.fixed_length,
+            self.input_shape,
             |range| {
                 let inputs: Vec<&str> = texts[range].iter().map(|text| text.as_ref()).collect();
                 encode_unpadded(&self.tokenizer, inputs)

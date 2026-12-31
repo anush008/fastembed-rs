@@ -126,12 +126,12 @@ impl Bgem3Embedding {
             .input_names()
             .iter()
             .any(|name| name == "token_type_ids");
-        let fixed_length = session.fixed_length();
+        let input_shape = session.input_shape();
         Self {
             tokenizer,
             session,
             need_token_type_ids,
-            fixed_length,
+            input_shape,
             model,
         }
     }
@@ -186,7 +186,7 @@ impl Bgem3Embedding {
             &self.tokenizer,
             texts.len(),
             batch_size,
-            self.fixed_length,
+            self.input_shape,
             |range| {
                 let inputs: Vec<&str> = texts[range].iter().map(|text| text.as_ref()).collect();
                 encode_unpadded(&self.tokenizer, inputs)
