@@ -806,7 +806,7 @@ fn test_bilingual_jina_models_on_their_language() {
         ),
     ];
     for (model, text, sum, head) in cases {
-        let mut embedding = TextEmbedding::try_new(
+        let embedding = TextEmbedding::try_new(
             TextInitOptions::new(model.clone()).with_environment(environment()),
         )
         .unwrap();
