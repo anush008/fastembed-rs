@@ -63,16 +63,20 @@ impl LateInteractionTextEmbedding {
 
         let mask_token_id = tokenizer
             .token_to_id("[MASK]")
-            .ok_or_else(|| Error::Other("The tokenizer of the model has no [MASK] token".into()))?
+            .or_else(|| tokenizer.token_to_id("<mask>"))
+            .ok_or_else(|| Error::Other("The tokenizer of the model has no mask token".into()))?
             as i64;
         let pad_token_id = tokenizer
             .get_padding()
             .map_or(0, |padding| padding.pad_id as i64);
-        let skip_ids = "!\"#$%&'()*+,-./:;<=>?@[\\]^_`{|}~"
-            .chars()
-            .filter_map(|c| tokenizer.token_to_id(&c.to_string()))
-            .map(i64::from)
-            .collect();
+        let skip_ids = match model_name.style().skip_punctuation {
+            true => "!\"#$%&'()*+,-./:;<=>?@[\\]^_`{|}~"
+                .chars()
+                .filter_map(|c| tokenizer.token_to_id(&c.to_string()))
+                .map(i64::from)
+                .collect(),
+            false => Vec::new(),
+        };
         let input_shape = session.input_shape();
 
         Ok(Self {

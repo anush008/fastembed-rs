@@ -180,7 +180,8 @@ pub struct TokenizerFiles {
 impl TokenizerFiles {
     /// Reads `tokenizer.json`, `config.json`, `special_tokens_map.json` and
     /// `tokenizer_config.json` from `dir`, such as a Hugging Face model repo or an
-    /// `optimum-cli export onnx` output.
+    /// `optimum-cli export onnx` output. `special_tokens_map.json` may be missing, as in repos
+    /// saved by transformers 5.
     pub fn from_dir(dir: impl AsRef<std::path::Path>) -> Result<Self> {
         let read = |name: &str| {
             let path = dir.as_ref().join(name);
@@ -189,7 +190,12 @@ impl TokenizerFiles {
         Ok(Self {
             tokenizer_file: read("tokenizer.json")?,
             config_file: read("config.json")?,
-            special_tokens_map_file: read("special_tokens_map.json")?,
+            special_tokens_map_file: match read("special_tokens_map.json") {
+                Err(Error::Io(error)) if error.kind() == std::io::ErrorKind::NotFound => {
+                    b"{}".to_vec()
+                }
+                file => file?,
+            },
             tokenizer_config_file: read("tokenizer_config.json")?,
         })
     }
@@ -199,11 +205,22 @@ impl TokenizerFiles {
 /// `load_tokenizer` function, which expects bytes from any source.
 #[cfg(all(feature = "onnx", feature = "hf-hub"))]
 pub fn load_tokenizer_hf_hub(model_repo: HubRepo, max_length: usize) -> Result<Tokenizer> {
+    // Repos saved by transformers 5 have no special_tokens_map.json. Once the tokenizer is in
+    // the cache, a map that is not there too was not in the repo, and is not asked for again.
+    let downloaded = model_repo.cache.get("tokenizer.json").is_some();
+    let special_tokens_map_file = match model_repo.cache.get("special_tokens_map.json") {
+        Some(path) => std::fs::read(path)?,
+        None if downloaded => b"{}".to_vec(),
+        None => match model_repo.get("special_tokens_map.json") {
+            Ok(path) => std::fs::read(path)?,
+            Err(error) if is_not_found(&error) => b"{}".to_vec(),
+            Err(error) => return Err(error.into()),
+        },
+    };
     let tokenizer_files: TokenizerFiles = TokenizerFiles {
         tokenizer_file: std::fs::read(model_repo.get("tokenizer.json")?)?,
         config_file: std::fs::read(&model_repo.get("config.json")?)?,
-        special_tokens_map_file: std::fs::read(&model_repo.get("special_tokens_map.json")?)?,
-
+        special_tokens_map_file,
         tokenizer_config_file: std::fs::read(&model_repo.get("tokenizer_config.json")?)?,
     };
 
@@ -716,6 +733,11 @@ impl HubRepo {
             |seconds| std::thread::sleep(std::time::Duration::from_secs(seconds)),
         )
     }
+}
+
+#[cfg(all(feature = "onnx", feature = "hf-hub"))]
+fn is_not_found(error: &ApiError) -> bool {
+    matches!(error, ApiError::RequestError(error) if matches!(**error, ureq::Error::StatusCode(404)))
 }
 
 /// `fetch`, tried up to three more times, after 1, 2 and 4 seconds, while it fails in a way
@@ -2084,6 +2106,15 @@ pub(crate) mod tests {
         )
         .unwrap();
         assert_eq!(TokenizerFiles::from_dir(&dir).unwrap(), files);
+
+        // transformers 5 saves no special_tokens_map.json.
+        std::fs::remove_file(dir.join("special_tokens_map.json")).unwrap();
+        assert_eq!(
+            TokenizerFiles::from_dir(&dir)
+                .unwrap()
+                .special_tokens_map_file,
+            b"{}"
+        );
         std::fs::remove_dir_all(dir).unwrap();
     }
 

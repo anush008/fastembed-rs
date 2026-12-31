@@ -154,21 +154,31 @@ fn pylate_embeddings_match_python() {
                 -0.12312465,
                 0.02367537,
             ],
+            13,
         ),
         (
             LateInteractionModel::LateOn,
             128,
             [0.00230624, 0.01449338, 0.00804002, 0.00368891, 0.01471643],
             [0.00114705, -0.02374231, -6.642e-05, 0.04052422, 0.01876413],
+            13,
+        ),
+        // Keeps punctuation.
+        (
+            LateInteractionModel::MLateOn,
+            128,
+            [0.0648367, -0.09626752, -0.00128864, -0.0071595, -0.05150824],
+            [0.0751541, -0.10545738, 0.00808827, -0.02684882, -0.03210492],
+            15,
         ),
     ];
-    for (model, dim, document, query) in cases {
+    for (model, dim, document, query, count) in cases {
         let model =
             LateInteractionTextEmbedding::try_new(LateInteractionInitOptions::new(model)).unwrap();
         let documents = model
             .embed(["Qdrant is a vector database, written in Rust!"], None)
             .unwrap();
-        assert_eq!(documents[0].len(), 13);
+        assert_eq!(documents[0].len(), count);
         assert_eq!(documents[0][0].len(), dim);
         assert_close(&documents[0][0], &document);
 

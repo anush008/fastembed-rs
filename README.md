@@ -80,6 +80,7 @@ Quantized versions are also available for several models above (append `Q` to th
 - [**colbert-ir/colbertv2.0**](https://huggingface.co/colbert-ir/colbertv2.0) `LateInteractionModel::ColbertV2`
 - [**mixedbread-ai/mxbai-edge-colbert-v0-17m**](https://huggingface.co/mixedbread-ai/mxbai-edge-colbert-v0-17m) `LateInteractionModel::MxbaiEdgeColbert17M`
 - [**lightonai/LateOn**](https://huggingface.co/lightonai/LateOn) `LateInteractionModel::LateOn`
+- [**lightonai/mLateOn**](https://huggingface.co/lightonai/mLateOn) `LateInteractionModel::MLateOn`
 
 </details>
 
