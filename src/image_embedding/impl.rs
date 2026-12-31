@@ -214,9 +214,15 @@ impl ImageEmbedding {
             .chunks(batch_size)
             .map(|batch| {
                 let inputs = self.preprocess_batch(batch.iter().collect(), |img| {
-                    let reader = image::ImageReader::open(img)?;
-                    decode_image(img.as_ref(), reader)
-                        .map_err(|err| Error::ImageDecode(err.to_string()))
+                    let path = img.as_ref();
+                    let reader = image::ImageReader::open(path).map_err(|err| {
+                        Error::Io(std::io::Error::new(
+                            err.kind(),
+                            format!("could not read {}: {err}", path.display()),
+                        ))
+                    })?;
+                    decode_image(path, reader)
+                        .map_err(|err| Error::ImageDecode(format!("{}: {err}", path.display())))
                 })?;
 
                 self.embed_preprocessed(inputs)
@@ -584,10 +590,14 @@ mod tests {
             model.embed([&png_as_jpg], None),
             Err(Error::OrtSession(_))
         ));
-        assert!(matches!(
-            model.embed([&garbage], None),
-            Err(Error::ImageDecode(_))
-        ));
+        // Both errors name the file, to find it among the others.
+        let error = model.embed([&garbage], None).unwrap_err();
+        assert!(matches!(error, Error::ImageDecode(_)));
+        assert!(error.to_string().contains(&garbage.display().to_string()));
+        let missing = garbage.with_file_name("missing.jpg");
+        let error = model.embed([&missing], None).unwrap_err();
+        assert!(matches!(error, Error::Io(_)));
+        assert!(error.to_string().contains(&missing.display().to_string()));
     }
 
     #[test]

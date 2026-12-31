@@ -576,8 +576,10 @@ fn max_image_tokens(
 
 #[cfg(feature = "qwen3-vl")]
 fn load_image_from_path(path: &Path) -> Result<DynamicImage> {
-    let reader = image::ImageReader::open(path).map_err(map_err)?;
-    crate::common::decode_image(path, reader).map_err(map_err)
+    let reader = image::ImageReader::open(path)
+        .map_err(|err| map_err(format!("{}: {err}", path.display())))?;
+    crate::common::decode_image(path, reader)
+        .map_err(|err| map_err(format!("{}: {err}", path.display())))
 }
 
 pub struct Qwen3RMSNorm {
