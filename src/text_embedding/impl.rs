@@ -158,7 +158,8 @@ impl TextEmbedding {
     /// Shortens the vectors returned by [`TextEmbedding::embed`] to their first `dim` values,
     /// re-normalized (Matryoshka). Supported models and sizes, from their model cards:
     /// nomic-embed-text-v1.5 `64..=768`, mxbai-embed-large-v1 `128..=1024` and
-    /// embeddinggemma-300m `128..=768`, including their quantized variants.
+    /// embeddinggemma-300m `128..=768` and polaris-embed-base-en-v1 `256..=768`, including
+    /// their quantized variants.
     pub fn with_output_dim(mut self, dim: usize) -> Result<Self> {
         let (Some(full), Some(matryoshka)) = (self.dim, self.matryoshka) else {
             return Err(Error::InvalidArgument(
@@ -242,6 +243,9 @@ impl TextEmbedding {
             EmbeddingModel::JinaEmbeddingsV2BaseES => Some(Pooling::Mean),
             EmbeddingModel::GTEBase => Some(Pooling::Mean),
             EmbeddingModel::GTELarge => Some(Pooling::Mean),
+            EmbeddingModel::PolarisEmbedBaseENV1 => Some(Pooling::Cls),
+            EmbeddingModel::PolarisEmbedBaseENV1Q => Some(Pooling::Cls),
+            EmbeddingModel::GraniteEmbeddingSmallENR2 => Some(Pooling::Cls),
 
             EmbeddingModel::EmbeddingGemma300M => Some(Pooling::Mean),
             EmbeddingModel::EmbeddingGemma300MQ4 => Some(Pooling::Mean),
@@ -291,6 +295,7 @@ impl TextEmbedding {
             EmbeddingModel::SnowflakeArcticEmbedMQ => QuantizationMode::Dynamic,
             EmbeddingModel::SnowflakeArcticEmbedMLongQ => QuantizationMode::Dynamic,
             EmbeddingModel::SnowflakeArcticEmbedLQ => QuantizationMode::Dynamic,
+            EmbeddingModel::PolarisEmbedBaseENV1Q => QuantizationMode::Dynamic,
             // Int8 weights with float activations: batching-safe, so not Dynamic
             EmbeddingModel::EmbeddingGemma300MQ => QuantizationMode::Static,
             // 4-bit static quantization: batching-safe, so not Dynamic
@@ -324,6 +329,8 @@ impl TextEmbedding {
             | EmbeddingModel::JinaEmbeddingsV2BaseES
             | EmbeddingModel::GTEBase
             | EmbeddingModel::GTELarge
+            | EmbeddingModel::PolarisEmbedBaseENV1
+            | EmbeddingModel::GraniteEmbeddingSmallENR2
             | EmbeddingModel::EmbeddingGemma300M
             | EmbeddingModel::SnowflakeArcticEmbedXS
             | EmbeddingModel::SnowflakeArcticEmbedS
@@ -559,6 +566,12 @@ fn matryoshka(model: &EmbeddingModel) -> Option<output::Matryoshka> {
             Some(Matryoshka {
                 min_dim: 64,
                 layer_norm: true,
+            })
+        }
+        EmbeddingModel::PolarisEmbedBaseENV1 | EmbeddingModel::PolarisEmbedBaseENV1Q => {
+            Some(Matryoshka {
+                min_dim: 256,
+                layer_norm: false,
             })
         }
         EmbeddingModel::MxbaiEmbedLargeV1
