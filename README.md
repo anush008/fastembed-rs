@@ -184,9 +184,9 @@ let documents = vec![
     "fastembed-rs is licensed under Apache 2.0"
 ];
 
-// Generate embeddings with the default batch size, 256.
-// This model emits one score per vocabulary entry per token.
-// So keep the batch size small for long documents.
+// Generate embeddings with the default batch size, 32.
+// This model emits one score per vocabulary entry per token,
+// so a large batch of long documents needs a lot of memory.
 let embeddings: Vec<SparseEmbedding> = model.embed(documents, None)?;
 ```
 

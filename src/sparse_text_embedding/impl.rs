@@ -199,6 +199,9 @@ impl SparseTextEmbedding {
     ///
     /// Texts longer than [`SparseTextEmbedding::max_length`] tokens are truncated, see
     /// [`SparseTextEmbedding::token_counts`].
+    ///
+    /// `batch_size` defaults to 32. The model output holds one value per vocabulary entry per
+    /// token, so each 512-token text in a batch takes about 60 MB.
     pub fn embed<S: AsRef<str> + Send + Sync>(
         &self,
         texts: impl AsRef<[S]>,
