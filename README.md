@@ -72,6 +72,7 @@ Quantized versions are also available for several models above (append `Q` to th
 - [**prithivida/Splade_PP_en_v1**](https://huggingface.co/prithivida/Splade_PP_en_v1) `SparseModel::SPLADEPPV1` - Default
 - [**BAAI/bge-m3**](https://huggingface.co/BAAI/bge-m3) `SparseModel::BGEM3`
 - [**opensearch-project/opensearch-neural-sparse-encoding-doc-v3-gte**](https://huggingface.co/Qdrant/opensearch-neural-sparse-encoding-doc-v3-gte) `SparseModel::OpenSearchNeuralSparseDocV3Gte` - [Inference-free](#inference-free-sparse-embeddings)
+- [**Qdrant/minicoil-v1**](https://huggingface.co/Qdrant/minicoil-v1) `SparseModel::MiniCOILV1` - [miniCOIL](#minicoil)
 - [**Qdrant/bm25**](https://huggingface.co/Qdrant/bm25) `Bm25` - [BM25](#bm25)
 
 </details>
@@ -224,6 +225,19 @@ let query = bm25.query_embed(["vector database"]);
 ```
 
 `Bm25::new` downloads nothing, and drops only the stopwords you pass with `with_stopwords`. `Bm25::try_new` needs only the `hf-hub` feature.
+
+### miniCOIL
+
+miniCOIL keeps BM25's exact keyword matching and adds a 4-dimensional meaning to each word, so "bats that drink blood" scores a document about vampire bats higher than one about a baseball bat, where BM25 weighs "bat" the same in both. Words it doesn't know fall back to BM25. Index its vectors in Qdrant with the `idf` modifier, and embed queries with `query_embed`, which leaves out the term-frequency weighting. The vectors match Python fastembed's.
+
+```rust
+use fastembed::{SparseInitOptions, SparseModel, SparseTextEmbedding};
+
+let model = SparseTextEmbedding::try_new(SparseInitOptions::new(SparseModel::MiniCOILV1))?;
+
+let documents = model.embed(["Vampire bats feed on blood"], None)?;
+let query = model.query_embed(["bats that drink blood"])?;
+```
 
 ### Static Embeddings
 

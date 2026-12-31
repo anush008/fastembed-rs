@@ -14,6 +14,8 @@ pub enum SparseModel {
     BGEM3,
     /// opensearch-project/opensearch-neural-sparse-encoding-doc-v3-gte
     OpenSearchNeuralSparseDocV3Gte,
+    /// Qdrant/minicoil-v1
+    MiniCOILV1,
 }
 
 pub fn models_list() -> Vec<ModelInfo<SparseModel>> {
@@ -55,6 +57,24 @@ pub fn models_list() -> Vec<ModelInfo<SparseModel>> {
             model_code: String::from("Qdrant/opensearch-neural-sparse-encoding-doc-v3-gte"),
             model_file: String::from("model.onnx"),
             additional_files: vec![IDF_FILE.to_string()],
+            output_key: None,
+            query_prompt: None,
+            passage_prompt: None,
+        },
+        ModelInfo {
+            model: SparseModel::MiniCOILV1,
+            dim: 0,
+            description: String::from(
+                "Sparse model that keeps BM25's exact keyword matching and adds a 4-dimensional \
+                 meaning per word, English",
+            ),
+            model_code: String::from("Qdrant/minicoil-v1"),
+            model_file: String::from("onnx/model.onnx"),
+            additional_files: vec![
+                "stopwords.txt".to_string(),
+                "minicoil.triplet.model.npy".to_string(),
+                "minicoil.triplet.model.vocab".to_string(),
+            ],
             output_key: None,
             query_prompt: None,
             passage_prompt: None,
@@ -103,12 +123,14 @@ pub(crate) fn all_variants() -> Vec<SparseModel> {
             SparseModel::SPLADEPPV1 => (),
             SparseModel::BGEM3 => (),
             SparseModel::OpenSearchNeuralSparseDocV3Gte => (),
+            SparseModel::MiniCOILV1 => (),
         }
     }
     vec![
         SparseModel::SPLADEPPV1,
         SparseModel::BGEM3,
         SparseModel::OpenSearchNeuralSparseDocV3Gte,
+        SparseModel::MiniCOILV1,
     ]
 }
 

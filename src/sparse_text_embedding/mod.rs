@@ -3,6 +3,7 @@ const DEFAULT_MAX_LENGTH: usize = 512;
 
 mod bgem3_weights;
 mod init;
+mod minicoil;
 pub use init::*;
 
 mod r#impl;

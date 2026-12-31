@@ -13,8 +13,9 @@ use ort::environment::Environment;
 use fastembed::{
     get_cache_dir, Embedding, EmbeddingModel, InitOptionsUserDefined, OnnxSource, Pooling,
     QuantizationMode, RerankInitOptions, RerankInitOptionsUserDefined, RerankerModel,
-    RerankerModelInfo, SparseInitOptions, SparseTextEmbedding, TextEmbedding, TextInitOptions,
-    TextRerank, TokenizerFiles, UserDefinedEmbeddingModel, UserDefinedRerankingModel,
+    RerankerModelInfo, SparseInitOptions, SparseModel, SparseTextEmbedding, TextEmbedding,
+    TextInitOptions, TextRerank, TokenizerFiles, UserDefinedEmbeddingModel,
+    UserDefinedRerankingModel,
 };
 
 fn environment() -> Environment {
@@ -224,13 +225,15 @@ create_embeddings_test!(
 fn test_sparse_embeddings() {
     SparseTextEmbedding::list_supported_models()
         .iter()
-        // The inference-free models produce far denser documents and have a query path of their
-        // own, they are covered by the `if_splade` suite instead.
+        // The inference-free models produce far denser documents and miniCOIL has negative
+        // values, and both have a query path of their own. The `if_splade` and `minicoil` suites
+        // cover them.
         .filter(|supported_model| {
-            supported_model
-                .additional_files
-                .iter()
-                .all(|f| f != "idf.json")
+            supported_model.model != SparseModel::MiniCOILV1
+                && supported_model
+                    .additional_files
+                    .iter()
+                    .all(|f| f != "idf.json")
         })
         .for_each(|supported_model| {
             let model: SparseTextEmbedding = SparseTextEmbedding::try_new(
