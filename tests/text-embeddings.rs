@@ -780,3 +780,48 @@ fn test_output_dim_matches_python_counterparts() {
     assert!(model().with_output_dim(32).is_err());
     assert!(model().with_output_dim(769).is_err());
 }
+
+/// The bilingual Jina models on text in their own language. Expected values from Python
+/// fastembed 0.10.1: the sum and first three values of each vector.
+#[test]
+fn test_bilingual_jina_models_on_their_language() {
+    let cases = [
+        (
+            EmbeddingModel::JinaEmbeddingsV2BaseDE,
+            "Die Katze schläft auf dem Sofa, während draußen der Regen fällt.",
+            0.046881914,
+            [-0.0477175, 0.0082016, 0.0614964],
+        ),
+        (
+            EmbeddingModel::JinaEmbeddingsV2BaseZH,
+            "今天天气很好，我们去公园散步吧。",
+            0.18971837,
+            [-0.0563796, 0.0197108, 0.0165634],
+        ),
+        (
+            EmbeddingModel::JinaEmbeddingsV2BaseES,
+            "El niño comió una manzana mientras leía un libro en el jardín.",
+            -0.00550133,
+            [0.0009096, 0.0216297, 0.0386285],
+        ),
+    ];
+    for (model, text, sum, head) in cases {
+        let mut embedding = TextEmbedding::try_new(
+            TextInitOptions::new(model.clone()).with_environment(environment()),
+        )
+        .unwrap();
+        let vector = embedding.embed([text], None).unwrap().remove(0);
+        assert!((vector.iter().sum::<f32>() - sum).abs() < 1e-4, "{model:?}");
+        for (value, expected) in vector.iter().zip(head) {
+            assert!((value - expected).abs() < 1e-5, "{model:?}");
+        }
+        if std::env::var("CI").is_ok() {
+            clean_cache(
+                TextEmbedding::get_model_info(&model)
+                    .unwrap()
+                    .model_code
+                    .clone(),
+            )
+        }
+    }
+}
