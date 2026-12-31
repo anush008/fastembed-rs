@@ -190,3 +190,14 @@ fn mxbai_edge_colbert_ignores_case() {
     let embeddings = model.embed(["QDRANT Rust", "qdrant rust"], None).unwrap();
     assert_eq!(embeddings[0], embeddings[1]);
 }
+
+#[test]
+fn late_interaction_inputs_fit_the_max_length() {
+    let model = LateInteractionTextEmbedding::try_new(
+        LateInteractionInitOptions::new(LateInteractionModel::MxbaiEdgeColbert17M)
+            .with_max_length(8),
+    )
+    .unwrap();
+    let long = "a long text ".repeat(20);
+    assert_eq!(model.query_embed([&long], None).unwrap()[0].len(), 8);
+}
