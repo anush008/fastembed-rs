@@ -174,15 +174,14 @@ impl Bm25Options {
 /// adds the inverse document frequency. The token ids and weights match Python fastembed's
 /// `Qdrant/bm25`, so vectors made by either work together.
 ///
-/// ```no_run
-/// # fn main() -> fastembed::Result<()> {
+/// ```
 /// use fastembed::{Bm25, Bm25Options};
 ///
-/// let bm25 = Bm25::try_new(Bm25Options::default())?;
+/// // `Bm25::try_new` also drops the language's stopwords.
+/// let bm25 = Bm25::new(Bm25Options::default());
 /// let documents = bm25.embed(["Qdrant is a vector database written in Rust"]);
 /// let query = bm25.query_embed(["vector database"]);
-/// # Ok(())
-/// # }
+/// assert_eq!(query[0].indices.len(), 2);
 /// ```
 pub struct Bm25 {
     stemmer: Option<Stemmer>,
