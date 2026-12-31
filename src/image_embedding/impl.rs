@@ -175,7 +175,7 @@ impl ImageEmbedding {
         let output = images
             .chunks(batch_size)
             .map(|batch| {
-                let inputs = self.preprocess_batch(batch, |img| {
+                let inputs = self.preprocess_batch(batch.to_vec(), |img| {
                     image::ImageReader::new(Cursor::new(img))
                         .with_guessed_format()?
                         .decode()
@@ -213,7 +213,7 @@ impl ImageEmbedding {
         let output = images
             .chunks(batch_size)
             .map(|batch| {
-                let inputs = self.preprocess_batch(batch, |img| {
+                let inputs = self.preprocess_batch(batch.iter().collect(), |img| {
                     let reader = image::ImageReader::open(img)?;
                     decode_image(img.as_ref(), reader)
                         .map_err(|err| Error::ImageDecode(err.to_string()))
@@ -230,10 +230,10 @@ impl ImageEmbedding {
     }
 
     /// Decodes and preprocesses the images of one batch on up to [`MAX_DECODE_THREADS`] threads.
-    fn preprocess_batch<T: Sync>(
+    fn preprocess_batch<T: Send>(
         &self,
-        batch: &[T],
-        decode: impl Fn(&T) -> Result<DynamicImage> + Sync,
+        batch: Vec<T>,
+        decode: impl Fn(T) -> Result<DynamicImage> + Sync,
     ) -> Result<Vec<Array3<f32>>> {
         let threads = std::thread::available_parallelism()
             .map_or(1, |n| n.get())
@@ -243,13 +243,23 @@ impl ImageEmbedding {
         })
     }
 
-    /// Embed DynamicImages
-    pub fn embed_images(&self, imgs: Vec<DynamicImage>) -> Result<Vec<Embedding>> {
-        let inputs = imgs
-            .into_iter()
-            .map(|img| self.preprocessor.preprocess(img))
-            .collect::<Result<Vec<Array3<f32>>>>()?;
-        self.embed_preprocessed(inputs)
+    /// Method to generate image embeddings for decoded images, in batches like
+    /// [`Self::embed`].
+    pub fn embed_images(
+        &self,
+        images: Vec<DynamicImage>,
+        batch_size: Option<usize>,
+    ) -> Result<Vec<Embedding>> {
+        let batch_size = batch_size.unwrap_or(DEFAULT_BATCH_SIZE);
+        if batch_size == 0 {
+            return Err(Error::InvalidArgument(
+                "batch_size must be greater than 0".into(),
+            ));
+        }
+
+        in_batches(images, batch_size, |batch| {
+            self.embed_preprocessed(self.preprocess_batch(batch, Ok)?)
+        })
     }
 
     /// Embed images already prepared by this model's [`ImagePreprocessor`].
@@ -343,15 +353,32 @@ impl ImageEmbedding {
     }
 }
 
+/// `embed` run on `items` in batches of at most `batch_size`, the outputs joined in order.
+fn in_batches<T, O>(
+    items: Vec<T>,
+    batch_size: usize,
+    mut embed: impl FnMut(Vec<T>) -> Result<Vec<O>>,
+) -> Result<Vec<O>> {
+    let mut output = Vec::with_capacity(items.len());
+    let mut items = items.into_iter();
+    loop {
+        let batch: Vec<T> = items.by_ref().take(batch_size).collect();
+        if batch.is_empty() {
+            return Ok(output);
+        }
+        output.extend(embed(batch)?);
+    }
+}
+
 /// Decodes and preprocesses `items` in order, split into contiguous groups across `threads`
 /// threads. Each thread holds one decoded image at a time. The first decode error in `items` is
 /// returned, else the first preprocessing error, as one thread working through them in order
 /// would: a thread stops at a decode error, or once a decode error comes before its next item, and
 /// after a preprocessing error items further on are only decoded.
-fn preprocess_in_parallel<T: Sync, I, O: Send>(
+fn preprocess_in_parallel<T: Send, I, O: Send>(
     threads: usize,
-    items: &[T],
-    decode: impl Fn(&T) -> Result<I> + Sync,
+    items: Vec<T>,
+    decode: impl Fn(T) -> Result<I> + Sync,
     preprocess: impl Fn(I) -> Result<O> + Sync,
 ) -> Result<Vec<O>> {
     use std::sync::atomic::{AtomicUsize, Ordering};
@@ -364,7 +391,7 @@ fn preprocess_in_parallel<T: Sync, I, O: Send>(
 
     let first_decode_error = AtomicUsize::new(usize::MAX);
     let first_preprocess_error = AtomicUsize::new(usize::MAX);
-    let run = |start: usize, group: &[T]| {
+    let run = |start: usize, group: Vec<T>| {
         let mut done = Group {
             outputs: Vec::with_capacity(group.len()),
             decode_error: None,
@@ -396,16 +423,20 @@ fn preprocess_in_parallel<T: Sync, I, O: Send>(
         done
     };
 
-    let group_size = items.len().div_ceil(threads.max(1)).max(1);
-    let groups: Vec<Group<O>> = if group_size >= items.len() {
+    let len = items.len();
+    let group_size = len.div_ceil(threads.max(1)).max(1);
+    let groups: Vec<Group<O>> = if group_size >= len {
         vec![run(0, items)]
     } else {
+        let mut items = items.into_iter();
         let run = &run;
         std::thread::scope(|scope| {
-            let handles: Vec<_> = items
-                .chunks(group_size)
-                .enumerate()
-                .map(|(group, chunk)| scope.spawn(move || run(group * group_size, chunk)))
+            let handles: Vec<_> = (0..)
+                .step_by(group_size)
+                .map_while(|start| {
+                    let group: Vec<T> = items.by_ref().take(group_size).collect();
+                    (!group.is_empty()).then(|| scope.spawn(move || run(start, group)))
+                })
                 .collect();
             handles
                 .into_iter()
@@ -420,7 +451,7 @@ fn preprocess_in_parallel<T: Sync, I, O: Send>(
 
     // Groups are in item order, so the first error of each kind is in the first group that has one.
     let mut preprocess_error = None;
-    let mut outputs = Vec::with_capacity(items.len());
+    let mut outputs = Vec::with_capacity(len);
     for group in groups {
         if let Some(error) = group.decode_error {
             return Err(error);
@@ -451,8 +482,8 @@ mod tests {
         let items: Vec<usize> = (0..n).collect();
         let result = preprocess_in_parallel(
             threads,
-            &items,
-            |&item| match bad_decode.contains(&item) {
+            items,
+            |item| match bad_decode.contains(&item) {
                 true => Err(Error::ImageDecode(item.to_string())),
                 false => Ok(item),
             },
@@ -499,8 +530,8 @@ mod tests {
         let items: Vec<usize> = (0..100).collect();
         let result = preprocess_in_parallel(
             1,
-            &items,
-            |&item| {
+            items,
+            |item| {
                 decoded.fetch_add(1, Ordering::Relaxed);
                 match item {
                     0 => Err(Error::ImageDecode("bad".into())),
@@ -514,6 +545,17 @@ mod tests {
     }
 
     #[test]
+    fn in_batches_runs_full_batches_then_the_rest() {
+        let mut sizes = Vec::new();
+        let output = in_batches((0..5).collect(), 2, |batch| {
+            sizes.push(batch.len());
+            Ok(batch)
+        });
+        assert_eq!(output.unwrap(), [0, 1, 2, 3, 4]);
+        assert_eq!(sizes, [2, 2, 1]);
+    }
+
+    #[test]
     fn an_empty_batch_embeds_to_nothing() {
         let model = UserDefinedImageEmbeddingModel::new(
             crate::common::tests::relu_model_bytes(),
@@ -521,7 +563,7 @@ mod tests {
         );
         let model = ImageEmbedding::try_new_from_user_defined(model, Default::default()).unwrap();
         assert!(model.embed_preprocessed(Vec::new()).unwrap().is_empty());
-        assert!(model.embed_images(Vec::new()).unwrap().is_empty());
+        assert!(model.embed_images(Vec::new(), None).unwrap().is_empty());
     }
 
     #[test]
