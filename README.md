@@ -264,8 +264,7 @@ fastembed = { version = "8", features = ["qwen3"] }
 ```
 
 ```rust
-use fastembed::{DType, Device};
-use fastembed::Qwen3TextEmbedding;
+use fastembed::{DType, Device, Qwen3TextEmbedding};
 
 let device = Device::Cpu;
 let model = Qwen3TextEmbedding::from_hf(
@@ -290,8 +289,7 @@ println!("Embeddings length: {}", embeddings.len());
 For multimodal text/image usage with `Qwen/Qwen3-VL-Embedding-2B`:
 
 ```rust
-use fastembed::{DType, Device};
-use fastembed::Qwen3VLEmbedding;
+use fastembed::{DType, Device, Qwen3VLEmbedding};
 
 let device = Device::Cpu;
 let model = Qwen3VLEmbedding::from_hf(
@@ -311,8 +309,7 @@ println!("Text embeddings: {}", text_embeddings.len());
 Quantized GGUF files (for example from `Qwen/Qwen3-Embedding-4B-GGUF` or `Qwen/Qwen3-Embedding-8B-GGUF`) load with the same `qwen3` feature. The weights stay quantized in memory, and the tokenizer comes from the original model's repo:
 
 ```rust
-use fastembed::Device;
-use fastembed::Qwen3TextEmbedding;
+use fastembed::{Device, Qwen3TextEmbedding};
 
 let device = Device::Cpu;
 let model = Qwen3TextEmbedding::from_hf_gguf(
@@ -341,8 +338,7 @@ fastembed = { version = "8", features = ["nomic-v2-moe"] }
 ```
 
 ```rust
-use fastembed::{DType, Device};
-use fastembed::NomicV2MoeTextEmbedding;
+use fastembed::{DType, Device, NomicV2MoeTextEmbedding};
 
 let device = Device::Cpu;
 let model = NomicV2MoeTextEmbedding::from_hf(
@@ -366,8 +362,7 @@ fastembed = { version = "8", features = ["bert-text"] }
 ```
 
 ```rust
-use fastembed::{DType, Device};
-use fastembed::BertTextEmbedding;
+use fastembed::{BertTextEmbedding, DType, Device};
 
 let device = Device::Cpu;
 let model = BertTextEmbedding::from_hf(
@@ -397,8 +392,7 @@ fastembed = { version = "8", features = ["embeddinggemma-2"] }
 ```
 
 ```rust
-use fastembed::{DType, Device};
-use fastembed::EmbeddingGemma2TextEmbedding;
+use fastembed::{DType, Device, EmbeddingGemma2TextEmbedding};
 
 let model = EmbeddingGemma2TextEmbedding::from_hf(
     "google/embeddinggemma-2",
@@ -420,7 +414,7 @@ On Apple silicon, enable `metal` instead (it enables `embeddinggemma-2`) and pas
 
 ### Switching between models
 
-Every dense text model implements the `Embed` trait: `TextEmbedding` on ONNX Runtime, and `Qwen3TextEmbedding`, `NomicV2MoeTextEmbedding`, `BertTextEmbedding` and `EmbeddingGemma2TextEmbedding` on candle. Code that takes an `Embed` works with any of them, so changing models changes only the line that loads one.
+`TextEmbedding`, `Qwen3TextEmbedding`, `NomicV2MoeTextEmbedding`, `BertTextEmbedding` and `EmbeddingGemma2TextEmbedding` all implement `Embed`, so code written against it works with any of them.
 
 ```rust
 use fastembed::{DType, Device, Embed, Qwen3TextEmbedding, Result, TextEmbedding};
@@ -435,7 +429,7 @@ index(&mut onnx, &["Hello, World!"])?;
 index(&mut candle, &["Hello, World!"])?;
 ```
 
-`embed_batch` adds no task prompt, so put any query instruction or prefix in the text. `Box<dyn Embed>` works for picking a model at run time.
+`embed_batch` adds no prompt; put any query instruction in the text. `Box<dyn Embed>` also works.
 
 ### BGE-M3 Joint Embeddings
 
@@ -525,7 +519,7 @@ let model = TextEmbedding::try_new(
 
 ## Error handling
 
-The ONNX models return a typed [`fastembed::Error`](https://docs.rs/fastembed/latest/fastembed/enum.Error.html). The type is re-exported from the crate root. The enum is `#[non_exhaustive]`. New variants can be added in minor releases without breaking `match` arms. The candle models' own methods return `candle_core::Error`, which converts into `fastembed::Error` with `?`, and the shared [`Embed`](#switching-between-models) call returns `fastembed::Error` for every model.
+The ONNX models return a typed [`fastembed::Error`](https://docs.rs/fastembed/latest/fastembed/enum.Error.html). The type is re-exported from the crate root. The enum is `#[non_exhaustive]`. New variants can be added in minor releases without breaking `match` arms. The candle models return `candle_core::Error`, which converts into `fastembed::Error` with `?`.
 
 ```rust
 use fastembed::{Error, Result, TextEmbedding};
