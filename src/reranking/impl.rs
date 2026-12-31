@@ -151,11 +151,12 @@ impl TextRerank {
 
     /// Rerank documents using the reranker model and return the results sorted by score in descending order.
     ///
-    /// Accepts a query and a collection of documents implementing [`AsRef<str>`].
-    pub fn rerank<S: AsRef<str> + Send + Sync>(
+    /// Accepts a query and a collection of documents implementing [`AsRef<str>`]. They don't
+    /// have to be the same type, so a `&str` query goes with `Vec<String>` documents.
+    pub fn rerank<Q: AsRef<str>, D: AsRef<str> + Send + Sync>(
         &self,
-        query: S,
-        documents: impl AsRef<[S]>,
+        query: Q,
+        documents: impl AsRef<[D]>,
         return_documents: bool,
         batch_size: Option<usize>,
     ) -> Result<Vec<RerankResult>> {
@@ -241,6 +242,15 @@ mod tests {
         };
         assert!(matches!(build(2), Err(Error::InvalidArgument(_))));
         assert!(build(3).is_ok());
+    }
+
+    // Compiles only if the query and the documents can be different string types.
+    #[allow(dead_code)]
+    fn rerank_takes_a_str_query_with_string_documents(
+        model: &TextRerank,
+        documents: Vec<String>,
+    ) -> Result<Vec<RerankResult>> {
+        model.rerank("query", &documents, false, None)
     }
 
     #[test]
