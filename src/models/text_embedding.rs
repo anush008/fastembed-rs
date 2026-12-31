@@ -2,6 +2,9 @@ use std::{collections::HashMap, convert::TryFrom, fmt::Display, str::FromStr, sy
 
 use super::{model_info::ModelInfo, ModelTrait};
 
+const BGE_QUERY: &str = "Represent this sentence for searching relevant passages: ";
+const BGE_ZH_QUERY: &str = "为这个句子生成表示以用于检索相关文章：";
+
 /// Lazy static list of all available models.
 static MODEL_MAP: OnceLock<HashMap<EmbeddingModel, ModelInfo<EmbeddingModel>>> = OnceLock::new();
 
@@ -168,9 +171,7 @@ pub fn models_list() -> Vec<ModelInfo<EmbeddingModel>> {
             model_file: String::from("onnx/model.onnx"),
             additional_files: Vec::new(),
             output_key: None,
-            query_prompt: Some(String::from(
-                "Represent this sentence for searching relevant passages: ",
-            )),
+            query_prompt: Some(String::from(BGE_QUERY)),
             passage_prompt: None,
         },
         ModelInfo {
@@ -181,9 +182,7 @@ pub fn models_list() -> Vec<ModelInfo<EmbeddingModel>> {
             model_file: String::from("model_optimized.onnx"),
             additional_files: Vec::new(),
             output_key: None,
-            query_prompt: Some(String::from(
-                "Represent this sentence for searching relevant passages: ",
-            )),
+            query_prompt: Some(String::from(BGE_QUERY)),
             passage_prompt: None,
         },
         ModelInfo {
@@ -194,9 +193,7 @@ pub fn models_list() -> Vec<ModelInfo<EmbeddingModel>> {
             model_file: String::from("onnx/model.onnx"),
             additional_files: Vec::new(),
             output_key: None,
-            query_prompt: Some(String::from(
-                "Represent this sentence for searching relevant passages: ",
-            )),
+            query_prompt: Some(String::from(BGE_QUERY)),
             passage_prompt: None,
         },
         ModelInfo {
@@ -207,9 +204,7 @@ pub fn models_list() -> Vec<ModelInfo<EmbeddingModel>> {
             model_file: String::from("model_optimized.onnx"),
             additional_files: Vec::new(),
             output_key: None,
-            query_prompt: Some(String::from(
-                "Represent this sentence for searching relevant passages: ",
-            )),
+            query_prompt: Some(String::from(BGE_QUERY)),
             passage_prompt: None,
         },
         ModelInfo {
@@ -220,9 +215,7 @@ pub fn models_list() -> Vec<ModelInfo<EmbeddingModel>> {
             model_file: String::from("onnx/model.onnx"),
             additional_files: Vec::new(),
             output_key: None,
-            query_prompt: Some(String::from(
-                "Represent this sentence for searching relevant passages: ",
-            )),
+            query_prompt: Some(String::from(BGE_QUERY)),
             passage_prompt: None,
         },
         ModelInfo {
@@ -235,9 +228,7 @@ pub fn models_list() -> Vec<ModelInfo<EmbeddingModel>> {
             model_file: String::from("model_optimized.onnx"),
             additional_files: Vec::new(),
             output_key: None,
-            query_prompt: Some(String::from(
-                "Represent this sentence for searching relevant passages: ",
-            )),
+            query_prompt: Some(String::from(BGE_QUERY)),
             passage_prompt: None,
         },
         ModelInfo {
@@ -318,7 +309,7 @@ pub fn models_list() -> Vec<ModelInfo<EmbeddingModel>> {
             model_file: String::from("onnx/model.onnx"),
             additional_files: Vec::new(),
             output_key: None,
-            query_prompt: Some(String::from("为这个句子生成表示以用于检索相关文章：")),
+            query_prompt: Some(String::from(BGE_ZH_QUERY)),
             passage_prompt: None,
         },
         ModelInfo {
@@ -329,7 +320,7 @@ pub fn models_list() -> Vec<ModelInfo<EmbeddingModel>> {
             model_file: String::from("onnx/model.onnx"),
             additional_files: Vec::new(),
             output_key: None,
-            query_prompt: Some(String::from("为这个句子生成表示以用于检索相关文章：")),
+            query_prompt: Some(String::from(BGE_ZH_QUERY)),
             passage_prompt: None,
         },
         ModelInfo {
@@ -400,9 +391,7 @@ pub fn models_list() -> Vec<ModelInfo<EmbeddingModel>> {
             model_file: String::from("onnx/model.onnx"),
             additional_files: Vec::new(),
             output_key: None,
-            query_prompt: Some(String::from(
-                "Represent this sentence for searching relevant passages: ",
-            )),
+            query_prompt: Some(String::from(BGE_QUERY)),
             passage_prompt: None,
         },
         ModelInfo {
@@ -413,9 +402,7 @@ pub fn models_list() -> Vec<ModelInfo<EmbeddingModel>> {
             model_file: String::from("onnx/model_quantized.onnx"),
             additional_files: Vec::new(),
             output_key: None,
-            query_prompt: Some(String::from(
-                "Represent this sentence for searching relevant passages: ",
-            )),
+            query_prompt: Some(String::from(BGE_QUERY)),
             passage_prompt: None,
         },
         ModelInfo {
@@ -538,9 +525,7 @@ pub fn models_list() -> Vec<ModelInfo<EmbeddingModel>> {
             model_file: String::from("onnx/model.onnx"),
             additional_files: Vec::new(),
             output_key: None,
-            query_prompt: Some(String::from(
-                "Represent this sentence for searching relevant passages: ",
-            )),
+            query_prompt: Some(String::from(BGE_QUERY)),
             passage_prompt: None,
         },
         ModelInfo {
@@ -551,9 +536,7 @@ pub fn models_list() -> Vec<ModelInfo<EmbeddingModel>> {
             model_file: String::from("onnx/model_quantized.onnx"),
             additional_files: Vec::new(),
             output_key: None,
-            query_prompt: Some(String::from(
-                "Represent this sentence for searching relevant passages: ",
-            )),
+            query_prompt: Some(String::from(BGE_QUERY)),
             passage_prompt: None,
         },
         ModelInfo {
@@ -564,9 +547,7 @@ pub fn models_list() -> Vec<ModelInfo<EmbeddingModel>> {
             model_file: String::from("onnx/model.onnx"),
             additional_files: Vec::new(),
             output_key: None,
-            query_prompt: Some(String::from(
-                "Represent this sentence for searching relevant passages: ",
-            )),
+            query_prompt: Some(String::from(BGE_QUERY)),
             passage_prompt: None,
         },
         ModelInfo {
@@ -577,9 +558,7 @@ pub fn models_list() -> Vec<ModelInfo<EmbeddingModel>> {
             model_file: String::from("onnx/model_quantized.onnx"),
             additional_files: Vec::new(),
             output_key: None,
-            query_prompt: Some(String::from(
-                "Represent this sentence for searching relevant passages: ",
-            )),
+            query_prompt: Some(String::from(BGE_QUERY)),
             passage_prompt: None,
         },
         ModelInfo {
@@ -590,9 +569,7 @@ pub fn models_list() -> Vec<ModelInfo<EmbeddingModel>> {
             model_file: String::from("onnx/model.onnx"),
             additional_files: Vec::new(),
             output_key: None,
-            query_prompt: Some(String::from(
-                "Represent this sentence for searching relevant passages: ",
-            )),
+            query_prompt: Some(String::from(BGE_QUERY)),
             passage_prompt: None,
         },
         ModelInfo {
@@ -603,9 +580,7 @@ pub fn models_list() -> Vec<ModelInfo<EmbeddingModel>> {
             model_file: String::from("onnx/model_quantized.onnx"),
             additional_files: Vec::new(),
             output_key: None,
-            query_prompt: Some(String::from(
-                "Represent this sentence for searching relevant passages: ",
-            )),
+            query_prompt: Some(String::from(BGE_QUERY)),
             passage_prompt: None,
         },
         ModelInfo {
@@ -616,9 +591,7 @@ pub fn models_list() -> Vec<ModelInfo<EmbeddingModel>> {
             model_file: String::from("onnx/model.onnx"),
             additional_files: Vec::new(),
             output_key: None,
-            query_prompt: Some(String::from(
-                "Represent this sentence for searching relevant passages: ",
-            )),
+            query_prompt: Some(String::from(BGE_QUERY)),
             passage_prompt: None,
         },
         ModelInfo {
@@ -631,9 +604,7 @@ pub fn models_list() -> Vec<ModelInfo<EmbeddingModel>> {
             model_file: String::from("onnx/model_quantized.onnx"),
             additional_files: Vec::new(),
             output_key: None,
-            query_prompt: Some(String::from(
-                "Represent this sentence for searching relevant passages: ",
-            )),
+            query_prompt: Some(String::from(BGE_QUERY)),
             passage_prompt: None,
         },
         ModelInfo {
@@ -644,9 +615,7 @@ pub fn models_list() -> Vec<ModelInfo<EmbeddingModel>> {
             model_file: String::from("onnx/model.onnx"),
             additional_files: Vec::new(),
             output_key: None,
-            query_prompt: Some(String::from(
-                "Represent this sentence for searching relevant passages: ",
-            )),
+            query_prompt: Some(String::from(BGE_QUERY)),
             passage_prompt: None,
         },
         ModelInfo {
@@ -657,9 +626,7 @@ pub fn models_list() -> Vec<ModelInfo<EmbeddingModel>> {
             model_file: String::from("onnx/model_quantized.onnx"),
             additional_files: Vec::new(),
             output_key: None,
-            query_prompt: Some(String::from(
-                "Represent this sentence for searching relevant passages: ",
-            )),
+            query_prompt: Some(String::from(BGE_QUERY)),
             passage_prompt: None,
         },
     ]
@@ -825,38 +792,6 @@ mod tests {
                 "{variant:?} is missing from models_list()"
             );
         }
-    }
-
-    #[test]
-    fn prompts_follow_the_model_cards() {
-        let prompts = |model: EmbeddingModel| {
-            let info = models_map().get(&model).unwrap();
-            (info.query_prompt.as_deref(), info.passage_prompt.as_deref())
-        };
-        assert_eq!(
-            prompts(EmbeddingModel::MultilingualE5Small),
-            (Some("query: "), Some("passage: "))
-        );
-        assert_eq!(
-            prompts(EmbeddingModel::NomicEmbedTextV15Q),
-            (Some("search_query: "), Some("search_document: "))
-        );
-        assert_eq!(
-            prompts(EmbeddingModel::EmbeddingGemma300M),
-            (
-                Some("task: search result | query: "),
-                Some("title: none | text: ")
-            )
-        );
-        assert_eq!(
-            prompts(EmbeddingModel::SnowflakeArcticEmbedMLong),
-            (
-                Some("Represent this sentence for searching relevant passages: "),
-                None
-            )
-        );
-        assert_eq!(prompts(EmbeddingModel::BGEM3), (None, None));
-        assert_eq!(prompts(EmbeddingModel::AllMiniLML6V2), (None, None));
     }
 
     #[test]

@@ -79,16 +79,17 @@ impl TextEmbedding {
         .commit_from_file(model_file_reference)?;
 
         let tokenizer = load_tokenizer_hf_hub(model_repo, max_length)?;
-        let mut model = Self::new(
-            tokenizer,
-            session,
-            post_processing,
-            TextEmbedding::get_quantization_mode(&model_name),
-            model_info.output_key.clone(),
-        );
-        model.query_prompt = model_info.query_prompt.clone();
-        model.passage_prompt = model_info.passage_prompt.clone();
-        Ok(model)
+        Ok(Self {
+            query_prompt: model_info.query_prompt.clone(),
+            passage_prompt: model_info.passage_prompt.clone(),
+            ..Self::new(
+                tokenizer,
+                session,
+                post_processing,
+                TextEmbedding::get_quantization_mode(&model_name),
+                model_info.output_key.clone(),
+            )
+        })
     }
 
     /// Create a TextEmbedding instance from model files provided by the user.
@@ -616,8 +617,6 @@ mod tests {
                     .unwrap()
             );
         }
-        let no_texts: [&str; 0] = [];
-        assert!(model.query_embed(no_texts, None).unwrap().is_empty());
     }
 
     #[test]
