@@ -457,7 +457,10 @@ impl TextEmbedding {
                 .into_iter()
                 .enumerate()
                 .collect();
-            encodings.sort_by_key(|(_, encoding)| encoding.len());
+            // Without padding, only texts of one length can share a batch, as given.
+            if self.tokenizer.get_padding().is_some() {
+                encodings.sort_by_key(|(_, encoding)| encoding.len());
+            }
             let mut sorted = encodings.into_iter();
             loop {
                 let (rows, batch): (Vec<usize>, Vec<_>) = sorted.by_ref().take(batch_size).unzip();
@@ -624,6 +627,14 @@ mod tests {
         let mut model = token_ids_model(Some(5), None);
         let texts = [fits, too_long].repeat(2);
         assert_eq!(model.embed(&texts, Some(2)).unwrap().len(), 4);
+
+        // Without padding, batches keep the given order.
+        let mut model = token_ids_model(None, None);
+        let file = crate::common::tests::bert_tokenizer_files().tokenizer_file;
+        model.tokenizer = tokenizers::from_bytes(file).unwrap();
+        assert!(model.tokenizer.get_padding().is_none());
+        let texts = ["hello hello", "hello hello", "hello"];
+        assert_eq!(model.embed(texts, Some(2)).unwrap().len(), 3);
     }
 
     #[test]
