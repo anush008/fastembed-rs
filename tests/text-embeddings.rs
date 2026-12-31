@@ -753,6 +753,16 @@ fn test_output_dim_matches_python_counterparts() {
                 [0.025528, 0.065918, 0.000761, -0.013145, -0.067017, 0.012444],
             ],
         ),
+        (
+            EmbeddingModel::PolarisEmbedBaseENV1,
+            256,
+            [
+                [
+                    -0.042749, -0.030103, -0.113204, -0.026865, -0.016668, 0.086207,
+                ],
+                [0.024176, -0.017404, 0.025719, 0.051391, 0.006918, 0.034425],
+            ],
+        ),
     ];
     for (model_name, dim, expected) in cases {
         let model = TextEmbedding::try_new(
