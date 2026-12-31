@@ -1,12 +1,11 @@
-use crate::common::HubRepo;
 #[cfg(feature = "hf-hub")]
-use crate::common::SessionPool;
+use crate::common::HubRepo;
 #[cfg(feature = "hf-hub")]
 use crate::common::{init_session_builder, load_tokenizer_hf_hub};
 #[cfg(feature = "hf-hub")]
 use crate::models::sparse::IDF_FILE;
 use crate::{
-    common::{encode_batch, load_tokenizer, Error, Result},
+    common::{encode_batch, load_tokenizer, Error, Result, SessionPool},
     models::sparse::{models_list, SparseModel},
     text_embedding::InitOptionsUserDefined,
     ModelInfo, SparseEmbedding,

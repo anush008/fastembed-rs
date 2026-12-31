@@ -1,6 +1,5 @@
-use crate::common::HubRepo;
 #[cfg(feature = "hf-hub")]
-use crate::common::SessionPool;
+use crate::common::HubRepo;
 use image::DynamicImage;
 use ndarray::{Array3, ArrayView3};
 use ort::value::Value;
@@ -9,7 +8,7 @@ use std::path::PathBuf;
 use std::{io::Cursor, path::Path};
 
 use crate::{
-    common::{decode_image, init_session_builder, normalize, Error, Result},
+    common::{decode_image, init_session_builder, normalize, Error, Result, SessionPool},
     models::image_embedding::models_list,
     Embedding, ImageEmbeddingModel, ModelInfo,
 };

@@ -232,8 +232,7 @@ let handles: Vec<_> = (0..4)
     })
     .collect();
 for handle in handles {
-    let embeddings = handle.join().unwrap()?;
-    println!("{} embedding", embeddings.len());
+    handle.join().unwrap()?;
 }
 ```
 

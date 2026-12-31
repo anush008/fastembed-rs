@@ -1,9 +1,9 @@
-use crate::common::load_tokenizer_hf_hub;
 #[cfg(feature = "hf-hub")]
-use crate::common::SessionPool;
+use crate::common::load_tokenizer_hf_hub;
 use crate::{
     common::{
         check_pair_truncation, encode_batch, init_session_builder, load_tokenizer, Error, Result,
+        SessionPool,
     },
     models::reranking::reranker_model_list,
     similarity::by_score_descending,

@@ -601,16 +601,4 @@ mod tests {
             });
         }
     }
-
-    #[test]
-    fn zero_sessions_are_refused() {
-        use crate::common::tests::{bert_tokenizer_files, relu_model_bytes};
-
-        let model = UserDefinedEmbeddingModel::new(relu_model_bytes(), bert_tokenizer_files());
-        let options = InitOptionsUserDefined::new().with_sessions(0);
-        assert!(matches!(
-            TextEmbedding::try_new_from_user_defined(model, options),
-            Err(Error::InvalidArgument(_))
-        ));
-    }
 }

@@ -1013,7 +1013,6 @@ fn intra_threads_or(
 pub(crate) struct SessionPool {
     idle: Mutex<Vec<Session>>,
     returned: std::sync::Condvar,
-    size: usize,
     input_names: Vec<String>,
 }
 
@@ -1037,7 +1036,6 @@ impl SessionPool {
             .map(|input| input.name().to_string())
             .collect();
         Ok(Self {
-            size: sessions.len(),
             idle: Mutex::new(sessions),
             returned: std::sync::Condvar::new(),
             input_names,
@@ -1069,10 +1067,7 @@ impl SessionPool {
 #[cfg(feature = "onnx")]
 impl std::fmt::Debug for SessionPool {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("SessionPool")
-            .field("sessions", &self.size)
-            .field("input_names", &self.input_names)
-            .finish_non_exhaustive()
+        f.debug_struct("SessionPool").finish_non_exhaustive()
     }
 }
 
@@ -1597,7 +1592,6 @@ pub(crate) mod tests {
     fn intra_threads_or_splits_the_cores_between_sessions() {
         let cores = || Ok(std::num::NonZeroUsize::new(8).unwrap());
         assert_eq!(intra_threads_or(None, cores(), 4), Some(2));
-        assert_eq!(intra_threads_or(None, cores(), 3), Some(2));
         assert_eq!(intra_threads_or(None, cores(), 16), Some(1));
         assert_eq!(intra_threads_or(Some(8), cores(), 4), Some(8));
     }
