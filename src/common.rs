@@ -205,20 +205,15 @@ impl TokenizerFiles {
 /// `load_tokenizer` function, which expects bytes from any source.
 #[cfg(all(feature = "onnx", feature = "hf-hub"))]
 pub fn load_tokenizer_hf_hub(model_repo: HubRepo, max_length: usize) -> Result<Tokenizer> {
-    // Repos saved by transformers 5 have no special_tokens_map.json. Once the tokenizer is in
-    // the cache, a map that is not there too was not in the repo, and is not asked for again.
-    let downloaded = model_repo.cache.get("tokenizer.json").is_some();
-    let special_tokens_map_file = match model_repo.cache.get("special_tokens_map.json") {
-        Some(path) => std::fs::read(path)?,
-        None if downloaded => b"{}".to_vec(),
-        None => match model_repo.get("special_tokens_map.json") {
-            Ok(path) => std::fs::read(path)?,
-            Err(error) if is_not_found(&error) => b"{}".to_vec(),
-            Err(error) => return Err(error.into()),
-        },
-    };
+    let tokenizer_path = model_repo.get("tokenizer.json")?;
+    // Repos saved by transformers 5 have no special_tokens_map.json.
+    let special_tokens_map_file =
+        match model_repo.get_optional("special_tokens_map.json", &tokenizer_path)? {
+            Some(path) => std::fs::read(path)?,
+            None => b"{}".to_vec(),
+        };
     let tokenizer_files: TokenizerFiles = TokenizerFiles {
-        tokenizer_file: std::fs::read(model_repo.get("tokenizer.json")?)?,
+        tokenizer_file: std::fs::read(tokenizer_path)?,
         config_file: std::fs::read(&model_repo.get("config.json")?)?,
         special_tokens_map_file,
         tokenizer_config_file: std::fs::read(&model_repo.get("tokenizer_config.json")?)?,
@@ -733,6 +728,49 @@ impl HubRepo {
             |seconds| std::thread::sleep(std::time::Duration::from_secs(seconds)),
         )
     }
+
+    /// `file`, or `None` when the repo has none. A file found missing is marked as such in
+    /// the cache, as huggingface_hub does, and not asked for again. `cached` is a file of the
+    /// repo that is in the cache already.
+    #[cfg(feature = "onnx")]
+    pub(crate) fn get_optional(
+        &self,
+        file: &str,
+        cached: &std::path::Path,
+    ) -> std::result::Result<Option<PathBuf>, ApiError> {
+        if let Some(path) = self.cache.get(file) {
+            return Ok(Some(path));
+        }
+        let marker = no_exist_marker(cached, file);
+        if marker.as_ref().is_some_and(|marker| marker.exists()) {
+            return Ok(None);
+        }
+        match self.get(file) {
+            Ok(path) => Ok(Some(path)),
+            Err(error) if is_not_found(&error) => {
+                if let Some(marker) = marker {
+                    // Without the mark, the next load asks again.
+                    let _ = std::fs::create_dir_all(marker.parent().unwrap_or(&marker))
+                        .and_then(|_| std::fs::File::create(&marker));
+                }
+                Ok(None)
+            }
+            Err(error) => Err(error),
+        }
+    }
+}
+
+/// Where huggingface_hub marks `file` as missing from the commit of `cached`, a file at
+/// `<repo>/snapshots/<commit>/` in the cache: `<repo>/.no_exist/<commit>/<file>`.
+#[cfg(all(feature = "onnx", feature = "hf-hub"))]
+fn no_exist_marker(cached: &std::path::Path, file: &str) -> Option<PathBuf> {
+    let snapshot = cached.parent()?;
+    let repo = snapshot.parent()?.parent()?;
+    Some(
+        repo.join(".no_exist")
+            .join(snapshot.file_name()?)
+            .join(file),
+    )
 }
 
 #[cfg(all(feature = "onnx", feature = "hf-hub"))]
@@ -2116,6 +2154,19 @@ pub(crate) mod tests {
             b"{}"
         );
         std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[cfg(feature = "hf-hub")]
+    #[test]
+    fn a_missing_file_is_marked_where_huggingface_hub_marks_it() {
+        let repo = std::path::Path::new("cache/models--org--name");
+        assert_eq!(
+            no_exist_marker(
+                &repo.join("snapshots/abc123/tokenizer.json"),
+                "special_tokens_map.json"
+            ),
+            Some(repo.join(".no_exist/abc123/special_tokens_map.json"))
+        );
     }
 
     /// Batches of `texts` from [`run_length_sorted`]: the rows of each, and its width.

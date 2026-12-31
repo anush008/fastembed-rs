@@ -105,7 +105,8 @@ impl LateInteractionTextEmbedding {
         &self.model
     }
 
-    /// One normalized vector per token of each document, without padding and punctuation.
+    /// One normalized vector per token of each document, without padding. Punctuation has no
+    /// vectors either, except in [`LateInteractionModel::MLateOn`].
     ///
     /// `batch_size` defaults to 32.
     pub fn embed<S: AsRef<str> + Send + Sync>(
