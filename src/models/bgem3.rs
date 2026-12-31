@@ -35,19 +35,23 @@ impl Display for Bgem3Model {
 }
 
 impl FromStr for Bgem3Model {
-    type Err = String;
+    type Err = crate::Error;
 
     fn from_str(s: &str) -> Result<Self, Self::Err> {
         models_list()
             .into_iter()
             .find(|m| m.model_code.eq_ignore_ascii_case(s))
             .map(|m| m.model)
-            .ok_or_else(|| format!("Unknown BGEM3 model: {s}"))
+            .ok_or_else(|| crate::Error::UnknownModel {
+                kind: "BGE-M3 model",
+                name: s.to_string(),
+                expected: format!("a model code such as {}", Self::default()),
+            })
     }
 }
 
 impl TryFrom<String> for Bgem3Model {
-    type Error = String;
+    type Error = crate::Error;
 
     fn try_from(value: String) -> Result<Self, Self::Error> {
         value.parse()

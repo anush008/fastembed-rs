@@ -140,6 +140,13 @@ pub enum Error {
     #[error("candle error: {0}")]
     Candle(#[from] candle_core::Error),
 
+    #[error("unknown {kind} `{name}`, expected {expected}")]
+    UnknownModel {
+        kind: &'static str,
+        name: String,
+        expected: String,
+    },
+
     #[error("{0}")]
     Other(String),
 }

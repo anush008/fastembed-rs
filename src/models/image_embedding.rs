@@ -90,19 +90,23 @@ impl Display for ImageEmbeddingModel {
 }
 
 impl FromStr for ImageEmbeddingModel {
-    type Err = String;
+    type Err = crate::Error;
 
     fn from_str(s: &str) -> Result<Self, Self::Err> {
         models_list()
             .into_iter()
             .find(|m| m.model_code.eq_ignore_ascii_case(s))
             .map(|m| m.model)
-            .ok_or_else(|| format!("Unknown embedding model: {s}"))
+            .ok_or_else(|| crate::Error::UnknownModel {
+                kind: "image embedding model",
+                name: s.to_string(),
+                expected: format!("a model code such as {}", Self::default()),
+            })
     }
 }
 
 impl TryFrom<String> for ImageEmbeddingModel {
-    type Error = String;
+    type Error = crate::Error;
 
     fn try_from(value: String) -> Result<Self, Self::Error> {
         value.parse()
@@ -142,5 +146,20 @@ mod tests {
                 "{variant:?} is missing from models_list(); get_model_info would panic"
             );
         }
+    }
+
+    #[test]
+    fn an_unknown_model_code_is_an_error_that_names_a_known_one() {
+        fn parse(code: &str) -> Result<ImageEmbeddingModel, Box<dyn std::error::Error>> {
+            Ok(code.parse()?)
+        }
+        assert_eq!(
+            parse("Qdrant/clip-ViT-B-32-vision").unwrap(),
+            ImageEmbeddingModel::ClipVitB32
+        );
+        assert_eq!(
+            parse("clip").unwrap_err().to_string(),
+            "unknown image embedding model `clip`, expected a model code such as Qdrant/clip-ViT-B-32-vision"
+        );
     }
 }

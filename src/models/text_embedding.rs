@@ -670,19 +670,23 @@ impl Display for EmbeddingModel {
 }
 
 impl FromStr for EmbeddingModel {
-    type Err = String;
+    type Err = crate::Error;
 
     fn from_str(s: &str) -> Result<Self, Self::Err> {
         models_map()
             .keys()
             .find(|m| format!("{:?}", m).eq_ignore_ascii_case(s))
             .cloned()
-            .ok_or_else(|| format!("Unknown embedding model: {s}"))
+            .ok_or_else(|| crate::Error::UnknownModel {
+                kind: "embedding model",
+                name: s.to_string(),
+                expected: format!("a variant name such as {:?}", Self::default()),
+            })
     }
 }
 
 impl TryFrom<String> for EmbeddingModel {
-    type Error = String;
+    type Error = crate::Error;
 
     fn try_from(value: String) -> Result<Self, Self::Error> {
         value.parse()
