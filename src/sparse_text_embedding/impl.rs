@@ -5,7 +5,10 @@ use crate::common::{init_session_builder, load_tokenizer_hf_hub};
 #[cfg(feature = "hf-hub")]
 use crate::models::sparse::IDF_FILE;
 use crate::{
-    common::{encode_batch, load_tokenizer, token_counts, Error, Result, SessionPool},
+    common::{
+        encode_unpadded, load_tokenizer, run_length_sorted, token_counts, Error, Result,
+        SessionPool,
+    },
     models::sparse::{models_list, SparseModel},
     text_embedding::InitOptionsUserDefined,
     ModelInfo, SparseEmbedding,
@@ -132,10 +135,12 @@ impl SparseTextEmbedding {
             .filter(|(_, token)| token.special)
             .map(|(id, _)| id as usize)
             .collect();
+        let fixed_length = session.fixed_length();
         Self {
             tokenizer,
             session,
             need_token_type_ids,
+            fixed_length,
             model,
             special_token_ids,
             token_id_to_idf,
@@ -216,48 +221,59 @@ impl SparseTextEmbedding {
             ));
         }
 
-        let mut output = Vec::with_capacity(texts.len());
-        for batch in texts.chunks(batch_size) {
-            let inputs: Vec<&str> = batch.iter().map(|text| text.as_ref()).collect();
-            let mut encoded = encode_batch(&self.tokenizer, inputs)?;
-            let session_inputs = encoded.session_inputs(self.need_token_type_ids)?;
+        let mut output = vec![SparseEmbedding::default(); texts.len()];
+        run_length_sorted(
+            &self.tokenizer,
+            texts.len(),
+            batch_size,
+            self.fixed_length,
+            |range| {
+                let inputs: Vec<&str> = texts[range].iter().map(|text| text.as_ref()).collect();
+                encode_unpadded(&self.tokenizer, inputs)
+            },
+            |rows, mut encoded| {
+                let session_inputs = encoded.session_inputs(self.need_token_type_ids)?;
 
-            let mut session = self.session.get();
-            let outputs = session
-                .run(session_inputs)
-                .map_err(|e| Error::OrtSession(e.to_string()))?;
+                let mut session = self.session.get();
+                let outputs = session
+                    .run(session_inputs)
+                    .map_err(|e| Error::OrtSession(e.to_string()))?;
 
-            let embeddings = match self.model {
-                SparseModel::SPLADEPPV1 => {
-                    let logits = extract_output(&outputs, "last_hidden_state")?;
-                    Self::post_process_splade(&logits, &encoded.attention_mask)?
+                let embeddings = match self.model {
+                    SparseModel::SPLADEPPV1 => {
+                        let logits = extract_output(&outputs, "last_hidden_state")?;
+                        Self::post_process_splade(&logits, &encoded.attention_mask)?
+                    }
+                    SparseModel::BGEM3 => {
+                        let output_key =
+                            outputs
+                                .keys()
+                                .next()
+                                .ok_or_else(|| Error::OutputKeyMissing {
+                                    key: "<first output>".into(),
+                                })?;
+                        let hidden_states = extract_output(&outputs, output_key)?;
+                        Self::post_process_bgem3(
+                            &hidden_states,
+                            &encoded.input_ids,
+                            &encoded.attention_mask,
+                        )?
+                    }
+                    SparseModel::OpenSearchNeuralSparseDocV3Gte => {
+                        let logits = extract_output(&outputs, "logits")?;
+                        Self::post_process_if_splade(
+                            &logits,
+                            &encoded.attention_mask,
+                            &self.special_token_ids,
+                        )?
+                    }
+                };
+                for (&row, embedding) in rows.iter().zip(embeddings) {
+                    output[row] = embedding;
                 }
-                SparseModel::BGEM3 => {
-                    let output_key =
-                        outputs
-                            .keys()
-                            .next()
-                            .ok_or_else(|| Error::OutputKeyMissing {
-                                key: "<first output>".into(),
-                            })?;
-                    let hidden_states = extract_output(&outputs, output_key)?;
-                    Self::post_process_bgem3(
-                        &hidden_states,
-                        &encoded.input_ids,
-                        &encoded.attention_mask,
-                    )?
-                }
-                SparseModel::OpenSearchNeuralSparseDocV3Gte => {
-                    let logits = extract_output(&outputs, "logits")?;
-                    Self::post_process_if_splade(
-                        &logits,
-                        &encoded.attention_mask,
-                        &self.special_token_ids,
-                    )?
-                }
-            };
-            output.extend(embeddings);
-        }
+                Ok(())
+            },
+        )?;
 
         Ok(output)
     }
