@@ -1,13 +1,4 @@
-#[cfg(all(
-    feature = "hf-hub",
-    any(
-        feature = "onnx",
-        feature = "qwen3-text",
-        feature = "nomic-v2-moe",
-        feature = "bert-text",
-        feature = "embeddinggemma-2"
-    )
-))]
+#[cfg(feature = "hf-hub")]
 use hf_hub::api::sync::{ApiBuilder, ApiError, ApiRepo};
 #[cfg(feature = "onnx")]
 use ndarray::Array2;
@@ -23,16 +14,7 @@ use ort::{
 };
 #[cfg(feature = "onnx")]
 use std::borrow::Cow;
-#[cfg(all(
-    feature = "hf-hub",
-    any(
-        feature = "onnx",
-        feature = "qwen3-text",
-        feature = "nomic-v2-moe",
-        feature = "bert-text",
-        feature = "embeddinggemma-2"
-    )
-))]
+#[cfg(feature = "hf-hub")]
 use std::path::PathBuf;
 #[cfg(feature = "onnx")]
 use std::sync::{Mutex, PoisonError};
@@ -644,16 +626,7 @@ pub fn normalize(v: &[f32]) -> Vec<f32> {
 /// HF_ENDPOINT modifies the URL for the HuggingFace location.
 /// HF_TOKEN authenticates the requests. Without it the token written by
 /// `huggingface-cli login` is used when present.
-#[cfg(all(
-    feature = "hf-hub",
-    any(
-        feature = "onnx",
-        feature = "qwen3-text",
-        feature = "nomic-v2-moe",
-        feature = "bert-text",
-        feature = "embeddinggemma-2"
-    )
-))]
+#[cfg(feature = "hf-hub")]
 pub fn pull_from_hf(
     model_name: String,
     default_cache_dir: PathBuf,
@@ -691,31 +664,13 @@ pub fn pull_from_hf(
 }
 
 /// A model repository on the Hugging Face Hub.
-#[cfg(all(
-    feature = "hf-hub",
-    any(
-        feature = "onnx",
-        feature = "qwen3-text",
-        feature = "nomic-v2-moe",
-        feature = "bert-text",
-        feature = "embeddinggemma-2"
-    )
-))]
+#[cfg(feature = "hf-hub")]
 pub struct HubRepo {
     repo: ApiRepo,
     cache: hf_hub::CacheRepo,
 }
 
-#[cfg(all(
-    feature = "hf-hub",
-    any(
-        feature = "onnx",
-        feature = "qwen3-text",
-        feature = "nomic-v2-moe",
-        feature = "bert-text",
-        feature = "embeddinggemma-2"
-    )
-))]
+#[cfg(feature = "hf-hub")]
 impl HubRepo {
     /// The path of `file` in the cache. The file is downloaded when it is not there.
     ///
@@ -787,16 +742,7 @@ fn is_not_found(error: &ApiError) -> bool {
 
 /// `fetch`, tried up to three more times, after 1, 2 and 4 seconds, while it fails in a way
 /// that may pass: a status of 429 or 5xx, or a connection that fails or times out.
-#[cfg(all(
-    feature = "hf-hub",
-    any(
-        feature = "onnx",
-        feature = "qwen3-text",
-        feature = "nomic-v2-moe",
-        feature = "bert-text",
-        feature = "embeddinggemma-2"
-    )
-))]
+#[cfg(feature = "hf-hub")]
 fn retry_transient<T>(
     mut fetch: impl FnMut() -> std::result::Result<T, ApiError>,
     mut pause: impl FnMut(u64),
@@ -823,16 +769,7 @@ fn retry_transient<T>(
 /// `fetch`, tried again when it fails on the lock of a download that writes to disk. `cached`
 /// looks for the file in the cache. `pause` is the wait between two looks at the partial
 /// file of that download: one second.
-#[cfg(all(
-    feature = "hf-hub",
-    any(
-        feature = "onnx",
-        feature = "qwen3-text",
-        feature = "nomic-v2-moe",
-        feature = "bert-text",
-        feature = "embeddinggemma-2"
-    )
-))]
+#[cfg(feature = "hf-hub")]
 fn wait_for_download<T>(
     mut fetch: impl FnMut() -> std::result::Result<T, ApiError>,
     cached: impl Fn() -> Option<T>,
@@ -875,16 +812,7 @@ fn wait_for_download<T>(
 
 /// Whether the partial file of the download that holds `lock` changed since the last call.
 /// `size` keeps its length between calls, and starts as `None`.
-#[cfg(all(
-    feature = "hf-hub",
-    any(
-        feature = "onnx",
-        feature = "qwen3-text",
-        feature = "nomic-v2-moe",
-        feature = "bert-text",
-        feature = "embeddinggemma-2"
-    )
-))]
+#[cfg(feature = "hf-hub")]
 fn partial_file_changed(lock: &std::path::Path, size: &mut Option<u64>) -> bool {
     let current = std::fs::metadata(lock.with_extension("part"))
         .map(|file| file.len())
@@ -895,16 +823,7 @@ fn partial_file_changed(lock: &std::path::Path, size: &mut Option<u64>) -> bool 
 /// An empty `HF_ENDPOINT` has no host to download from, so it means the default one. An empty
 /// `HF_HOME` or `FASTEMBED_CACHE_DIR` keeps meaning the working directory, where caches made
 /// with it already are. A trailing slash would give `//` in every file URL.
-#[cfg(all(
-    feature = "hf-hub",
-    any(
-        feature = "onnx",
-        feature = "qwen3-text",
-        feature = "nomic-v2-moe",
-        feature = "bert-text",
-        feature = "embeddinggemma-2"
-    )
-))]
+#[cfg(feature = "hf-hub")]
 fn hf_endpoint(value: Option<String>) -> String {
     value
         .map(|endpoint| endpoint.trim_end_matches('/').to_string())
@@ -914,16 +833,7 @@ fn hf_endpoint(value: Option<String>) -> String {
 
 /// Token written by `huggingface-cli login`: in `HF_HOME` when that is set and holds one, else
 /// in the home dir. `Cache::default` panics without a home dir.
-#[cfg(all(
-    feature = "hf-hub",
-    any(
-        feature = "onnx",
-        feature = "qwen3-text",
-        feature = "nomic-v2-moe",
-        feature = "bert-text",
-        feature = "embeddinggemma-2"
-    )
-))]
+#[cfg(feature = "hf-hub")]
 fn default_hf_token() -> Option<String> {
     let hf_home = std::env::var_os("HF_HOME").filter(|home| !home.is_empty());
     if let Some(token) = hf_home.and_then(|home| hf_home_token(home.as_ref())) {
@@ -935,16 +845,7 @@ fn default_hf_token() -> Option<String> {
     has_home.then(|| hf_hub::Cache::default().token()).flatten()
 }
 
-#[cfg(all(
-    feature = "hf-hub",
-    any(
-        feature = "onnx",
-        feature = "qwen3-text",
-        feature = "nomic-v2-moe",
-        feature = "bert-text",
-        feature = "embeddinggemma-2"
-    )
-))]
+#[cfg(feature = "hf-hub")]
 fn hf_home_token(hf_home: &std::path::Path) -> Option<String> {
     hf_hub::Cache::new(hf_home.join("hub")).token()
 }

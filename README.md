@@ -217,7 +217,7 @@ let documents = bm25.embed(["Qdrant is a vector database written in Rust"]);
 let query = bm25.query_embed(["vector database"]);
 ```
 
-`Bm25::new` downloads nothing, and drops only the stopwords you pass with `with_stopwords`.
+`Bm25::new` downloads nothing, and drops only the stopwords you pass with `with_stopwords`. `Bm25::try_new` needs only the `hf-hub` feature.
 
 ### Late Interaction Embeddings
 

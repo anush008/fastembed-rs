@@ -176,13 +176,16 @@ impl Bm25Options {
 /// `Qdrant/bm25`, so vectors made by either work together.
 ///
 /// ```
+/// # fn main() -> fastembed::Result<()> {
 /// use fastembed::{Bm25, Bm25Options};
 ///
 /// // `Bm25::try_new` also drops the language's stopwords.
-/// let bm25 = Bm25::new(Bm25Options::default());
+/// let bm25 = Bm25::new(Bm25Options::default())?;
 /// let documents = bm25.embed(["Qdrant is a vector database written in Rust"]);
 /// let query = bm25.query_embed(["vector database"]);
 /// assert_eq!(query[0].indices.len(), 2);
+/// # Ok(())
+/// # }
 /// ```
 pub struct Bm25 {
     stemmer: Option<Stemmer>,
@@ -203,20 +206,11 @@ impl std::fmt::Debug for Bm25 {
 impl Bm25 {
     /// Downloads the stopword list of the language from the Qdrant/bm25 repo, unless the
     /// options turn stemming off or give their own stopwords.
-    #[cfg(all(
-        feature = "hf-hub",
-        any(
-            feature = "onnx",
-            feature = "qwen3-text",
-            feature = "nomic-v2-moe",
-            feature = "bert-text",
-            feature = "embeddinggemma-2"
-        )
-    ))]
+    #[cfg(feature = "hf-hub")]
     pub fn try_new(options: Bm25Options) -> crate::Result<Self> {
         let file = match options.language.stopwords_file() {
             Some(file) if options.stemming && options.stopwords.is_none() => file,
-            _ => return Ok(Self::new(options)),
+            _ => return Self::new(options),
         };
         let repo = crate::common::pull_from_hf(
             "Qdrant/bm25".to_string(),
@@ -229,14 +223,18 @@ impl Bm25 {
         })?;
         let stopwords =
             std::fs::read_to_string(&path).map_err(|e| crate::common::read_error(&path, e))?;
-        Ok(Self::new(
-            options.with_stopwords(stopwords.lines().map(String::from)),
-        ))
+        Self::new(options.with_stopwords(stopwords.lines().map(String::from)))
     }
 
     /// Downloads nothing: only the stopwords in `options` are dropped.
-    pub fn new(options: Bm25Options) -> Self {
-        Self {
+    pub fn new(options: Bm25Options) -> crate::Result<Self> {
+        let Bm25Options { k, b, avg_len, .. } = options;
+        if !(k.is_finite() && k >= 0.0 && (0.0..=1.0).contains(&b) && avg_len > 0.0) {
+            return Err(crate::Error::InvalidArgument(format!(
+                "BM25 needs k >= 0, b in [0, 1] and avg_len > 0, got k {k}, b {b}, avg_len {avg_len}"
+            )));
+        }
+        Ok(Self {
             stemmer: options
                 .stemming
                 .then(|| Stemmer::create(options.language.algorithm())),
@@ -252,7 +250,7 @@ impl Bm25 {
             token_max_length: options.token_max_length,
             // What Python's `\w` matches: letters, numbers and `_`.
             word: Regex::new(r"[\p{L}\p{N}_]+").expect("valid regex"),
-        }
+        })
     }
 
     /// The BM25 weight of each word of each document.
@@ -392,7 +390,7 @@ mod tests {
 
     #[test]
     fn weights_follow_the_bm25_formula() {
-        let bm25 = Bm25::new(Bm25Options::default().with_stemming(false));
+        let bm25 = Bm25::new(Bm25Options::default().with_stemming(false)).unwrap();
         let embedding = &bm25.embed(["a b a"])[0];
         // k = 1.2, b = 0.75, avg_len = 256, 3 words
         let norm = 1.2 * (1.0 - 0.75 + 0.75 * 3.0 / 256.0);
@@ -406,12 +404,25 @@ mod tests {
     }
 
     #[test]
+    fn settings_that_spoil_the_weights_are_refused() {
+        for options in [
+            Bm25Options::default().with_avg_len(0.0),
+            Bm25Options::default().with_avg_len(f32::NAN),
+            Bm25Options::default().with_k(-1.0),
+            Bm25Options::default().with_b(1.5),
+        ] {
+            assert!(Bm25::new(options).is_err());
+        }
+    }
+
+    #[test]
     fn stopwords_and_long_words_are_dropped_before_stemming() {
         let bm25 = Bm25::new(
             Bm25Options::default()
                 .with_stopwords(["The".to_string()])
                 .with_token_max_length(8),
-        );
+        )
+        .unwrap();
         let query = &bm25.query_embed(["The runners, running extraordinarily"])[0];
         assert_eq!(query.indices, [token_id("runner"), token_id("run")]);
     }
