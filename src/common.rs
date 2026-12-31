@@ -923,13 +923,18 @@ pub(crate) fn token_counts<S: AsRef<str>>(
     tokenizer: &Tokenizer,
     texts: &[S],
 ) -> Result<Vec<usize>> {
-    let inputs: Vec<&str> = texts.iter().map(|text| text.as_ref()).collect();
     let options = encode_options(tokenizers::Override::Off, tokenizers::Override::Off);
-    let encodings = tokenizer
-        .encode(inputs, &options)
-        .wait()
-        .map_err(|e| Error::Tokenization(format!("Failed to encode the texts: {e}")))?;
-    Ok(encodings.iter().map(Encoding::len).collect())
+    let mut counts = Vec::with_capacity(texts.len());
+    // Chunked so that only a chunk's untruncated encodings are held at once.
+    for chunk in texts.chunks(256) {
+        let inputs: Vec<&str> = chunk.iter().map(|text| text.as_ref()).collect();
+        let encodings = tokenizer
+            .encode(inputs, &options)
+            .wait()
+            .map_err(|e| Error::Tokenization(format!("Failed to encode the texts: {e}")))?;
+        counts.extend(encodings.iter().map(Encoding::len));
+    }
+    Ok(counts)
 }
 
 /// Tokenize a batch into padded `[batch, sequence]` tensors.

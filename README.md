@@ -134,13 +134,13 @@ let documents = vec![
 ];
 
  // Generate embeddings with the default batch size, 256
- let embeddings = model.embed(documents, None)?;
+ let embeddings = model.embed(&documents, None)?;
 
  println!("Embeddings length: {}", embeddings.len()); // -> Embeddings length: 3
  println!("Embedding dimension: {}", embeddings[0].len()); // -> Embedding dimension: 384
 ```
 
-A text longer than the model's `max_length` (512 tokens by default) is cut to that length, so its embedding covers only its start. `token_counts` tells you which texts that happens to, so you can split them into chunks before you call `embed`:
+A text longer than the model's `max_length` (512 tokens by default) is cut to that length, so its embedding covers only its start. `token_counts` tells you which texts that happens to, so you can split them into chunks before embedding:
 
 ```rust
 let max_length = model.max_length().unwrap_or(usize::MAX);
