@@ -138,3 +138,55 @@ fn colbert_v2_embeddings_match_python() {
         &[0.1278623, 0.04256866, 0.15813777, -0.05917064, 0.08380291],
     );
 }
+
+#[test]
+fn pylate_embeddings_match_python() {
+    // Expected values from Python fastembed 0.10.1
+    let cases = [
+        (
+            LateInteractionModel::MxbaiEdgeColbert17M,
+            48,
+            [0.0260302, -0.01801295, 0.19854325, -0.13098966, -0.02745209],
+            [
+                -0.01411354,
+                -0.07155303,
+                0.19248468,
+                -0.12312465,
+                0.02367537,
+            ],
+        ),
+        (
+            LateInteractionModel::LateOn,
+            128,
+            [0.00230624, 0.01449338, 0.00804002, 0.00368891, 0.01471643],
+            [0.00114705, -0.02374231, -6.642e-05, 0.04052422, 0.01876413],
+        ),
+    ];
+    for (model, dim, document, query) in cases {
+        let model =
+            LateInteractionTextEmbedding::try_new(LateInteractionInitOptions::new(model)).unwrap();
+        let documents = model
+            .embed(["Qdrant is a vector database, written in Rust!"], None)
+            .unwrap();
+        assert_eq!(documents[0].len(), 13);
+        assert_eq!(documents[0][0].len(), dim);
+        assert_close(&documents[0][0], &document);
+
+        // No [MASK] padding: one vector per query token and marker.
+        let queries = model
+            .query_embed(["which database is written in rust?"], None)
+            .unwrap();
+        assert_eq!(queries[0].len(), 10);
+        assert_close(&queries[0][0], &query);
+    }
+}
+
+#[test]
+fn mxbai_edge_colbert_ignores_case() {
+    let model = LateInteractionTextEmbedding::try_new(LateInteractionInitOptions::new(
+        LateInteractionModel::MxbaiEdgeColbert17M,
+    ))
+    .unwrap();
+    let embeddings = model.embed(["QDRANT Rust", "qdrant rust"], None).unwrap();
+    assert_eq!(embeddings[0], embeddings[1]);
+}

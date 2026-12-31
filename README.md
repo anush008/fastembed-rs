@@ -78,6 +78,8 @@ Quantized versions are also available for several models above (append `Q` to th
 
 - [**answerdotai/answerai-colbert-small-v1**](https://huggingface.co/answerdotai/answerai-colbert-small-v1) `LateInteractionModel::AnswerAIColbertSmallV1` - Default
 - [**colbert-ir/colbertv2.0**](https://huggingface.co/colbert-ir/colbertv2.0) `LateInteractionModel::ColbertV2`
+- [**mixedbread-ai/mxbai-edge-colbert-v0-17m**](https://huggingface.co/mixedbread-ai/mxbai-edge-colbert-v0-17m) `LateInteractionModel::MxbaiEdgeColbert17M`
+- [**lightonai/LateOn**](https://huggingface.co/lightonai/LateOn) `LateInteractionModel::LateOn`
 
 </details>
 
