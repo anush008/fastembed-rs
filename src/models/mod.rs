@@ -6,6 +6,8 @@ pub mod bgem3;
 #[cfg(feature = "onnx")]
 pub mod image_embedding;
 #[cfg(feature = "onnx")]
+pub mod late_interaction;
+#[cfg(feature = "onnx")]
 pub mod model_info;
 #[cfg(feature = "onnx")]
 pub mod quantization;

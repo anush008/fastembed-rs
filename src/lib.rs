@@ -5,6 +5,7 @@
 //!
 //! - [`TextEmbedding`] - dense text embeddings (default: BGE small en v1.5)
 //! - [`SparseTextEmbedding`] - sparse (SPLADE) embeddings for lexical search
+//! - [`LateInteractionTextEmbedding`] - one vector per token (ColBERT), for multivector search
 //! - [`Bgem3Embedding`] - dense + sparse + ColBERT in a single pass (BGE-M3)
 //! - [`ImageEmbedding`] - image embeddings (CLIP, ResNet, ...)
 //! - [`TextRerank`] - cross-encoder reranking of candidates
@@ -40,6 +41,7 @@
 [`SparseTextEmbedding`]: https://docs.rs/fastembed/latest/fastembed/?search=SparseTextEmbedding
 [`Bgem3Embedding`]: https://docs.rs/fastembed/latest/fastembed/?search=Bgem3Embedding
 [`TextRerank`]: https://docs.rs/fastembed/latest/fastembed/?search=TextRerank
+[`LateInteractionTextEmbedding`]: https://docs.rs/fastembed/latest/fastembed/?search=LateInteractionTextEmbedding
 [`TextInitOptions`]: https://docs.rs/fastembed/latest/fastembed/?search=TextInitOptions
 "#
 )]
@@ -110,6 +112,8 @@ mod bgem3_embedding;
 mod image_embedding;
 #[cfg(feature = "onnx")]
 mod init;
+#[cfg(feature = "onnx")]
+mod late_interaction;
 mod models;
 #[cfg(feature = "onnx")]
 pub mod output;
@@ -164,6 +168,12 @@ pub use crate::text_embedding::{
 #[cfg(feature = "onnx")]
 #[deprecated(note = "use `TextInitOptions` instead")]
 pub type InitOptions = TextInitOptions;
+
+// For Late Interaction (ColBERT) Text Embedding
+#[cfg(feature = "onnx")]
+pub use crate::late_interaction::{LateInteractionInitOptions, LateInteractionTextEmbedding};
+#[cfg(feature = "onnx")]
+pub use crate::models::late_interaction::LateInteractionModel;
 
 // For Sparse Text Embedding
 #[cfg(feature = "onnx")]

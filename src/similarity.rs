@@ -49,6 +49,21 @@ pub fn top_k<V: AsRef<[f32]>>(query: &[f32], corpus: &[V], k: usize) -> Vec<(usi
     scored
 }
 
+/// ColBERT's late interaction score: for each query vector, the highest dot product with a
+/// document vector, summed over the query vectors.
+pub fn max_sim<Q: AsRef<[f32]>, D: AsRef<[f32]>>(query: &[Q], document: &[D]) -> f32 {
+    query
+        .iter()
+        .map(|q| {
+            document
+                .iter()
+                .map(|d| dot(q.as_ref(), d.as_ref()))
+                .fold(f32::NEG_INFINITY, f32::max)
+        })
+        .filter(|score| score.is_finite())
+        .sum()
+}
+
 /// Best score first. A `NaN` is no score, so it sorts last whatever its sign bit.
 pub(crate) fn by_score_descending(a: f32, b: f32) -> std::cmp::Ordering {
     match (a.is_nan(), b.is_nan()) {
@@ -62,6 +77,14 @@ pub(crate) fn by_score_descending(a: f32, b: f32) -> std::cmp::Ordering {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn max_sim_sums_the_best_match_of_each_query_vector() {
+        let query = [[1.0, 0.0], [0.0, 1.0]];
+        let document = [[0.5, 0.0], [0.9, 0.1], [0.0, 0.3]];
+        assert!((max_sim(&query, &document) - 1.2).abs() < 1e-6);
+        assert_eq!(max_sim(&query, &[] as &[[f32; 2]]), 0.0);
+    }
 
     #[test]
     fn cosine_handles_large_finite_vectors() {
