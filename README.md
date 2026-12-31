@@ -546,6 +546,26 @@ Models download on first use and load from cache afterwards (no network needed a
 - `HF_ENDPOINT` — Hugging Face mirror base URL, for restricted networks.
 - `HF_TOKEN` — Hugging Face access token, for gated repositories and higher rate limits. Without it, the token saved by `huggingface-cli login` is used when present.
 
+### Using the ONNX Runtime from Microsoft
+
+By default, `ort` downloads a prebuilt ONNX Runtime and links it statically. Microsoft's own build ran all-MiniLM-L6-v2 faster on CPU in our tests, on a 4-core Xeon, with the same ONNX Runtime version (1.31):
+
+| | prebuilt by `ort` | Microsoft's build |
+|---|---|---|
+| one short query | 2.6 ms | 1.2 ms |
+| one text, 5 to 300 words | 8.8 ms | 6.2 ms |
+
+To use it, turn off the default features, enable `ort-load-dynamic`, and point `ORT_DYLIB_PATH` at `libonnxruntime.so` (`.dylib` on macOS, `.dll` on Windows) from a [release](https://github.com/microsoft/onnxruntime/releases). Versions 1.31 and 1.32 both work:
+
+```toml
+[dependencies]
+fastembed = { version = "8", default-features = false, features = ["ort-load-dynamic", "hf-hub-native-tls", "image-models", "onig"] }
+```
+
+```bash
+ORT_DYLIB_PATH=/path/to/onnxruntime-linux-x64-1.31.1/lib/libonnxruntime.so cargo run --release
+```
+
 ### DirectML (Windows)
 
 To run models on a GPU via DirectML on Windows, enable the `directml` feature:
