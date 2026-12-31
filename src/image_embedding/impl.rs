@@ -215,12 +215,8 @@ impl ImageEmbedding {
             .map(|batch| {
                 let inputs = self.preprocess_batch(batch.iter().collect(), |img| {
                     let path = img.as_ref();
-                    let reader = image::ImageReader::open(path).map_err(|err| {
-                        Error::Io(std::io::Error::new(
-                            err.kind(),
-                            format!("could not read {}: {err}", path.display()),
-                        ))
-                    })?;
+                    let reader = image::ImageReader::open(path)
+                        .map_err(|err| crate::common::read_error(path, err))?;
                     decode_image(path, reader)
                         .map_err(|err| Error::ImageDecode(format!("{}: {err}", path.display())))
                 })?;
@@ -596,8 +592,15 @@ mod tests {
         assert!(error.to_string().contains(&garbage.display().to_string()));
         let missing = garbage.with_file_name("missing.jpg");
         let error = model.embed([&missing], None).unwrap_err();
-        assert!(matches!(error, Error::Io(_)));
         assert!(error.to_string().contains(&missing.display().to_string()));
+        // The OS error code is still there, in the source of the error.
+        let Error::Io(io) = error else {
+            panic!("{error:?}")
+        };
+        assert_eq!(io.kind(), std::io::ErrorKind::NotFound);
+        let source = std::error::Error::source(&io).unwrap();
+        let os_error = source.downcast_ref::<std::io::Error>().unwrap();
+        assert!(os_error.raw_os_error().is_some());
     }
 
     #[test]

@@ -2808,6 +2808,18 @@ mod tests {
     #[cfg(feature = "qwen3-vl")]
     use super::{expand_image_token_placeholders, find_token_spans, round_ties_to_even};
 
+    #[cfg(feature = "qwen3-vl")]
+    #[test]
+    fn image_load_errors_name_the_file() {
+        let files = crate::common::image_tests::Files::new("qwen3-load");
+        let garbage = files.write("garbage.png", b"not an image");
+        let missing = garbage.with_file_name("missing.png");
+        for path in [garbage, missing] {
+            let error = super::load_image_from_path(&path).unwrap_err();
+            assert!(error.to_string().contains(&path.display().to_string()));
+        }
+    }
+
     #[test]
     fn fused_mask_matches_the_additive_mask() {
         use super::{build_attention_mask_4d, build_attention_mask_fused};
