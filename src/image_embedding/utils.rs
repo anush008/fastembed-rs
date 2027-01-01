@@ -61,60 +61,56 @@ pub(crate) fn default_resize(
     Ok(image.resize_exact(width, height, filter))
 }
 
-/// Like Pillow's `reducing_gap`: an image more than twice the target size is first shrunk by
-/// averaging blocks of pixels, and the filter runs on that. It gives the same picture, and on a
-/// phone photo the resize takes a tenth of the time.
+/// Like Pillow's `reducing_gap`: an image at least four times the target size is first shrunk by
+/// averaging blocks of pixels, so the filter runs on a smaller image that is still at least twice
+/// the target. On a phone photo this cuts the resize time by a factor of ten.
 fn reduce_then_resize(
     image: DynamicImage,
     width: u32,
     height: u32,
     filter: FilterType,
 ) -> Result<DynamicImage> {
-    let factor =
-        (image.width() / width.saturating_mul(2)).min(image.height() / height.saturating_mul(2));
-    let image = match (factor >= 2).then(|| reduce(&image, factor)).flatten() {
-        Some(reduced) => reduced,
-        None => image,
-    };
-    default_resize(image, width, height, filter)
+    let factor = (image.width() / width.max(1).saturating_mul(2))
+        .min(image.height() / height.max(1).saturating_mul(2));
+    let reduced = (factor >= 2 && filter != FilterType::Nearest)
+        .then(|| reduce(&image, factor))
+        .flatten();
+    default_resize(reduced.unwrap_or(image), width, height, filter)
 }
 
-/// Averages each `factor` x `factor` block into one pixel. Blocks at the right and bottom edges
-/// average the pixels they have. Returns `None` for images that aren't 8 bits per channel.
+/// Averages each `factor` x `factor` block into one pixel. The pixels left over, fewer than
+/// `factor` on each axis, are cropped evenly from both sides. Returns `None` for images that
+/// aren't 8 bits per channel.
 fn reduce(image: &DynamicImage, factor: u32) -> Option<DynamicImage> {
     fn blocks<P: Pixel<Subpixel = u8>>(
         image: &ImageBuffer<P, Vec<u8>>,
         factor: u32,
     ) -> Option<ImageBuffer<P, Vec<u8>>> {
         let channels = usize::from(P::CHANNEL_COUNT);
-        let (width, height) = (
-            image.width().div_ceil(factor),
-            image.height().div_ceil(factor),
-        );
+        let (width, height) = (image.width() / factor, image.height() / factor);
+        let (left, top) = (image.width() % factor / 2, image.height() % factor / 2);
         let factor = factor as usize;
         let row_len = image.width() as usize * channels;
+        let count = (factor * factor) as u64;
         let mut out = Vec::with_capacity(width as usize * height as usize * channels);
-        let mut sums = vec![0u32; width as usize * channels];
-        for rows in image.as_raw().chunks(row_len * factor) {
+        let mut sums = vec![0u64; width as usize * channels];
+        let rows = &image.as_raw()[top as usize * row_len..];
+        for rows in rows.chunks_exact(row_len * factor).take(height as usize) {
             sums.fill(0);
             for row in rows.chunks_exact(row_len) {
+                let row = &row[left as usize * channels..];
                 for (sum, block) in sums
                     .chunks_exact_mut(channels)
-                    .zip(row.chunks(factor * channels))
+                    .zip(row.chunks_exact(factor * channels))
                 {
                     for pixel in block.chunks_exact(channels) {
                         for (sum, &value) in sum.iter_mut().zip(pixel) {
-                            *sum += u32::from(value);
+                            *sum += u64::from(value);
                         }
                     }
                 }
             }
-            let block_height = rows.len() / row_len;
-            for (x, sum) in sums.chunks_exact(channels).enumerate() {
-                let block_width = factor.min(image.width() as usize - x * factor);
-                let count = (block_width * block_height) as u32;
-                out.extend(sum.iter().map(|&sum| ((sum + count / 2) / count) as u8));
-            }
+            out.extend(sums.iter().map(|&sum| ((sum + count / 2) / count) as u8));
         }
         ImageBuffer::from_raw(width, height, out)
     }
@@ -567,12 +563,12 @@ mod tests {
     use image::RgbImage;
 
     #[test]
-    fn reduce_averages_blocks_and_the_partial_ones_at_the_edges() {
-        let image = image::GrayImage::from_fn(5, 3, |x, y| image::Luma([(10 * x + 100 * y) as u8]));
-        let reduced = reduce(&image.into(), 2).unwrap().into_luma8();
-        assert_eq!(reduced.dimensions(), (3, 2));
-        // (0, 10, 100, 110), (20, 30, 120, 130), (40, 140), (200, 210), (220, 230), (240)
-        assert_eq!(reduced.into_raw(), [55, 75, 90, 205, 225, 240]);
+    fn reduce_averages_blocks_and_crops_the_rest_evenly() {
+        let image = image::GrayImage::from_fn(8, 7, |x, y| image::Luma([(10 * x + 20 * y) as u8]));
+        let reduced = reduce(&image.into(), 3).unwrap().into_luma8();
+        assert_eq!(reduced.dimensions(), (2, 2));
+        // Column 0, column 7 and row 6 are cropped. The top-left block is x 1..=3, y 0..=2.
+        assert_eq!(reduced.into_raw(), [40, 70, 100, 130]);
     }
 
     #[test]
@@ -581,6 +577,13 @@ mod tests {
         let out = reduce_then_resize(photo, 224, 168, FilterType::CatmullRom).unwrap();
         assert_eq!(out.dimensions(), (224, 168));
         assert!(reduce(&DynamicImage::new_rgb32f(4, 4), 2).is_none());
+        // Nearest keeps source pixels, so it is never averaged; a zero side doesn't divide.
+        let stripes = image::GrayImage::from_fn(40, 40, |x, _| image::Luma([255 * (x % 2) as u8]));
+        let out = reduce_then_resize(stripes.into(), 4, 4, FilterType::Nearest).unwrap();
+        assert!(out.into_luma8().iter().all(|&v| v == 0 || v == 255));
+        assert!(
+            reduce_then_resize(DynamicImage::new_rgb8(40, 40), 0, 4, FilterType::Triangle).is_ok()
+        );
     }
 
     fn image(width: u32, height: u32) -> TransformData {
