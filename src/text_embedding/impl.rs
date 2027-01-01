@@ -312,7 +312,8 @@ impl TextEmbedding {
     /// re-normalized (Matryoshka). Supported models and sizes, from their model cards:
     /// nomic-embed-text-v1.5 `64..=768`, mxbai-embed-large-v1 `128..=1024`,
     /// embeddinggemma-300m `128..=768`, gte-multilingual-base `128..=768`,
-    /// polaris-embed-base-en-v1 `256..=768`, and
+    /// polaris-embed-base-en-v1 `256..=768`, snowflake-arctic-embed-m-v2.0 `256..=768`,
+    /// snowflake-arctic-embed-l-v2.0 `256..=1024`, and
     /// jina-embeddings-v3 and Qwen3-Embedding-0.6B `32..=1024`, including their quantized
     /// variants.
     pub fn with_output_dim(mut self, dim: usize) -> Result<Self> {
