@@ -94,6 +94,7 @@ fn verify_embeddings(model: &EmbeddingModel, embeddings: &[Embedding]) -> Result
         EmbeddingModel::SnowflakeArcticEmbedLV2 => [0.23277554, 0.1640096, 0.13080326, 0.3065315],
         EmbeddingModel::E5SmallV2 => [-0.17514533, -0.2037789, -0.12336739, -0.1240416],
         EmbeddingModel::E5BaseV2 => [-0.0350565, 0.02082229, 0.04337064, 0.0038485415],
+        EmbeddingModel::E5LargeV2 => [0.6174441, 0.6052128, 0.59395826, 0.6083524],
         EmbeddingModel::MultilingualE5LargeInstruct => [-0.44292343, -0.42578256, -0.3181453, -0.44362524],
         EmbeddingModel::GTESmall => [0.08124089, 0.10019818, 0.11495183, 0.10321391],
         EmbeddingModel::UAELargeV1 => [-0.18502635, -0.2718965, -0.14360695, -0.20286945],

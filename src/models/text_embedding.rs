@@ -96,6 +96,8 @@ pub enum EmbeddingModel {
     E5SmallV2,
     /// intfloat/e5-base-v2
     E5BaseV2,
+    /// intfloat/e5-large-v2
+    E5LargeV2,
     /// intfloat/multilingual-e5-large-instruct
     MultilingualE5LargeInstruct,
     /// thenlper/gte-small
@@ -526,6 +528,17 @@ pub fn models_list() -> Vec<ModelInfo<EmbeddingModel>> {
             dim: 768,
             description: String::from("Base English E5 model"),
             model_code: String::from("intfloat/e5-base-v2"),
+            model_file: String::from("onnx/model.onnx"),
+            additional_files: Vec::new(),
+            output_key: None,
+            query_prompt: Some(String::from("query: ")),
+            passage_prompt: Some(String::from("passage: ")),
+        },
+        ModelInfo {
+            model: EmbeddingModel::E5LargeV2,
+            dim: 1024,
+            description: String::from("Large English E5 model"),
+            model_code: String::from("Xenova/e5-large-v2"),
             model_file: String::from("onnx/model.onnx"),
             additional_files: Vec::new(),
             output_key: None,
@@ -1180,6 +1193,7 @@ pub(crate) fn all_variants() -> Vec<EmbeddingModel> {
             EmbeddingModel::SnowflakeArcticEmbedLV2 => (),
             EmbeddingModel::E5SmallV2 => (),
             EmbeddingModel::E5BaseV2 => (),
+            EmbeddingModel::E5LargeV2 => (),
             EmbeddingModel::MultilingualE5LargeInstruct => (),
             EmbeddingModel::GTESmall => (),
             EmbeddingModel::UAELargeV1 => (),
@@ -1261,6 +1275,7 @@ pub(crate) fn all_variants() -> Vec<EmbeddingModel> {
         EmbeddingModel::SnowflakeArcticEmbedLV2,
         EmbeddingModel::E5SmallV2,
         EmbeddingModel::E5BaseV2,
+        EmbeddingModel::E5LargeV2,
         EmbeddingModel::MultilingualE5LargeInstruct,
         EmbeddingModel::GTESmall,
         EmbeddingModel::UAELargeV1,

@@ -43,6 +43,7 @@
 - [**Snowflake/snowflake-arctic-embed-l-v2.0**](https://huggingface.co/Snowflake/snowflake-arctic-embed-l-v2.0) `EmbeddingModel::SnowflakeArcticEmbedLV2`
 - [**intfloat/e5-small-v2**](https://huggingface.co/intfloat/e5-small-v2) `EmbeddingModel::E5SmallV2`
 - [**intfloat/e5-base-v2**](https://huggingface.co/intfloat/e5-base-v2) `EmbeddingModel::E5BaseV2`
+- [**intfloat/e5-large-v2**](https://huggingface.co/intfloat/e5-large-v2) `EmbeddingModel::E5LargeV2`
 - [**intfloat/multilingual-e5-large-instruct**](https://huggingface.co/intfloat/multilingual-e5-large-instruct) `EmbeddingModel::MultilingualE5LargeInstruct`
 - [**thenlper/gte-small**](https://huggingface.co/thenlper/gte-small) `EmbeddingModel::GTESmall`
 - [**WhereIsAI/UAE-Large-V1**](https://huggingface.co/WhereIsAI/UAE-Large-V1) `EmbeddingModel::UAELargeV1`
@@ -154,6 +155,7 @@ Quantized versions are also available for several models above (append `Q` to th
 - [**jinaai/jina-reranker-v1-tiny-en**](https://huggingface.co/jinaai/jina-reranker-v1-tiny-en) `RerankerModel::JINARerankerV1TinyEn`
 - [**Xenova/ms-marco-MiniLM-L-6-v2**](https://huggingface.co/Xenova/ms-marco-MiniLM-L-6-v2) `RerankerModel::MsMarcoMiniLML6V2`
 - [**Xenova/ms-marco-MiniLM-L-12-v2**](https://huggingface.co/Xenova/ms-marco-MiniLM-L-12-v2) `RerankerModel::MsMarcoMiniLML12V2`
+- [**Xenova/ms-marco-MiniLM-L-4-v2**](https://huggingface.co/Xenova/ms-marco-MiniLM-L-4-v2) `RerankerModel::MsMarcoMiniLML4V2`
 - [**onnx-community/gte-multilingual-reranker-base**](https://huggingface.co/onnx-community/gte-multilingual-reranker-base) `RerankerModel::GTEMultilingualRerankerBase`
 - [**Alibaba-NLP/gte-reranker-modernbert-base**](https://huggingface.co/Alibaba-NLP/gte-reranker-modernbert-base) `RerankerModel::GTERerankerModernBertBase`
 - [**cross-encoder/mmarco-mMiniLMv2-L12-H384-v1**](https://huggingface.co/cross-encoder/mmarco-mMiniLMv2-L12-H384-v1) `RerankerModel::MMarcoMiniLMv2L12`

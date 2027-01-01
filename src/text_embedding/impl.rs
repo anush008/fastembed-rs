@@ -369,6 +369,7 @@ impl TextEmbedding {
             EmbeddingModel::SnowflakeArcticEmbedLV2 => Some(Pooling::Cls),
             EmbeddingModel::E5SmallV2 => Some(Pooling::Mean),
             EmbeddingModel::E5BaseV2 => Some(Pooling::Mean),
+            EmbeddingModel::E5LargeV2 => Some(Pooling::Mean),
             EmbeddingModel::MultilingualE5LargeInstruct => Some(Pooling::Mean),
             EmbeddingModel::GTESmall => Some(Pooling::Mean),
             EmbeddingModel::UAELargeV1 => Some(Pooling::Cls),
@@ -482,6 +483,7 @@ impl TextEmbedding {
             | EmbeddingModel::SnowflakeArcticEmbedLV2
             | EmbeddingModel::E5SmallV2
             | EmbeddingModel::E5BaseV2
+            | EmbeddingModel::E5LargeV2
             | EmbeddingModel::MultilingualE5LargeInstruct
             | EmbeddingModel::GTESmall
             | EmbeddingModel::UAELargeV1

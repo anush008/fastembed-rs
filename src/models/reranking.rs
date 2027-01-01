@@ -33,6 +33,8 @@ pub enum RerankerModel {
     MMarcoMiniLMv2L12,
     /// BAAI/bge-reranker-large
     BGERerankerLarge,
+    /// Xenova/ms-marco-MiniLM-L-4-v2
+    MsMarcoMiniLML4V2,
 }
 
 impl RerankerModel {
@@ -129,6 +131,13 @@ pub fn reranker_model_list() -> Vec<RerankerModelInfo> {
             model_file: String::from("onnx/model.onnx"),
             additional_files: vec![String::from("onnx/model.onnx_data")],
         },
+        RerankerModelInfo {
+            model: RerankerModel::MsMarcoMiniLML4V2,
+            description: String::from("smallest, fastest reranker model for English"),
+            model_code: String::from("Xenova/ms-marco-MiniLM-L-4-v2"),
+            model_file: String::from("onnx/model.onnx"),
+            additional_files: vec![],
+        },
     ];
     reranker_model_list
 }
@@ -193,6 +202,7 @@ pub(crate) fn all_variants() -> Vec<RerankerModel> {
             RerankerModel::GTERerankerModernBertBase => (),
             RerankerModel::MMarcoMiniLMv2L12 => (),
             RerankerModel::BGERerankerLarge => (),
+            RerankerModel::MsMarcoMiniLML4V2 => (),
         }
     }
     vec![
@@ -208,6 +218,7 @@ pub(crate) fn all_variants() -> Vec<RerankerModel> {
         RerankerModel::GTERerankerModernBertBase,
         RerankerModel::MMarcoMiniLMv2L12,
         RerankerModel::BGERerankerLarge,
+        RerankerModel::MsMarcoMiniLML4V2,
     ]
 }
 
