@@ -59,4 +59,18 @@ fn constella_zero_matches_python() {
             assert!((f64::from(*value) - python.as_f64().unwrap()).abs() < 1e-6);
         }
     }
+
+    let snapshots = std::path::Path::new(&fastembed::get_cache_dir())
+        .join("models--Qdrant--constella-zero")
+        .join("snapshots");
+    let dir = std::fs::read_dir(snapshots)
+        .unwrap()
+        .next()
+        .unwrap()
+        .unwrap()
+        .path();
+    let local = StaticEmbedding::from_dir(dir)
+        .unwrap()
+        .for_model(StaticModel::ConstellaZero);
+    assert_eq!(local.embed(&queries).unwrap(), embeddings);
 }

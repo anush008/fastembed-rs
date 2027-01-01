@@ -175,12 +175,21 @@ impl StaticEmbedding {
                 source: Box::new(e),
             })
         };
-        let mut model = Self::from_files(get("model.safetensors")?, get("tokenizer.json")?)?;
-        if options.model == StaticModel::ConstellaZero {
-            model.unk_id = None;
-            model.sqrt_term_frequency = true;
+        Ok(
+            Self::from_files(get("model.safetensors")?, get("tokenizer.json")?)?
+                .for_model(options.model),
+        )
+    }
+
+    /// Applies what a supported model needs beyond its files, for one loaded with
+    /// [`from_dir`](Self::from_dir) or [`from_bytes`](Self::from_bytes). Only
+    /// [`StaticModel::ConstellaZero`] needs anything.
+    pub fn for_model(mut self, model: StaticModel) -> Self {
+        if model == StaticModel::ConstellaZero {
+            self.unk_id = None;
+            self.sqrt_term_frequency = true;
         }
-        Ok(model)
+        self
     }
 
     /// Loads `model.safetensors` and `tokenizer.json` from a directory, such as a model saved by
@@ -354,25 +363,11 @@ impl StaticEmbedding {
     }
 
     fn pool(&self, ids: &[u32]) -> Embedding {
-        let mut counts: Vec<(u32, f32)> = Vec::new();
-        if self.sqrt_term_frequency {
-            let mut ids = ids.to_vec();
-            ids.sort_unstable();
-            for id in ids {
-                match counts.last_mut() {
-                    Some((last, count)) if *last == id => *count += 1.0,
-                    _ => counts.push((id, 1.0)),
-                }
-            }
-            counts
-                .iter_mut()
-                .for_each(|(_, count)| *count = count.sqrt());
-        } else {
-            counts.extend(ids.iter().map(|&id| (id, 1.0)));
-        }
-
         let mut sum = vec![0.0f32; self.dim];
-        for &(id, count) in counts.iter().filter(|(id, _)| Some(*id) != self.unk_id) {
+        let mut add = |id: u32, count: f32| {
+            if Some(id) == self.unk_id {
+                return;
+            }
             let id = id as usize;
             let row = self.mapping.as_ref().map_or(id, |mapping| mapping[id]);
             let vector = &self.embeddings[row * self.dim..(row + 1) * self.dim];
@@ -380,6 +375,15 @@ impl StaticEmbedding {
             for (total, value) in sum.iter_mut().zip(vector) {
                 *total += scale * value;
             }
+        };
+        if self.sqrt_term_frequency {
+            let mut ids = ids.to_vec();
+            ids.sort_unstable();
+            for run in ids.chunk_by(|a, b| a == b) {
+                add(run[0], (run.len() as f32).sqrt());
+            }
+        } else {
+            ids.iter().for_each(|&id| add(id, 1.0));
         }
         let norm = sum.iter().map(|x| x * x).sum::<f32>().sqrt();
         if norm > 0.0 {
