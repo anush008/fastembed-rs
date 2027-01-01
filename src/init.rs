@@ -201,7 +201,7 @@ impl<M: Default + HasMaxLength> InitOptionsWithLength<M> {
     /// `SessionBuilder::with_config_entry`. Call it once per entry.
     /// Example: `.with_session_config("mlas.disable_kleidiai", "1")`.
     ///
-    /// Idle threads spin briefly before they sleep, which makes one short text up to 2.4x faster.
+    /// Idle threads spin briefly before they sleep, which cuts the latency of one short text.
     /// `.with_session_config("session.intra_op.allow_spinning", "0")` saves that CPU time when
     /// texts come in rarely.
     pub fn with_session_config(mut self, key: impl Into<String>, value: impl Into<String>) -> Self {
@@ -273,7 +273,7 @@ impl<M: Default> InitOptions<M> {
     /// `SessionBuilder::with_config_entry`. Call it once per entry.
     /// Example: `.with_session_config("mlas.disable_kleidiai", "1")`.
     ///
-    /// Idle threads spin briefly before they sleep, which makes one short text up to 2.4x faster.
+    /// Idle threads spin briefly before they sleep, which cuts the latency of one short text.
     /// `.with_session_config("session.intra_op.allow_spinning", "0")` saves that CPU time when
     /// texts come in rarely.
     pub fn with_session_config(mut self, key: impl Into<String>, value: impl Into<String>) -> Self {
