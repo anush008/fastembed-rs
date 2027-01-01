@@ -6,7 +6,7 @@ use crate::common::HubRepo;
 use crate::common::{init_session_builder, load_tokenizer_hf_hub};
 use crate::{
     common::{
-        encode_batch, encode_unpadded, load_tokenizer, run_length_sorted, token_counts,
+        encode_unpadded, load_tokenizer, pad_to_batch, run_length_sorted, token_counts,
         EncodedBatch, Error, Result, SessionPool,
     },
     models::{text_embedding::models_list, ModelTrait},
@@ -84,7 +84,8 @@ impl TextEmbedding {
             Ok(session_builder.commit_from_file(&model_file_reference)?)
         })?;
 
-        // SigLIP pools the last position, so its texts are padded to the length it was trained on.
+        // SigLIP pools the last position, so its texts are padded to the length it was trained on,
+        // whatever they are truncated to.
         let fixed_length = (model_name == EmbeddingModel::SigLIP2Base).then_some(64);
         let max_length = fixed_length.map_or(max_length, |length| max_length.min(length));
         let tokenizer = load_tokenizer_hf_hub(model_repo, max_length)?;
@@ -99,7 +100,7 @@ impl TextEmbedding {
         model.dim = Some(model_info.dim);
         model.matryoshka = matryoshka(&model_name);
         if fixed_length.is_some() {
-            model.input_shape.length = Some(max_length);
+            model.input_shape.length = fixed_length;
         }
         if model_name == EmbeddingModel::JinaEmbeddingsV3 {
             model.tasks = &[
@@ -483,7 +484,9 @@ impl TextEmbedding {
             }
             None => batch.iter().map(|text| text.as_ref()).collect(),
         };
-        self.run_encoded(encode_batch(&self.tokenizer, inputs)?, task)
+        let encodings = encode_unpadded(&self.tokenizer, inputs)?;
+        let encoded = pad_to_batch(&self.tokenizer, encodings, self.input_shape.length)?;
+        self.run_encoded(encoded, task)
     }
 
     fn run_encoded(
