@@ -189,7 +189,7 @@ let documents = vec![
  println!("Embedding dimension: {}", embeddings[0].len()); // -> Embedding dimension: 384
 ```
 
-Texts longer than `max_length` tokens (512 by default) are truncated. `token_counts` finds them, so you can chunk them before embedding:
+Texts longer than `max_length` tokens (512 by default) are truncated. `token_counts` finds them:
 
 ```rust
 let max_length = model.max_length().unwrap_or(usize::MAX);
@@ -198,6 +198,25 @@ for (text, tokens) in documents.iter().zip(model.token_counts(&documents)?) {
         println!("{text} has {tokens} tokens and will be truncated");
     }
 }
+```
+
+To embed all of a long text, split it into chunks that fit. The [text-splitter](https://crates.io/crates/text-splitter) crate splits at paragraph, sentence and word boundaries, and `token_counts` can tell it how many tokens each chunk has:
+
+```rust
+use text_splitter::{ChunkConfig, ChunkSizer, TextSplitter};
+
+struct Tokens<'a>(&'a TextEmbedding);
+
+impl ChunkSizer for Tokens<'_> {
+    fn size(&self, chunk: &str) -> usize {
+        self.0.token_counts([chunk]).map_or(usize::MAX, |counts| counts[0])
+    }
+}
+
+let max_length = model.max_length().unwrap_or(512);
+let splitter = TextSplitter::new(ChunkConfig::new(max_length).with_sizer(Tokens(&model)));
+let chunks: Vec<&str> = splitter.chunks(&long_text).collect();
+let embeddings = model.embed(&chunks, None)?;
 ```
 
 nomic-embed-text-v1.5, mxbai-embed-large-v1, EmbeddingGemma-300m, polaris-embed-base-en-v1, jina-embeddings-v3 and Qwen3-Embedding-0.6B can return shorter vectors (Matryoshka), which take less space in a vector database:
