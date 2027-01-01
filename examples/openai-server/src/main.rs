@@ -1,4 +1,4 @@
-use std::sync::Arc;
+use std::{sync::Arc, time::Duration};
 
 use axum::{
     Json, Router,
@@ -15,6 +15,7 @@ use fastembed::{
 use serde::Deserialize;
 use serde_json::{Value, json};
 use tokio::sync::{OwnedSemaphorePermit, Semaphore};
+use tower_http::timeout::RequestBodyTimeoutLayer;
 
 // OpenAI's own limit.
 const MAX_INPUTS: usize = 2048;
@@ -268,6 +269,8 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         .route("/v1/embeddings", post(embeddings))
         .route("/v1/rerank", post(rerank))
         .layer(middleware::from_fn_with_state(server.clone(), limit))
+        // Frees the slot of a client that stops sending its body.
+        .layer(RequestBodyTimeoutLayer::new(Duration::from_secs(10)))
         .with_state(server);
     let listener = tokio::net::TcpListener::bind(&address).await?;
     println!("Listening on http://{address}/v1");
