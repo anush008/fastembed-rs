@@ -484,6 +484,8 @@ let queries = model.query_embed(vec!["Hello World"])?;
 
 Qwen3 embedding models are available behind the `qwen3` feature flag (candle backend).
 
+On CPU, Qwen3-Embedding-0.6B runs faster as the ONNX model `EmbeddingModel::Qwen3Embedding06B`, which gives the same vectors and needs no feature flag. The candle models are for GPUs, and for the 4B, 8B and VL checkpoints.
+
 ```toml
 [dependencies]
 fastembed = { version = "9", features = ["qwen3"] }
