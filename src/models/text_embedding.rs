@@ -931,16 +931,39 @@ impl Display for EmbeddingModel {
 impl FromStr for EmbeddingModel {
     type Err = crate::Error;
 
+    /// Parses a variant name such as `BGESmallENV15`, or a model code such as
+    /// `Xenova/bge-small-en-v1.5` when only one variant has that code.
     fn from_str(s: &str) -> Result<Self, Self::Err> {
-        models_map()
+        if let Some(model) = models_map()
             .keys()
             .find(|m| format!("{:?}", m).eq_ignore_ascii_case(s))
-            .cloned()
-            .ok_or_else(|| crate::Error::UnknownModel {
+        {
+            return Ok(model.clone());
+        }
+        let mut same_code = models_list()
+            .into_iter()
+            .filter(|m| m.model_code.eq_ignore_ascii_case(s))
+            .map(|m| m.model);
+        match (same_code.next(), same_code.next()) {
+            (Some(model), None) => Ok(model),
+            (Some(first), Some(second)) => {
+                let names: Vec<String> = [first, second]
+                    .into_iter()
+                    .chain(same_code)
+                    .map(|m| format!("{m:?}"))
+                    .collect();
+                Err(crate::Error::UnknownModel {
+                    kind: "embedding model",
+                    name: s.to_string(),
+                    expected: format!("one of {}, which share that model code", names.join(", ")),
+                })
+            }
+            _ => Err(crate::Error::UnknownModel {
                 kind: "embedding model",
                 name: s.to_string(),
                 expected: format!("a variant name such as {:?}", Self::default()),
-            })
+            }),
+        }
     }
 }
 
@@ -1103,6 +1126,24 @@ mod tests {
                 "{variant:?} is missing from models_list()"
             );
         }
+    }
+
+    #[test]
+    fn a_model_code_parses_when_one_variant_has_it() {
+        assert_eq!(
+            "xenova/bge-small-en-v1.5"
+                .parse::<EmbeddingModel>()
+                .unwrap(),
+            EmbeddingModel::BGESmallENV15
+        );
+        let err = "nomic-ai/nomic-embed-text-v1.5"
+            .parse::<EmbeddingModel>()
+            .unwrap_err()
+            .to_string();
+        assert!(
+            err.contains("NomicEmbedTextV15, NomicEmbedTextV15Q"),
+            "{err}"
+        );
     }
 
     #[test]

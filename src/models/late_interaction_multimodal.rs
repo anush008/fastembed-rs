@@ -43,12 +43,18 @@ impl FromStr for LateInteractionMultimodalModel {
     fn from_str(s: &str) -> Result<Self, Self::Err> {
         models_list()
             .into_iter()
-            .find(|m| m.model_code.eq_ignore_ascii_case(s))
+            .find(|m| {
+                m.model_code.eq_ignore_ascii_case(s)
+                    || format!("{:?}", m.model).eq_ignore_ascii_case(s)
+            })
             .map(|m| m.model)
             .ok_or_else(|| crate::Error::UnknownModel {
                 kind: "late interaction multimodal model",
                 name: s.to_string(),
-                expected: format!("a model code such as {}", Self::default()),
+                expected: format!(
+                    "a model code such as {0} or a name such as {0:?}",
+                    Self::default()
+                ),
             })
     }
 }

@@ -70,11 +70,17 @@ impl std::str::FromStr for StaticModel {
     fn from_str(s: &str) -> Result<Self, Self::Err> {
         Self::ALL
             .into_iter()
-            .find(|model| model.model_code().eq_ignore_ascii_case(s))
+            .find(|model| {
+                model.model_code().eq_ignore_ascii_case(s)
+                    || format!("{model:?}").eq_ignore_ascii_case(s)
+            })
             .ok_or_else(|| crate::Error::UnknownModel {
                 kind: "static model",
                 name: s.to_string(),
-                expected: format!("a model code such as {}", Self::default()),
+                expected: format!(
+                    "a model code such as {0} or a name such as {0:?}",
+                    Self::default()
+                ),
             })
     }
 }
