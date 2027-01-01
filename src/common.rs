@@ -760,8 +760,12 @@ pub(crate) fn colocate(model: PathBuf, files: &[PathBuf]) -> Result<PathBuf> {
                 name.to_string_lossy(),
                 std::process::id()
             ));
-            std::fs::copy(&real, &partial)?;
-            std::fs::rename(&partial, &target)?;
+            let copied =
+                std::fs::copy(&real, &partial).and_then(|_| std::fs::rename(&partial, &target));
+            if let Err(e) = copied {
+                let _ = std::fs::remove_file(&partial);
+                return Err(e.into());
+            }
         }
     }
     Ok(linked.join(model.file_name().unwrap_or_default()))
