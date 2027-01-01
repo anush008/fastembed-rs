@@ -572,10 +572,26 @@ mod tests {
     }
 
     #[test]
-    fn only_images_more_than_four_times_the_target_are_reduced_first() {
-        let photo = DynamicImage::new_rgb8(4032, 3024);
-        let out = reduce_then_resize(photo, 224, 168, FilterType::CatmullRom).unwrap();
-        assert_eq!(out.dimensions(), (224, 168));
+    fn only_images_at_least_four_times_the_target_are_reduced_first() {
+        let pattern = |size| {
+            DynamicImage::from(image::GrayImage::from_fn(size, size, |x, y| {
+                image::Luma([((x * 37 + y * 91) % 256) as u8])
+            }))
+        };
+        let filter = FilterType::CatmullRom;
+        let direct = |image| default_resize(image, 10, 10, filter).unwrap();
+        let below = pattern(39);
+        assert_eq!(
+            reduce_then_resize(below.clone(), 10, 10, filter).unwrap(),
+            direct(below)
+        );
+        let at = pattern(40);
+        let reduced = direct(reduce(&at, 2).unwrap());
+        assert_eq!(
+            reduce_then_resize(at.clone(), 10, 10, filter).unwrap(),
+            reduced
+        );
+        assert_ne!(reduced, direct(at));
         assert!(reduce(&DynamicImage::new_rgb32f(4, 4), 2).is_none());
         // Nearest keeps source pixels, so it is never averaged; a zero side doesn't divide.
         let stripes = image::GrayImage::from_fn(40, 40, |x, _| image::Luma([255 * (x % 2) as u8]));
