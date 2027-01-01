@@ -111,6 +111,7 @@ fn verify_embeddings(model: &EmbeddingModel, embeddings: &[Embedding]) -> Result
         EmbeddingModel::JinaEmbeddingsV2BaseES => [-0.035728566, 0.03637606, -0.12105468, 0.056747854],
         EmbeddingModel::GTEBase => [-0.54333007, -0.5054822, -0.54328674, -0.5441855],
         EmbeddingModel::GTELarge => [-0.016410351, -0.029715568, -0.044965386, -0.01726681],
+        EmbeddingModel::JinaEmbeddingsV3 => [0.15385063, 0.061721846, -0.046996087, 0.38966995],
         EmbeddingModel::PolarisEmbedBaseENV1 => [0.27282667, 0.36460423, 0.16453272, 0.22879821],
         EmbeddingModel::PolarisEmbedBaseENV1Q => [0.26899722, 0.36605260, 0.17229915, 0.22778070],
         EmbeddingModel::GraniteEmbeddingSmallENR2 => [0.12142798, 0.13805112, 0.14054132, 0.14296916],
@@ -837,4 +838,64 @@ fn test_bilingual_jina_models_on_their_language() {
             )
         }
     }
+}
+
+/// jina-embeddings-v3 runs a different adapter for each task. Expected values from Python
+/// fastembed 0.10.1, with `task_id` 4 for text-matching.
+#[test]
+fn jina_embeddings_v3_tasks_match_python() {
+    let model = TextEmbedding::try_new(
+        TextInitOptions::new(EmbeddingModel::JinaEmbeddingsV3).with_environment(environment()),
+    )
+    .unwrap();
+    let texts = ["How is the weather today?", "Wie ist das Wetter heute?"];
+    let check = |embeddings: Vec<Embedding>, dim: usize, expected: &[[f32; 4]]| {
+        assert_eq!(embeddings.len(), texts.len());
+        assert!(embeddings.iter().all(|embedding| embedding.len() == dim));
+        for (embedding, expected) in embeddings.iter().zip(expected) {
+            for (actual, expected) in embedding.iter().zip(expected) {
+                assert!((actual - expected).abs() < 1e-4, "{actual} != {expected}");
+            }
+        }
+    };
+
+    // `embed` and `passage_embed` run retrieval.passage.
+    let passage = [
+        [-0.059001, -0.025972, 0.072014, -0.023796],
+        [-0.083487, 0.022155, 0.065466, -0.032617],
+    ];
+    check(model.embed(texts, None).unwrap(), 1024, &passage);
+    check(model.passage_embed(texts, None).unwrap(), 1024, &passage);
+    check(
+        model.query_embed(texts, None).unwrap(),
+        1024,
+        &[
+            [-0.027317, 0.006099, -0.003779, 0.001976],
+            [-0.027077, 0.051056, 0.007531, -0.004978],
+        ],
+    );
+
+    let model = model.with_task("text-matching").unwrap();
+    check(
+        model.embed(texts, None).unwrap(),
+        1024,
+        &[
+            [0.000729, -0.063374, -0.005191, -0.034119],
+            [-0.006409, -0.035817, -0.002424, -0.034937],
+        ],
+    );
+    // The retrieval tasks stay with their methods.
+    check(model.passage_embed(texts, None).unwrap(), 1024, &passage);
+
+    let short = model
+        .with_task("retrieval.passage")
+        .unwrap()
+        .with_output_dim(64)
+        .unwrap();
+    let embeddings = short.embed(texts, None).unwrap();
+    check(
+        embeddings,
+        64,
+        &[[-0.142706, -0.062818, 0.174179, -0.057556]],
+    );
 }

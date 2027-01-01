@@ -93,6 +93,8 @@ pub enum EmbeddingModel {
     JinaEmbeddingsV2BaseZH,
     /// jinaai/jina-embeddings-v2-base-es
     JinaEmbeddingsV2BaseES,
+    /// jinaai/jina-embeddings-v3
+    JinaEmbeddingsV3,
     /// thenlper/gte-base
     GTEBase,
     /// thenlper/gte-large
@@ -557,6 +559,19 @@ pub fn models_list() -> Vec<ModelInfo<EmbeddingModel>> {
             passage_prompt: None,
         },
         ModelInfo {
+            model: EmbeddingModel::JinaEmbeddingsV3,
+            dim: 1024,
+            description: String::from(
+                "Multilingual multi-task embeddings, 8192 tokens, see TextEmbedding::with_task",
+            ),
+            model_code: String::from("jinaai/jina-embeddings-v3"),
+            model_file: String::from("onnx/model.onnx"),
+            additional_files: vec!["onnx/model.onnx_data".to_string()],
+            output_key: Some(crate::OutputKey::ByName("text_embeds")),
+            query_prompt: None,
+            passage_prompt: None,
+        },
+        ModelInfo {
             model: EmbeddingModel::GTEBase,
             dim: 768,
             description: String::from("General text embeddings base, English"),
@@ -851,6 +866,7 @@ pub(crate) fn all_variants() -> Vec<EmbeddingModel> {
             EmbeddingModel::JinaEmbeddingsV2BaseDE => (),
             EmbeddingModel::JinaEmbeddingsV2BaseZH => (),
             EmbeddingModel::JinaEmbeddingsV2BaseES => (),
+            EmbeddingModel::JinaEmbeddingsV3 => (),
             EmbeddingModel::GTEBase => (),
             EmbeddingModel::GTELarge => (),
             EmbeddingModel::PolarisEmbedBaseENV1 => (),
@@ -909,6 +925,7 @@ pub(crate) fn all_variants() -> Vec<EmbeddingModel> {
         EmbeddingModel::JinaEmbeddingsV2BaseDE,
         EmbeddingModel::JinaEmbeddingsV2BaseZH,
         EmbeddingModel::JinaEmbeddingsV2BaseES,
+        EmbeddingModel::JinaEmbeddingsV3,
         EmbeddingModel::GTEBase,
         EmbeddingModel::GTELarge,
         EmbeddingModel::PolarisEmbedBaseENV1,
