@@ -268,7 +268,7 @@ let embeddings: Vec<SparseEmbedding> = model.embed(documents, None)?;
 
 ### BM25
 
-BM25 runs no model, only a stemmer and a stopword list, so it needs no ONNX Runtime. Index its vectors in Qdrant with the `idf` modifier, which adds the inverse document frequency. They match the vectors of Python fastembed's `Qdrant/bm25`.
+BM25 runs no model, only a stemmer and a stopword list, so it needs no ONNX Runtime. Index its vectors in Qdrant with the `idf` modifier, which adds the inverse document frequency. They work in a collection indexed with the `Qdrant/bm25` model.
 
 ```rust
 use fastembed::{Bm25, Bm25Language, Bm25Options};
@@ -284,7 +284,7 @@ let query = bm25.query_embed(["vector database"]);
 
 ### miniCOIL
 
-miniCOIL keeps BM25's exact keyword matching and adds a 4-dimensional meaning to each word, so "bats that drink blood" scores a document about vampire bats higher than one about a baseball bat, where BM25 weighs "bat" the same in both. Words it doesn't know fall back to BM25. Index its vectors in Qdrant with the `idf` modifier, and embed queries with `query_embed`, which leaves out the term-frequency weighting. The vectors match Python fastembed's.
+miniCOIL keeps BM25's exact keyword matching and adds a 4-dimensional meaning to each word, so "bats that drink blood" scores a document about vampire bats higher than one about a baseball bat, where BM25 weighs "bat" the same in both. Words it doesn't know fall back to BM25. Index its vectors in Qdrant with the `idf` modifier, and embed queries with `query_embed`, which leaves out the term-frequency weighting.
 
 ```rust
 use fastembed::{SparseInitOptions, SparseModel, SparseTextEmbedding};
@@ -319,7 +319,7 @@ let query = zero.embed(["I forgot my password"])?;
 
 ### Static Embeddings
 
-Model2Vec models look up a vector for each token and average them. There is no network to run, so they need no ONNX Runtime and embed about as fast as the text tokenizes. They are less accurate than the transformer models above, and suit large corpora, CPUs without much headroom, and a first pass before reranking. The vectors match Python fastembed's.
+Model2Vec models look up a vector for each token and average them. There is no network to run, so they need no ONNX Runtime and embed about as fast as the text tokenizes. They are less accurate than the transformer models above, and suit large corpora, CPUs without much headroom, and a first pass before reranking.
 
 ```rust
 use fastembed::{StaticEmbedding, StaticInitOptions, StaticModel};

@@ -85,7 +85,7 @@ impl Bm25Language {
     }
 }
 
-/// Options for [`Bm25`]. The defaults match Python fastembed's `Qdrant/bm25`.
+/// Options for [`Bm25`]. The defaults are those of the `Qdrant/bm25` model.
 #[derive(Debug, Clone)]
 #[non_exhaustive]
 pub struct Bm25Options {
@@ -172,8 +172,8 @@ impl Bm25Options {
 }
 
 /// BM25 term weights as sparse vectors. Index them in Qdrant with the `idf` modifier, which
-/// adds the inverse document frequency. The token ids and weights match Python fastembed's
-/// `Qdrant/bm25`, so vectors made by either work together.
+/// adds the inverse document frequency. The vectors work in a collection indexed with the
+/// `Qdrant/bm25` model.
 ///
 /// ```
 /// # fn main() -> fastembed::Result<()> {
