@@ -2,6 +2,7 @@ use std::{sync::Arc, time::Duration};
 
 use axum::{
     Json, Router,
+    body::{Body, to_bytes},
     extract::{Extension, Request as HttpRequest, State, rejection::JsonRejection},
     http::StatusCode,
     middleware::{self, Next},
@@ -15,8 +16,10 @@ use fastembed::{
 use serde::Deserialize;
 use serde_json::{Value, json};
 use tokio::sync::{OwnedSemaphorePermit, Semaphore};
-use tower_http::timeout::RequestBodyTimeoutLayer;
 
+const BODY_DEADLINE: Duration = Duration::from_secs(10);
+// axum's default limit for a JSON body.
+const MAX_BODY_BYTES: usize = 2 * 1024 * 1024;
 // OpenAI's own limit.
 const MAX_INPUTS: usize = 2048;
 // Requests past this many in flight are refused rather than queued.
@@ -59,17 +62,27 @@ struct RerankRequest {
 
 type Permit = Arc<OwnedSemaphorePermit>;
 
-// Takes a slot before the body is read. The handler hands it to its blocking job, which keeps
-// it after a client hangs up.
+// Takes a slot before the body is read, and gives the whole body 10 seconds to arrive. The
+// handler hands the slot to its blocking job, which keeps it after a client hangs up.
 async fn limit(
     State(server): State<Arc<Server>>,
-    mut request: HttpRequest,
+    request: HttpRequest,
     next: Next,
 ) -> HttpResponse {
     let Ok(permit) = server.in_flight.clone().try_acquire_owned() else {
         let message = "the server is busy, try again later";
         return error(StatusCode::SERVICE_UNAVAILABLE, message).into_response();
     };
+    let (parts, body) = request.into_parts();
+    let body = match tokio::time::timeout(BODY_DEADLINE, to_bytes(body, MAX_BODY_BYTES)).await {
+        Ok(Ok(body)) => body,
+        Ok(Err(e)) => return error(StatusCode::BAD_REQUEST, e).into_response(),
+        Err(_) => {
+            let message = "the request body took too long to arrive";
+            return error(StatusCode::REQUEST_TIMEOUT, message).into_response();
+        }
+    };
+    let mut request = HttpRequest::from_parts(parts, Body::from(body));
     let permit: Permit = Arc::new(permit);
     request.extensions_mut().insert(permit.clone());
     // `next` returns once the reply is serialized, so the slot covers that too.
@@ -269,8 +282,6 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         .route("/v1/embeddings", post(embeddings))
         .route("/v1/rerank", post(rerank))
         .layer(middleware::from_fn_with_state(server.clone(), limit))
-        // Frees the slot of a client that stops sending its body.
-        .layer(RequestBodyTimeoutLayer::new(Duration::from_secs(10)))
         .with_state(server);
     let listener = tokio::net::TcpListener::bind(&address).await?;
     println!("Listening on http://{address}/v1");
