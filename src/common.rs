@@ -319,10 +319,17 @@ pub fn load_tokenizer(tokenizer_files: TokenizerFiles, max_length: usize) -> Res
             .map_err(|e| unreadable("tokenizer_config.json", &e))?;
     // For BGEBaseSmall, model_max_length is set to 1000000000000000019884624838656.
     // This value fits in an f64.
-    // Older repos without it have the model's own limit.
+    // Older repos without it have the model's own limit. RoBERTa's positions start after the
+    // padding id, so two of them are never used.
+    let positions = config["max_position_embeddings"].as_f64().map(|positions| {
+        let roberta = config["model_type"]
+            .as_str()
+            .is_some_and(|kind| kind.contains("roberta"));
+        positions - if roberta { 2.0 } else { 0.0 }
+    });
     let model_max_length = tokenizer_config["model_max_length"]
         .as_f64()
-        .or_else(|| config["max_position_embeddings"].as_f64())
+        .or(positions)
         .ok_or_else(|| {
             Error::TokenizerConfig(
                 "tokenizer_config.json is missing a numeric `model_max_length` field".into(),
@@ -2385,6 +2392,11 @@ pub(crate) mod tests {
         files.config_file = br#"{"max_position_embeddings": 8}"#.to_vec();
         let tokenizer = load_tokenizer(files, 512).unwrap();
         assert_eq!(tokenizer.get_truncation().unwrap().max_length, 8);
+        let mut files = tokenizer_files(r#"{"pad_token": "[PAD]"}"#);
+        files.config_file =
+            br#"{"max_position_embeddings": 8, "model_type": "xlm-roberta"}"#.to_vec();
+        let tokenizer = load_tokenizer(files, 512).unwrap();
+        assert_eq!(tokenizer.get_truncation().unwrap().max_length, 6);
     }
 
     #[test]

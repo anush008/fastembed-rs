@@ -198,7 +198,14 @@ impl TextEmbedding {
             .iter()
             .map(|path| {
                 let config = json(&format!("{path}/config.json"))?.unwrap_or_default();
-                let weights = repo.file(&format!("{path}/model.safetensors"))?;
+                let weights = repo
+                    .file(&format!("{path}/model.safetensors"))
+                    .map_err(|_| {
+                        Error::InvalidArgument(format!(
+                            "{repo_id} has no {path}/model.safetensors, the only format of Dense \
+                        weights that fastembed reads"
+                        ))
+                    })?;
                 let weights =
                     std::fs::read(&weights).map_err(|e| crate::common::read_error(&weights, e))?;
                 super::dense::Dense::new(&config, &weights)
@@ -833,10 +840,18 @@ fn pipeline(
     let pooled = modules.iter().position(|m| class(m) == Some("Pooling"));
     let mut dense = Vec::new();
     let mut unsupported = Vec::new();
+    let mut normalized = false;
     for (i, module) in modules.iter().enumerate() {
-        match (class(module), module["path"].as_str()) {
-            (Some("Transformer" | "Pooling" | "Normalize"), _) => {}
-            (Some("Dense"), Some(path)) if pooled.is_some_and(|p| p < i) => {
+        let in_repo = |path: &&str| {
+            std::path::Path::new(path)
+                .components()
+                .all(|part| matches!(part, std::path::Component::Normal(_)))
+        };
+        match (class(module), module["path"].as_str().filter(in_repo)) {
+            (Some("Transformer" | "Pooling"), _) => {}
+            (Some("Normalize"), _) => normalized = true,
+            // Dense takes the pooled vector before it is normalized.
+            (Some("Dense"), Some(path)) if pooled.is_some_and(|p| p < i) && !normalized => {
                 dense.push(path.to_string())
             }
             _ => unsupported.push(module["type"].as_str().unwrap_or("an unnamed module")),
@@ -977,6 +992,17 @@ mod tests {
             plan(&hidden, Some(&with_path), false).unwrap().2,
             vec!["2_Dense".to_string()]
         );
+        let after_normalize = serde_json::json!([
+            { "type": "sentence_transformers.models.Pooling", "path": "1_Pooling" },
+            { "type": "sentence_transformers.models.Normalize", "path": "2_Normalize" },
+            { "type": "sentence_transformers.models.Dense", "path": "3_Dense" },
+        ]);
+        assert!(plan(&hidden, Some(&after_normalize), false).is_err());
+        let outside = serde_json::json!([
+            { "type": "sentence_transformers.models.Pooling", "path": "1_Pooling" },
+            { "type": "sentence_transformers.models.Dense", "path": "../2_Dense" },
+        ]);
+        assert!(plan(&hidden, Some(&outside), false).is_err());
         let prompts = plan(&hidden, None, true).unwrap_err().to_string();
         assert!(prompts.contains("leaves its prompts out"), "{prompts}");
         assert_eq!(
