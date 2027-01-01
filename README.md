@@ -491,7 +491,7 @@ let model = TextEmbedding::from_hf(
 )?;
 ```
 
-A model that runs a Dense layer after pooling loads only when its ONNX export includes it.
+Dense layers after pooling, such as the ones of LaBSE and distiluse-base-multilingual-cased, run from the repo's `2_Dense` weights.
 
 `TextRerank::from_hf` does the same for a cross-encoder, and also takes an `HfModel`:
 

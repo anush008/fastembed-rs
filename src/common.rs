@@ -319,8 +319,10 @@ pub fn load_tokenizer(tokenizer_files: TokenizerFiles, max_length: usize) -> Res
             .map_err(|e| unreadable("tokenizer_config.json", &e))?;
     // For BGEBaseSmall, model_max_length is set to 1000000000000000019884624838656.
     // This value fits in an f64.
+    // Older repos without it have the model's own limit.
     let model_max_length = tokenizer_config["model_max_length"]
         .as_f64()
+        .or_else(|| config["max_position_embeddings"].as_f64())
         .ok_or_else(|| {
             Error::TokenizerConfig(
                 "tokenizer_config.json is missing a numeric `model_max_length` field".into(),
@@ -2377,6 +2379,14 @@ pub(crate) mod tests {
             "error message was: {err}"
         );
     }
+    #[test]
+    fn load_tokenizer_takes_the_position_limit_without_model_max_length() {
+        let mut files = tokenizer_files(r#"{"pad_token": "[PAD]"}"#);
+        files.config_file = br#"{"max_position_embeddings": 8}"#.to_vec();
+        let tokenizer = load_tokenizer(files, 512).unwrap();
+        assert_eq!(tokenizer.get_truncation().unwrap().max_length, 8);
+    }
+
     #[test]
     fn load_tokenizer_accepts_added_token_object_as_pad_token() {
         let files = tokenizer_files(

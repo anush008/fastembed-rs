@@ -340,6 +340,8 @@ pub struct TextEmbedding {
     pub(crate) tasks: &'static [&'static str],
     /// The task [`TextEmbedding::embed`] runs, for a multi-task model.
     pub(crate) task: Option<i64>,
+    /// The Dense layers that run after pooling, in order.
+    pub(crate) dense: Vec<super::dense::Dense>,
 }
 
 #[cfg(test)]
