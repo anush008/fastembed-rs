@@ -281,6 +281,7 @@ impl TextEmbedding {
             EmbeddingModel::ClipVitB32 => Some(Pooling::Mean),
 
             EmbeddingModel::SigLIP2Base => Some(Pooling::Cls),
+            EmbeddingModel::JinaClipV1 => Some(Pooling::Cls),
             EmbeddingModel::JinaEmbeddingsV2BaseCode => Some(Pooling::Mean),
             EmbeddingModel::JinaEmbeddingsV2BaseEN => Some(Pooling::Mean),
             EmbeddingModel::JinaEmbeddingsV2SmallEN => Some(Pooling::Mean),
@@ -369,6 +370,7 @@ impl TextEmbedding {
             | EmbeddingModel::GTELargeENV15
             | EmbeddingModel::ClipVitB32
             | EmbeddingModel::SigLIP2Base
+            | EmbeddingModel::JinaClipV1
             | EmbeddingModel::JinaEmbeddingsV2BaseCode
             | EmbeddingModel::JinaEmbeddingsV2BaseEN
             | EmbeddingModel::JinaEmbeddingsV2SmallEN

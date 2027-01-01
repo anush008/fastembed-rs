@@ -83,6 +83,37 @@ impl Transform for ConvertToRGB {
     }
 }
 
+/// Jina CLIP's padding: an edge longer than `size` is center cropped, with the offset rounded half
+/// to even as torchvision does, and the image is pasted at the top left of a `size` square of
+/// `fill`.
+struct PadToSquare {
+    size: u32,
+    fill: u8,
+}
+
+impl Transform for PadToSquare {
+    fn transform_with_resize(&self, data: TransformData, _: &ResizeFn) -> Result<TransformData> {
+        let image = data.image()?.into_rgb8();
+        let (width, height) = image.dimensions();
+        let offset = |edge: u32| match edge > self.size {
+            true => (f64::from(edge - self.size) / 2.0).round_ties_even() as u32,
+            false => 0,
+        };
+        let crop = image::imageops::crop_imm(
+            &image,
+            offset(width),
+            offset(height),
+            width.min(self.size),
+            height.min(self.size),
+        )
+        .to_image();
+        let mut square =
+            image::RgbImage::from_pixel(self.size, self.size, image::Rgb([self.fill; 3]));
+        image::imageops::replace(&mut square, &crop, 0, 0);
+        Ok(TransformData::Image(square.into()))
+    }
+}
+
 /// The `size` entry of a `preprocessor_config.json`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ResizeSize {
@@ -357,6 +388,23 @@ fn load_preprocessor(config: serde_json::Value) -> Result<Compose> {
                 }));
             }
         }
+        "JinaCLIPImageProcessor" => {
+            let size = config["size"].as_u64().ok_or_else(|| {
+                Error::PreprocessorConfig("size must be a number of pixels".into())
+            })? as u32;
+            let resample = match config["interpolation"].as_str() {
+                Some("nearest") => FilterType::Nearest,
+                Some("bilinear") => FilterType::Triangle,
+                Some("lanczos") => FilterType::Lanczos3,
+                _ => FilterType::CatmullRom,
+            };
+            transformers.push(Box::new(Resize {
+                size: ResizeSize::ShortestEdge(size),
+                resample,
+            }));
+            let fill = config["fill_color"].as_u64().unwrap_or(0).min(255) as u8;
+            transformers.push(Box::new(PadToSquare { size, fill }));
+        }
         mode => {
             return Err(Error::PreprocessorConfig(format!(
                 "Preprocessor {mode} is not supported"
@@ -373,30 +421,30 @@ fn load_preprocessor(config: serde_json::Value) -> Result<Compose> {
         }));
     }
 
-    if config["do_normalize"].as_bool().unwrap_or(false) {
-        let mean = config["image_mean"]
-            .as_array()
-            .ok_or_else(|| Error::PreprocessorConfig("image_mean must be contained".into()))?
-            .iter()
-            .map(|value| {
-                value
-                    .as_f64()
-                    .map(|num| num as f32)
-                    .ok_or_else(|| Error::PreprocessorConfig("image_mean must be float".into()))
-            })
-            .collect::<Result<Vec<f32>>>()?;
-        let std = config["image_std"]
-            .as_array()
-            .ok_or_else(|| Error::PreprocessorConfig("image_std must be contained".into()))?
-            .iter()
-            .map(|value| {
-                value
-                    .as_f64()
-                    .map(|num| num as f32)
-                    .ok_or_else(|| Error::PreprocessorConfig("image_std must be float".into()))
-            })
-            .collect::<Result<Vec<f32>>>()?;
-        transformers.push(Box::new(Normalize { mean, std }));
+    // Jina CLIP names them `mean` and `std`, and has no `do_normalize`.
+    let keys = match config["do_normalize"].as_bool() {
+        Some(true) => Some(("image_mean", "image_std")),
+        None if config["mean"].is_array() => Some(("mean", "std")),
+        _ => None,
+    };
+    if let Some((mean_key, std_key)) = keys {
+        let floats = |key: &str| {
+            config[key]
+                .as_array()
+                .ok_or_else(|| Error::PreprocessorConfig(format!("{key} must be contained")))?
+                .iter()
+                .map(|value| {
+                    value
+                        .as_f64()
+                        .map(|num| num as f32)
+                        .ok_or_else(|| Error::PreprocessorConfig(format!("{key} must be float")))
+                })
+                .collect::<Result<Vec<f32>>>()
+        };
+        transformers.push(Box::new(Normalize {
+            mean: floats(mean_key)?,
+            std: floats(std_key)?,
+        }));
     }
 
     Ok(Compose::new(transformers))
@@ -458,6 +506,27 @@ mod tests {
             height,
             image::Rgb([255, 0, 0]),
         )))
+    }
+
+    #[test]
+    fn pad_to_square_crops_long_edges_and_pads_short_ones() {
+        let pad = PadToSquare { size: 4, fill: 7 };
+        let mut wide = RgbImage::new(9, 2);
+        for (x, _, pixel) in wide.enumerate_pixels_mut() {
+            *pixel = image::Rgb([x as u8; 3]);
+        }
+        let out = pad
+            .transform(TransformData::Image(wide.into()))
+            .unwrap()
+            .image()
+            .unwrap()
+            .into_rgb8();
+        assert_eq!(out.dimensions(), (4, 4));
+        // (9 - 4) / 2 = 2.5 rounds to 2, as torchvision's CenterCrop does.
+        assert_eq!(out.get_pixel(0, 0).0, [2; 3]);
+        assert_eq!(out.get_pixel(3, 1).0, [5; 3]);
+        // The image sits at the top left, and the rest is filled.
+        assert_eq!(out.get_pixel(0, 2).0, [7; 3]);
     }
 
     #[test]
