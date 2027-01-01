@@ -162,7 +162,7 @@ Quantized versions are also available for several models above (append `Q` to th
 - [**Alibaba-NLP/gte-reranker-modernbert-base**](https://huggingface.co/Alibaba-NLP/gte-reranker-modernbert-base) `RerankerModel::GTERerankerModernBertBase`
 - [**cross-encoder/mmarco-mMiniLMv2-L12-H384-v1**](https://huggingface.co/cross-encoder/mmarco-mMiniLMv2-L12-H384-v1) `RerankerModel::MMarcoMiniLMv2L12`
 - [**BAAI/bge-reranker-large**](https://huggingface.co/BAAI/bge-reranker-large) `RerankerModel::BGERerankerLarge`
-- [**Qwen/Qwen3-Reranker-0.6B**](https://huggingface.co/Qwen/Qwen3-Reranker-0.6B) `Qwen3Reranker` - requires `qwen3` feature ([candle backend](#qwen3-and-jina-v3-rerankers))
+- [**Qwen/Qwen3-Reranker-0.6B**](https://huggingface.co/Qwen/Qwen3-Reranker-0.6B) and [**Qwen/Qwen3-Reranker-4B**](https://huggingface.co/Qwen/Qwen3-Reranker-4B) `Qwen3Reranker` - requires `qwen3` feature ([candle backend](#qwen3-and-jina-v3-rerankers))
 - [**jinaai/jina-reranker-v3**](https://huggingface.co/jinaai/jina-reranker-v3) `JinaRerankerV3` - requires `qwen3` feature ([candle backend](#qwen3-and-jina-v3-rerankers))
 
 </details>
@@ -780,6 +780,18 @@ index(&mut candle, &["Hello, World!"])?;
 ```
 
 `embed_batch` adds no prompt; put any query instruction in the text. `Box<dyn Embed>` also works.
+
+`TextRerank`, `Qwen3Reranker` and `JinaRerankerV3` implement `Rerank` the same way. `rerank_scores` gives a score for each document in their order, higher for more relevant, on the model's own scale:
+
+```rust
+use fastembed::{Rerank, Result};
+
+fn best<'a>(model: &impl Rerank, query: &str, docs: &[&'a str]) -> Result<Option<&'a str>> {
+    let scores = model.rerank_scores(query, docs)?;
+    let top = (0..docs.len()).max_by(|&a, &b| scores[a].total_cmp(&scores[b]));
+    Ok(top.map(|i| docs[i]))
+}
+```
 
 ### BGE-M3 Joint Embeddings
 

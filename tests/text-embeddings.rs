@@ -553,6 +553,11 @@ fn a_reranker_loaded_by_its_hub_id_scores_as_sentence_transformers() {
             result.score
         );
     }
+    // `Rerank` gives the same scores in the order of the documents.
+    let scores = fastembed::Rerank::rerank_scores(&model, "what is panda?", &documents).unwrap();
+    for (score, expected) in scores.iter().zip(expected) {
+        assert!((score - expected).abs() < 1e-3, "{score} != {expected}");
+    }
     assert!(TextRerank::from_hf(
         HfModel::new("cross-encoder/ms-marco-MiniLM-L6-v2").with_pooling(Pooling::Cls),
         RerankInitOptionsUserDefined::new(),

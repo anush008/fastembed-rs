@@ -120,6 +120,7 @@ for (index, score) in top_k(query_vector, &document_vectors, 1) {
 mod bm25;
 mod common;
 mod embed;
+mod rerank;
 
 #[cfg(feature = "onnx")]
 mod bgem3_embedding;
@@ -153,6 +154,7 @@ pub use ort::session::builder::AutoDevicePolicy;
 pub use crate::bm25::{Bm25, Bm25Language, Bm25Options};
 pub use crate::common::{get_cache_dir, Embedding, Error, Result, SparseEmbedding, TokenizerFiles};
 pub use crate::embed::Embed;
+pub use crate::rerank::Rerank;
 pub use crate::static_embedding::{StaticEmbedding, StaticInitOptions, StaticModel};
 
 #[cfg(feature = "onnx")]
