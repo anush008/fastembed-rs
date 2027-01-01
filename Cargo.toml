@@ -114,5 +114,6 @@ metal = ["qwen3", "nomic-v2-moe", "bert-text", "embeddinggemma-2", "candle-core/
 # the user does not have `optimum-cli` or even python installed.
 optimum-cli = []
 
-# Kept for compatibility: the native-tls stack it has always selected.
-online = ["hf-hub-native-tls"]
+# Legacy alias for model downloads. It follows the default TLS stack, so it gets hybrid
+# post-quantum key exchange too.
+online = ["hf-hub-rustls-tls"]
