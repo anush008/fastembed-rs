@@ -2,6 +2,7 @@ use crate::ModelInfo;
 use std::{fmt::Display, str::FromStr};
 
 #[derive(Default, Debug, Clone, PartialEq, Eq, Hash)]
+#[non_exhaustive]
 pub enum Bgem3Model {
     /// gpahal/bge-m3-onnx-int8
     #[default]

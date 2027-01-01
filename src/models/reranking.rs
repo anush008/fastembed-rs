@@ -3,6 +3,7 @@ use std::{fmt::Display, str::FromStr};
 use crate::RerankerModelInfo;
 
 #[derive(Debug, Default, Clone, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum RerankerModel {
     /// BAAI/bge-reranker-base
     #[default]

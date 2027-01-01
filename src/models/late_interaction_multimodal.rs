@@ -4,6 +4,7 @@ use crate::ModelInfo;
 
 /// Models that embed page images and text queries into the same multivector space.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
+#[non_exhaustive]
 pub enum LateInteractionMultimodalModel {
     /// ModernVBERT/colmodernvbert, from Qdrant/colmodernvbert
     #[default]
