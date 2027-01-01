@@ -8,6 +8,8 @@ const DEFAULT_MAX_LENGTH: usize = 512;
 // Output precedence and transforming functions.
 pub mod output;
 
+mod dense;
+
 // Initialization options.
 mod init;
 pub use init::*;
