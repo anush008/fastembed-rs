@@ -397,6 +397,18 @@ impl TextEmbedding {
 
             EmbeddingModel::GTEBaseENV15 => Some(Pooling::Cls),
             EmbeddingModel::GTEMultilingualBase => Some(Pooling::Cls),
+            EmbeddingModel::SnowflakeArcticEmbedLV2 => Some(Pooling::Cls),
+            EmbeddingModel::E5SmallV2 => Some(Pooling::Mean),
+            EmbeddingModel::E5BaseV2 => Some(Pooling::Mean),
+            EmbeddingModel::MultilingualE5LargeInstruct => Some(Pooling::Mean),
+            EmbeddingModel::GTESmall => Some(Pooling::Mean),
+            EmbeddingModel::UAELargeV1 => Some(Pooling::Cls),
+            EmbeddingModel::ParaphraseMiniLML3V2 => Some(Pooling::Mean),
+            EmbeddingModel::ParaphraseMiniLML6V2 => Some(Pooling::Mean),
+            EmbeddingModel::ParaphraseMpnetBaseV2 => Some(Pooling::Mean),
+            EmbeddingModel::MultiQAMiniLML6CosV1 => Some(Pooling::Mean),
+            EmbeddingModel::AllDistilrobertaV1 => Some(Pooling::Mean),
+            EmbeddingModel::AllRobertaLargeV1 => Some(Pooling::Mean),
             EmbeddingModel::GTEBaseENV15Q => Some(Pooling::Cls),
             EmbeddingModel::GTELargeENV15 => Some(Pooling::Cls),
             EmbeddingModel::GTELargeENV15Q => Some(Pooling::Cls),
@@ -498,6 +510,18 @@ impl TextEmbedding {
             | EmbeddingModel::MxbaiEmbedLargeV1
             | EmbeddingModel::GTEBaseENV15
             | EmbeddingModel::GTEMultilingualBase
+            | EmbeddingModel::SnowflakeArcticEmbedLV2
+            | EmbeddingModel::E5SmallV2
+            | EmbeddingModel::E5BaseV2
+            | EmbeddingModel::MultilingualE5LargeInstruct
+            | EmbeddingModel::GTESmall
+            | EmbeddingModel::UAELargeV1
+            | EmbeddingModel::ParaphraseMiniLML3V2
+            | EmbeddingModel::ParaphraseMiniLML6V2
+            | EmbeddingModel::ParaphraseMpnetBaseV2
+            | EmbeddingModel::MultiQAMiniLML6CosV1
+            | EmbeddingModel::AllDistilrobertaV1
+            | EmbeddingModel::AllRobertaLargeV1
             | EmbeddingModel::GTELargeENV15
             | EmbeddingModel::ClipVitB32
             | EmbeddingModel::SigLIP2Base
