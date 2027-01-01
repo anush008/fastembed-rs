@@ -283,6 +283,8 @@ pub struct TextEmbedding {
     pub(crate) output_key: Option<OutputKey>,
     pub(crate) query_prompt: Option<String>,
     pub(crate) passage_prompt: Option<String>,
+    /// The prompt that [`TextEmbedding::embed`] adds, a repo's `default_prompt_name`.
+    pub(crate) default_prompt: Option<String>,
     pub(crate) dim: Option<usize>,
     pub(crate) matryoshka: Option<super::output::Matryoshka>,
     pub(crate) output_dim: Option<usize>,

@@ -110,7 +110,8 @@ impl TextEmbedding {
     /// tokenizer, the pooling of `1_Pooling/config.json`, the `max_seq_length` of
     /// `sentence_bert_config.json` and the query and document prompts of
     /// `config_sentence_transformers.json`, which [`Self::query_embed`] and
-    /// [`Self::passage_embed`] add. Vectors are L2-normalized.
+    /// [`Self::passage_embed`] add. [`Self::embed`] adds the prompt that `default_prompt_name`
+    /// names, if any. Vectors are L2-normalized.
     ///
     /// Use it for a model that [`EmbeddingModel`] doesn't list. The cache is the one of
     /// [`TextInitOptions`]. For a repo without `1_Pooling/config.json`, pass the pooling of the
@@ -190,31 +191,37 @@ impl TextEmbedding {
             .map(|output| output.name().to_string())
             .collect();
 
+        // Modules that the ONNX model and the pooling here cover, when it outputs hidden states.
         let modules = json("modules.json")?;
-        let has_module = |kind: &str| {
-            modules
-                .as_ref()
-                .and_then(|m| m.as_array())
-                .is_some_and(|modules| {
-                    modules
-                        .iter()
-                        .any(|m| m["type"].as_str().is_some_and(|t| t.ends_with(kind)))
-                })
-        };
+        let unsupported: Vec<String> = modules
+            .as_ref()
+            .and_then(|m| m.as_array())
+            .into_iter()
+            .flatten()
+            .filter_map(|m| m["type"].as_str())
+            .filter(|kind| {
+                !["models.Transformer", "models.Pooling", "models.Normalize"]
+                    .iter()
+                    .any(|known| kind.ends_with(known))
+            })
+            .map(String::from)
+            .collect();
+        let pooling_config = json("1_Pooling/config.json")?;
         // An export with the whole sentence-transformers pipeline outputs the pooled vector.
         let pooled = outputs.iter().any(|name| name == "sentence_embedding");
         let (pooling, output_key) = if pooled {
             (None, Some(OutputKey::ByName("sentence_embedding")))
         } else {
-            if has_module(".Dense") {
+            if !unsupported.is_empty() {
                 return Err(Error::InvalidArgument(format!(
-                    "{repo_id} applies a Dense layer after pooling, and its ONNX model has no \
-                    sentence_embedding output that includes it"
+                    "{repo_id} runs {} after the transformer, and its ONNX model has no \
+                    sentence_embedding output that includes it",
+                    unsupported.join(", ")
                 )));
             }
             let pooling = match pooling {
                 Some(pooling) => pooling,
-                None => json("1_Pooling/config.json")?
+                None => pooling_config
                     .as_ref()
                     .and_then(pooling_of_config)
                     .ok_or_else(|| {
@@ -230,9 +237,8 @@ impl TextEmbedding {
         let max_seq_length = json("sentence_bert_config.json")?
             .and_then(|config| config["max_seq_length"].as_u64())
             .map_or(max_length, |length| max_length.min(length as usize));
-        let prompts = json("config_sentence_transformers.json")?
-            .map(|config| config["prompts"].clone())
-            .unwrap_or_default();
+        let config = json("config_sentence_transformers.json")?.unwrap_or_default();
+        let prompts = &config["prompts"];
         let prompt = |names: &[&str]| {
             names
                 .iter()
@@ -241,10 +247,29 @@ impl TextEmbedding {
                 .map(String::from)
         };
 
+        let query_prompt = prompt(&["query"]);
+        let passage_prompt = prompt(&["document", "passage", "corpus"]);
+        let default_prompt = config["default_prompt_name"]
+            .as_str()
+            .and_then(|name| prompt(&[name]));
+        // sentence-transformers then leaves the prompt's tokens out of the mean.
+        let include_prompt = pooling_config
+            .as_ref()
+            .and_then(|config| config["include_prompt"].as_bool())
+            .unwrap_or(true);
+        let prompted =
+            query_prompt.is_some() || passage_prompt.is_some() || default_prompt.is_some();
+        if !include_prompt && prompted && pooling == Some(Pooling::Mean) {
+            return Err(Error::InvalidArgument(format!(
+                "{repo_id} leaves its prompts out of mean pooling, which fastembed doesn't do"
+            )));
+        }
+
         let tokenizer = load_tokenizer_hf_hub(repo, max_seq_length)?;
         let mut model = Self::new(tokenizer, session, pooling, output_key);
-        model.query_prompt = prompt(&["query"]);
-        model.passage_prompt = prompt(&["document", "passage", "corpus"]);
+        model.query_prompt = query_prompt;
+        model.passage_prompt = passage_prompt;
+        model.default_prompt = default_prompt;
         Ok(model)
     }
 
@@ -299,6 +324,7 @@ impl TextEmbedding {
             output_key,
             query_prompt: None,
             passage_prompt: None,
+            default_prompt: None,
             dim: None,
             matryoshka: None,
             output_dim: None,
@@ -686,7 +712,8 @@ impl TextEmbedding {
         texts: impl AsRef<[S]>,
         batch_size: Option<usize>,
     ) -> Result<Vec<Embedding>> {
-        self.embed_with_prompt(None, self.task, texts.as_ref(), batch_size)
+        let prompt = self.default_prompt.as_deref();
+        self.embed_with_prompt(prompt, self.task, texts.as_ref(), batch_size)
     }
 
     /// Like [`TextEmbedding::embed`], with [`ModelInfo::query_prompt`] put before each text.
@@ -821,15 +848,16 @@ fn matryoshka(model: &EmbeddingModel) -> Option<output::Matryoshka> {
 /// The pooling that a sentence-transformers `1_Pooling/config.json` turns on.
 #[cfg(feature = "hf-hub")]
 fn pooling_of_config(config: &serde_json::Value) -> Option<Pooling> {
-    let on = |key: &str| config[key].as_bool() == Some(true);
-    match (
-        on("pooling_mode_cls_token"),
-        on("pooling_mode_mean_tokens"),
-        on("pooling_mode_lasttoken"),
-    ) {
-        (true, false, false) => Some(Pooling::Cls),
-        (false, true, false) => Some(Pooling::Mean),
-        (false, false, true) => Some(Pooling::LastToken),
+    let modes: Vec<&str> = config
+        .as_object()?
+        .iter()
+        .filter(|(key, on)| key.starts_with("pooling_mode_") && on.as_bool() == Some(true))
+        .map(|(key, _)| key.as_str())
+        .collect();
+    match modes.as_slice() {
+        ["pooling_mode_cls_token"] => Some(Pooling::Cls),
+        ["pooling_mode_mean_tokens"] => Some(Pooling::Mean),
+        ["pooling_mode_lasttoken"] => Some(Pooling::LastToken),
         _ => None,
     }
 }
@@ -865,6 +893,9 @@ mod tests {
         // Max pooling, or two modes at once, is not one fastembed runs.
         assert_eq!(pooling_of_config(&config(false, false, false)), None);
         assert_eq!(pooling_of_config(&config(true, true, false)), None);
+        let mut mean_and_max = config(false, true, false);
+        mean_and_max["pooling_mode_max_tokens"] = true.into();
+        assert_eq!(pooling_of_config(&mean_and_max), None);
     }
 
     #[test]
