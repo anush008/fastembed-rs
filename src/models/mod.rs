@@ -7,6 +7,8 @@ pub mod bgem3;
 pub mod image_embedding;
 #[cfg(feature = "onnx")]
 pub mod late_interaction;
+#[cfg(feature = "image-models")]
+pub mod late_interaction_multimodal;
 #[cfg(feature = "onnx")]
 pub mod model_info;
 #[cfg(feature = "onnx")]

@@ -121,6 +121,8 @@ mod image_embedding;
 mod init;
 #[cfg(feature = "onnx")]
 mod late_interaction;
+#[cfg(all(feature = "image-models", feature = "hf-hub"))]
+mod late_interaction_multimodal;
 mod models;
 #[cfg(feature = "onnx")]
 pub mod output;
@@ -184,6 +186,14 @@ pub type InitOptions = TextInitOptions;
 pub use crate::late_interaction::{LateInteractionInitOptions, LateInteractionTextEmbedding};
 #[cfg(feature = "onnx")]
 pub use crate::models::late_interaction::LateInteractionModel;
+
+// For visual document retrieval: page images and text queries
+#[cfg(all(feature = "image-models", feature = "hf-hub"))]
+pub use crate::late_interaction_multimodal::{
+    LateInteractionMultimodalEmbedding, LateInteractionMultimodalInitOptions,
+};
+#[cfg(feature = "image-models")]
+pub use crate::models::late_interaction_multimodal::LateInteractionMultimodalModel;
 
 // For Sparse Text Embedding
 #[cfg(feature = "onnx")]
