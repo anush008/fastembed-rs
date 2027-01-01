@@ -809,7 +809,7 @@ pub(crate) fn onnx_model_file(
 /// Whether a file of a listed model's `additional_files` is named like external data: like
 /// `model.onnx_data`, or with no extension at all.
 #[cfg(all(feature = "hf-hub", feature = "onnx"))]
-fn is_external_data(file: &std::path::Path) -> bool {
+pub(crate) fn is_external_data(file: &std::path::Path) -> bool {
     let name = file.file_name().unwrap_or_default().to_string_lossy();
     name.contains(".onnx") || !name.contains('.')
 }

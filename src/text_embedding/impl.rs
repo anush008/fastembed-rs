@@ -171,10 +171,9 @@ impl TextEmbedding {
             let inside = std::path::Path::new(&location)
                 .components()
                 .all(|part| matches!(part, std::path::Component::Normal(_)));
+            // Not a file of the repo, such as a `location` in the model's metadata.
             if !inside || location.contains('\\') {
-                return Err(Error::InvalidArgument(format!(
-                    "{model_name} of {repo_id} keeps data outside the repo, at {location}"
-                )));
+                continue;
             }
             let file = if dir.is_empty() {
                 location
@@ -839,10 +838,12 @@ fn pipeline(
         .into_iter()
         .flatten()
         .filter_map(|m| m["type"].as_str())
+        // By class name, which older and newer sentence-transformers put after different paths.
         .filter(|kind| {
-            !["models.Transformer", "models.Pooling", "models.Normalize"]
-                .iter()
-                .any(|known| kind.ends_with(known))
+            !matches!(
+                kind.rsplit('.').next(),
+                Some("Transformer" | "Pooling" | "Normalize")
+            )
         })
         .collect();
     if !unsupported.is_empty() {
@@ -976,6 +977,12 @@ mod tests {
             plan(&hidden, None, false).unwrap(),
             (Some(Pooling::Mean), None)
         );
+        let newer = serde_json::json!([
+            { "type": "sentence_transformers.sentence_transformer.modules.transformer.Transformer" },
+            { "type": "sentence_transformers.sentence_transformer.modules.pooling.Pooling" },
+            { "type": "sentence_transformers.sentence_transformer.modules.normalize.Normalize" },
+        ]);
+        assert!(plan(&hidden, Some(&newer), false).is_ok());
 
         // An export that includes the whole pipeline outputs the vector to use.
         let pooled = ["sentence_embedding".to_string()];
