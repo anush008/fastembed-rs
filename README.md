@@ -668,8 +668,8 @@ let qwen = Qwen3Reranker::from_hf("Qwen/Qwen3-Reranker-0.6B", &Device::Cpu, DTyp
 // `None` uses the model card's default instruction.
 let scores = qwen.score(None, "What is the capital of China?", &documents)?;
 
-// The last argument caps the tokens of one pass through the model. More documents than fit go
-// in further passes. Queries are cut at 512 tokens and documents at 2048.
+// The last argument is about how many tokens one pass through the model takes. More documents
+// than fit go in further passes. Queries are cut at 512 tokens and documents at 2048.
 let jina = JinaRerankerV3::from_hf("jinaai/jina-reranker-v3", &Device::Cpu, DType::F32, 4096)?;
 let scores = jina.score("What is the capital of China?", &documents)?;
 ```

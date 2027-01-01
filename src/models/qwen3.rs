@@ -2510,7 +2510,7 @@ impl Qwen3Reranker {
 pub struct JinaRerankerV3 {
     model: Qwen3Model,
     tokenizer: tokenizers::Tokenizer,
-    /// The two layers of the projector, `[P, H]` and `[P, P]`, in f32.
+    /// The two layers of the projector, transposed to `[H, P]` and `[P, Q]`, in f32.
     projector: (Tensor, Tensor),
     doc_token: u32,
     query_token: u32,
@@ -2525,7 +2525,7 @@ const JINA_V3_DOCS_PER_PASS: usize = 125;
 
 impl JinaRerankerV3 {
     /// Build from a loaded model, its tokenizer and the projector's two weights, `[P, H]` and
-    /// `[P, P]`. A pass through the model takes documents until about `max_length` tokens.
+    /// `[Q, P]`. A pass through the model takes documents until about `max_length` tokens.
     pub fn new(
         model: Qwen3Model,
         tokenizer: tokenizers::Tokenizer,
@@ -2542,9 +2542,9 @@ impl JinaRerankerV3 {
         let hidden = model.config().hidden_size;
         let (first, second) = projector;
         let p = first.dim(0)?;
-        if first.dims() != [p, hidden] || second.dims() != [p, p] {
+        if first.dims() != [p, hidden] || second.rank() != 2 || second.dim(1)? != p {
             candle_core::bail!(
-                "the projector is {:?} and {:?}, expected [P, {hidden}] and [P, P]",
+                "the projector is {:?} and {:?}, expected [P, {hidden}] and [Q, P]",
                 first.dims(),
                 second.dims()
             )
@@ -2666,8 +2666,8 @@ impl JinaRerankerV3 {
     /// The projected query state and each document's, for one pass.
     fn embed_pass(&self, query: &str, docs: &[&str]) -> Result<(Vec<f32>, Vec<Vec<f32>>)> {
         let clean = |text: &str| {
-            text.replace(JINA_V3_DOC_TOKEN, "")
-                .replace(JINA_V3_QUERY_TOKEN, "")
+            text.replace(JINA_V3_QUERY_TOKEN, "")
+                .replace(JINA_V3_DOC_TOKEN, "")
         };
         let query = clean(query);
         let mut prompt = format!(
