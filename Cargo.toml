@@ -59,7 +59,7 @@ intel-mkl-src = { version = "0.8.1", optional = true }
 accelerate-src = { version = "0.3.2", optional = true }
 
 [features]
-default = ["onnx", "ort-download-binaries-native-tls", "hf-hub-native-tls", "image-models", "onig"]
+default = ["onnx", "ort-download-binaries-native-tls", "hf-hub-rustls-tls", "image-models", "onig"]
 
 # Regex backend of `tokenizers`. tokenizers 1.0 dropped Oniguruma; its only regex engine is the
 # pure-Rust `fancy-regex`, exposed as the `regex` feature. `onig` is kept as an alias so existing
@@ -72,9 +72,19 @@ fancy-regex = ["tokenizers/regex"]
 onnx = ["dep:ort", "dep:ndarray"]
 
 hf-hub = ["dep:hf-hub", "hf-hub?/ureq", "dep:ureq"]
+# TLS for model downloads, which can carry HF_TOKEN. `hf-hub-rustls-tls` (the default) uses rustls
+# with aws-lc-rs, which offers the hybrid post-quantum X25519MLKEM768 key exchange on every
+# platform, unless the application installs another rustls CryptoProvider as the process default.
+# `hf-hub-native-tls` uses the platform TLS library for file downloads: hybrid key exchange there
+# needs OpenSSL 3.5+ on Linux, and macOS's native-tls backend has none. Any crate in the build
+# that enables `hf-hub/native-tls` (hf-hub's default features do) switches downloads to it.
 hf-hub-native-tls = ["hf-hub", "hf-hub?/native-tls"]
 hf-hub-rustls-tls = ["hf-hub", "hf-hub?/rustls-tls"]
 
+# Build-time download of public ONNX Runtime binaries, checked against SHA-256 hashes pinned in
+# `ort-sys`. No credentials are sent. native-tls keeps the system trust store, which proxies with a
+# private CA need; `ort-download-binaries-rustls-tls` offers X25519MLKEM768 but trusts only
+# the bundled webpki roots.
 ort-download-binaries = ["ort-download-binaries-native-tls"]
 ort-download-binaries-native-tls = ["onnx", "ort/download-binaries", "ort/tls-native"]
 ort-download-binaries-rustls-tls = ["onnx", "ort/download-binaries", "ort/tls-rustls"]
@@ -104,5 +114,5 @@ metal = ["qwen3", "nomic-v2-moe", "bert-text", "embeddinggemma-2", "candle-core/
 # the user does not have `optimum-cli` or even python installed.
 optimum-cli = []
 
-# For compatibility recommend using hf-hub-native-tls
+# Kept for compatibility: the native-tls stack it has always selected.
 online = ["hf-hub-native-tls"]

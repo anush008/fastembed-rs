@@ -711,7 +711,7 @@ To use it, turn off the default features, enable `ort-load-dynamic`, and point `
 
 ```toml
 [dependencies]
-fastembed = { version = "9", default-features = false, features = ["ort-load-dynamic", "hf-hub-native-tls", "image-models", "onig"] }
+fastembed = { version = "9", default-features = false, features = ["ort-load-dynamic", "hf-hub-rustls-tls", "image-models", "onig"] }
 ```
 
 ```bash
