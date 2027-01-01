@@ -694,6 +694,69 @@ pub fn pull_from_hf(
     })
 }
 
+/// `model`, downloaded with `additional_files`, at a path that ONNX Runtime can load.
+///
+/// ONNX Runtime reads a model's external data from the directory of the model's real path, and
+/// refuses data whose real path is elsewhere. huggingface_hub 1.x keeps each blob of a cache in a
+/// shard directory of its own, so a model that it downloaded is apart from its data. Then the
+/// model and the files beside it are hard linked into one directory, and the model's path there is
+/// returned.
+#[cfg(all(feature = "hf-hub", feature = "onnx"))]
+pub(crate) fn onnx_model_file(
+    repo: &HubRepo,
+    model: &str,
+    additional_files: &[String],
+) -> Result<PathBuf> {
+    let model = repo.file(model)?;
+    let files = additional_files
+        .iter()
+        .map(|file| repo.file(file))
+        .collect::<Result<Vec<_>>>()?;
+    colocate(model, &files)
+}
+
+#[cfg(all(feature = "hf-hub", feature = "onnx"))]
+pub(crate) fn colocate(model: PathBuf, files: &[PathBuf]) -> Result<PathBuf> {
+    let real_dir = |path: &std::path::Path| -> Result<PathBuf> {
+        let real = std::fs::canonicalize(path).map_err(|e| read_error(path, e))?;
+        Ok(real.parent().unwrap_or(&real).to_path_buf())
+    };
+    let dir = model.parent().unwrap_or(std::path::Path::new(""));
+    let model_dir = real_dir(&model)?;
+    let mut beside = vec![];
+    for file in files.iter().filter(|file| file.parent() == Some(dir)) {
+        if real_dir(file)? != model_dir {
+            beside.push(file);
+        }
+    }
+    if beside.is_empty() {
+        return Ok(model);
+    }
+    let linked = dir.join(".fastembed-onnx");
+    std::fs::create_dir_all(&linked)?;
+    for file in std::iter::once(&model).chain(beside) {
+        let Some(name) = file.file_name() else {
+            continue;
+        };
+        let target = linked.join(name);
+        if target.exists() {
+            continue;
+        }
+        let real = std::fs::canonicalize(file).map_err(|e| read_error(file, e))?;
+        if std::fs::hard_link(&real, &target).is_err() && !target.exists() {
+            // Another file system, where a link can't go.
+            let partial = linked.join(format!(
+                ".{}.{}",
+                name.to_string_lossy(),
+                std::process::id()
+            ));
+            std::fs::copy(&real, &partial)?;
+            std::fs::rename(&partial, &target)?;
+        }
+    }
+    Ok(linked.join(model.file_name().unwrap_or_default()))
+}
+
 /// A model repository on the Hugging Face Hub.
 #[cfg(feature = "hf-hub")]
 pub struct HubRepo {
@@ -1616,6 +1679,44 @@ pub(crate) mod image_tests {
 pub(crate) mod tests {
     use super::*;
     use std::sync::Arc;
+
+    #[cfg(all(feature = "hf-hub", unix))]
+    #[test]
+    fn a_model_is_linked_beside_its_data_when_the_cache_keeps_them_apart() {
+        use std::os::unix::fs::symlink;
+        let root = std::env::temp_dir().join(format!("fastembed-colocate-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let (blobs, snapshot) = (root.join("blobs"), root.join("snapshot/onnx"));
+        for dir in [blobs.join("aa"), blobs.join("bb"), snapshot.clone()] {
+            std::fs::create_dir_all(dir).unwrap();
+        }
+        std::fs::write(blobs.join("aa/model"), b"graph").unwrap();
+        std::fs::write(blobs.join("bb/data"), b"weights").unwrap();
+        symlink(blobs.join("aa/model"), snapshot.join("model.onnx")).unwrap();
+        symlink(blobs.join("bb/data"), snapshot.join("model.onnx_data")).unwrap();
+        let (model, data) = (
+            snapshot.join("model.onnx"),
+            snapshot.join("model.onnx_data"),
+        );
+
+        let linked = colocate(model.clone(), std::slice::from_ref(&data)).unwrap();
+        assert_eq!(linked, snapshot.join(".fastembed-onnx/model.onnx"));
+        let beside = linked.with_file_name("model.onnx_data");
+        assert_eq!(std::fs::read(&linked).unwrap(), b"graph");
+        assert_eq!(std::fs::read(&beside).unwrap(), b"weights");
+        // A second load finds the links in place.
+        assert_eq!(
+            colocate(model.clone(), std::slice::from_ref(&data)).unwrap(),
+            linked
+        );
+
+        // Files whose real paths share a directory load as they are.
+        std::fs::remove_file(&data).unwrap();
+        std::fs::write(blobs.join("aa/data"), b"weights").unwrap();
+        symlink(blobs.join("aa/data"), &data).unwrap();
+        assert_eq!(colocate(model.clone(), &[data]).unwrap(), model);
+        std::fs::remove_dir_all(&root).unwrap();
+    }
 
     fn minimal_tokenizer_bytes() -> Vec<u8> {
         // Minimal valid tokenizer.json (word-level model with a tiny vocab).

@@ -65,6 +65,8 @@ impl SparseTextEmbedding {
             let reference = model_repo.file(file)?;
             additional_files.insert(file, reference);
         }
+        let files: Vec<PathBuf> = additional_files.values().cloned().collect();
+        let model_file_reference = crate::common::colocate(model_file_reference, &files)?;
         let read = |file: &str| -> Result<Option<Vec<u8>>> {
             additional_files
                 .get(file)
