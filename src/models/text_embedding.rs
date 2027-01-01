@@ -3,6 +3,9 @@ use std::{collections::HashMap, convert::TryFrom, fmt::Display, str::FromStr, sy
 use super::{model_info::ModelInfo, ModelTrait};
 
 const BGE_QUERY: &str = "Represent this sentence for searching relevant passages: ";
+/// The web search instruction of the Qwen3-Embedding model card.
+const QWEN3_QUERY: &str =
+    "Instruct: Given a web search query, retrieve relevant passages that answer the query\nQuery:";
 const BGE_ZH_QUERY: &str = "为这个句子生成表示以用于检索相关文章：";
 
 /// Lazy static list of all available models.
@@ -99,6 +102,10 @@ pub enum EmbeddingModel {
     JinaEmbeddingsV2BaseES,
     /// jinaai/jina-embeddings-v3
     JinaEmbeddingsV3,
+    /// Qwen/Qwen3-Embedding-0.6B
+    Qwen3Embedding06B,
+    /// Qwen/Qwen3-Embedding-0.6B with int8 weights
+    Qwen3Embedding06BQ,
     /// thenlper/gte-base
     GTEBase,
     /// thenlper/gte-large
@@ -602,6 +609,30 @@ pub fn models_list() -> Vec<ModelInfo<EmbeddingModel>> {
             passage_prompt: None,
         },
         ModelInfo {
+            model: EmbeddingModel::Qwen3Embedding06B,
+            dim: 1024,
+            description: String::from("Multilingual embeddings from a 0.6B decoder, 32768 tokens"),
+            model_code: String::from("Qdrant/Qwen3-Embedding-0.6B-onnx"),
+            model_file: String::from("onnx/model.onnx"),
+            additional_files: vec!["onnx/model.onnx_data".to_string()],
+            output_key: None,
+            query_prompt: Some(String::from(QWEN3_QUERY)),
+            passage_prompt: None,
+        },
+        ModelInfo {
+            model: EmbeddingModel::Qwen3Embedding06BQ,
+            dim: 1024,
+            description: String::from(
+                "Qwen3-Embedding-0.6B with int8 weights, half the size of the full model",
+            ),
+            model_code: String::from("Qdrant/Qwen3-Embedding-0.6B-onnx"),
+            model_file: String::from("onnx/model_quantized.onnx"),
+            additional_files: Vec::new(),
+            output_key: None,
+            query_prompt: Some(String::from(QWEN3_QUERY)),
+            passage_prompt: None,
+        },
+        ModelInfo {
             model: EmbeddingModel::GTEBase,
             dim: 768,
             description: String::from("General text embeddings base, English"),
@@ -899,6 +930,8 @@ pub(crate) fn all_variants() -> Vec<EmbeddingModel> {
             EmbeddingModel::JinaEmbeddingsV2BaseZH => (),
             EmbeddingModel::JinaEmbeddingsV2BaseES => (),
             EmbeddingModel::JinaEmbeddingsV3 => (),
+            EmbeddingModel::Qwen3Embedding06B => (),
+            EmbeddingModel::Qwen3Embedding06BQ => (),
             EmbeddingModel::GTEBase => (),
             EmbeddingModel::GTELarge => (),
             EmbeddingModel::PolarisEmbedBaseENV1 => (),
@@ -960,6 +993,8 @@ pub(crate) fn all_variants() -> Vec<EmbeddingModel> {
         EmbeddingModel::JinaEmbeddingsV2BaseZH,
         EmbeddingModel::JinaEmbeddingsV2BaseES,
         EmbeddingModel::JinaEmbeddingsV3,
+        EmbeddingModel::Qwen3Embedding06B,
+        EmbeddingModel::Qwen3Embedding06BQ,
         EmbeddingModel::GTEBase,
         EmbeddingModel::GTELarge,
         EmbeddingModel::PolarisEmbedBaseENV1,

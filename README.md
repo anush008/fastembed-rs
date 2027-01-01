@@ -52,6 +52,7 @@
 - [**jinaai/jina-embeddings-v2-base-zh**](https://huggingface.co/jinaai/jina-embeddings-v2-base-zh) `EmbeddingModel::JinaEmbeddingsV2BaseZH`
 - [**jinaai/jina-embeddings-v2-base-es**](https://huggingface.co/jinaai/jina-embeddings-v2-base-es) `EmbeddingModel::JinaEmbeddingsV2BaseES`
 - [**jinaai/jina-embeddings-v3**](https://huggingface.co/jinaai/jina-embeddings-v3) `EmbeddingModel::JinaEmbeddingsV3` - see `with_task`
+- [**Qwen/Qwen3-Embedding-0.6B**](https://huggingface.co/Qdrant/Qwen3-Embedding-0.6B-onnx) `EmbeddingModel::Qwen3Embedding06B`, int8 `Qwen3Embedding06BQ` - `query_embed` adds the model card's web search instruction
 - [**thenlper/gte-base**](https://huggingface.co/thenlper/gte-base) `EmbeddingModel::GTEBase`
 - [**thenlper/gte-large**](https://huggingface.co/Qdrant/gte-large-onnx) `EmbeddingModel::GTELarge`
 - [**Qdrant/polaris-embed-base-en-v1**](https://huggingface.co/Qdrant/polaris-embed-base-en-v1) `EmbeddingModel::PolarisEmbedBaseENV1`
@@ -60,7 +61,7 @@
 - [**google/embeddinggemma-300m**](https://huggingface.co/google/embeddinggemma-300m) `EmbeddingModel::EmbeddingGemma300M`
 - [**nomic-ai/nomic-embed-text-v2-moe**](https://huggingface.co/nomic-ai/nomic-embed-text-v2-moe) - requires `nomic-v2-moe` feature (candle backend)
 - [**google/embeddinggemma-2**](https://huggingface.co/google/embeddinggemma-2) - requires `embeddinggemma-2` feature (candle backend)
-- [**Qwen/Qwen3-Embedding-0.6B**](https://huggingface.co/Qwen/Qwen3-Embedding-0.6B) - requires `qwen3` feature (candle backend)
+- [**Qwen/Qwen3-Embedding-0.6B**](https://huggingface.co/Qwen/Qwen3-Embedding-0.6B) on candle - requires `qwen3` feature
 - [**Qwen/Qwen3-Embedding-4B**](https://huggingface.co/Qwen/Qwen3-Embedding-4B) - requires `qwen3` feature (candle backend)
 - [**Qwen/Qwen3-Embedding-8B**](https://huggingface.co/Qwen/Qwen3-Embedding-8B) - requires `qwen3` feature (candle backend)
 - [**Qwen/Qwen3-VL-Embedding-2B**](https://huggingface.co/Qwen/Qwen3-VL-Embedding-2B) - requires `qwen3` feature (candle backend, multimodal via `Qwen3VLEmbedding`)
@@ -186,7 +187,7 @@ for (text, tokens) in documents.iter().zip(model.token_counts(&documents)?) {
 }
 ```
 
-nomic-embed-text-v1.5, mxbai-embed-large-v1, EmbeddingGemma-300m, polaris-embed-base-en-v1 and jina-embeddings-v3 can return shorter vectors (Matryoshka), which take less space in a vector database:
+nomic-embed-text-v1.5, mxbai-embed-large-v1, EmbeddingGemma-300m, polaris-embed-base-en-v1, jina-embeddings-v3 and Qwen3-Embedding-0.6B can return shorter vectors (Matryoshka), which take less space in a vector database:
 
 ```rust
 let mut model = TextEmbedding::try_new(TextInitOptions::new(EmbeddingModel::NomicEmbedTextV15))?
