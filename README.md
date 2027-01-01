@@ -53,6 +53,7 @@
 - [**jinaai/jina-embeddings-v2-base-es**](https://huggingface.co/jinaai/jina-embeddings-v2-base-es) `EmbeddingModel::JinaEmbeddingsV2BaseES`
 - [**jinaai/jina-embeddings-v3**](https://huggingface.co/jinaai/jina-embeddings-v3) `EmbeddingModel::JinaEmbeddingsV3` - see `with_task`
 - [**Qwen/Qwen3-Embedding-0.6B**](https://huggingface.co/Qdrant/Qwen3-Embedding-0.6B-onnx) `EmbeddingModel::Qwen3Embedding06B`, int8 `Qwen3Embedding06BQ` - `query_embed` adds the model card's web search instruction
+- [**papr-ai/papr-embed-code-1-0.6b**](https://huggingface.co/papr-ai/papr-embed-code-1-0.6b) `EmbeddingModel::PaprEmbedCode06B`, int8 `PaprEmbedCode06BQ` - code search, `query_embed` adds the model card's code search instruction
 - [**thenlper/gte-base**](https://huggingface.co/thenlper/gte-base) `EmbeddingModel::GTEBase`
 - [**thenlper/gte-large**](https://huggingface.co/Qdrant/gte-large-onnx) `EmbeddingModel::GTELarge`
 - [**Qdrant/polaris-embed-base-en-v1**](https://huggingface.co/Qdrant/polaris-embed-base-en-v1) `EmbeddingModel::PolarisEmbedBaseENV1`
