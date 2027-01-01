@@ -12,15 +12,19 @@ use fastembed::{
 };
 use serde::Deserialize;
 use serde_json::{Value, json};
+use tokio::sync::{Semaphore, SemaphorePermit};
 
 // OpenAI's own limit.
 const MAX_INPUTS: usize = 2048;
+// Requests past this many in flight are refused rather than queued.
+const MAX_IN_FLIGHT: usize = 64;
 
 struct Server {
     model: TextEmbedding,
     name: String,
     dim: usize,
     reranker: Option<(TextRerank, String)>,
+    in_flight: Semaphore,
 }
 
 #[derive(Deserialize)]
@@ -48,6 +52,14 @@ struct RerankRequest {
     top_n: Option<usize>,
     #[serde(default)]
     return_documents: bool,
+}
+
+fn busy(server: &Server) -> Result<SemaphorePermit<'_>, (StatusCode, Json<Value>)> {
+    let message = "the server is busy, try again later";
+    server
+        .in_flight
+        .try_acquire()
+        .map_err(|_| error(StatusCode::SERVICE_UNAVAILABLE, message))
 }
 
 type Response = Result<Json<Value>, (StatusCode, Json<Value>)>;
@@ -96,6 +108,7 @@ async fn embeddings(
         }
     };
 
+    let _permit = busy(&server)?;
     let worker = server.clone();
     let result = tokio::task::spawn_blocking(move || {
         let counts = worker.model.token_counts(&texts)?;
@@ -151,6 +164,7 @@ async fn rerank(
         return Err(error(StatusCode::BAD_REQUEST, message));
     }
 
+    let _permit = busy(&server)?;
     let worker = server.clone();
     let RerankRequest {
         query,
@@ -228,6 +242,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         name,
         dim,
         reranker,
+        in_flight: Semaphore::new(MAX_IN_FLIGHT),
     });
 
     let app = Router::new()
