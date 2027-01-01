@@ -682,8 +682,9 @@ pub fn pull_from_hf(
         .with_endpoint(endpoint)
         .with_token(token)
         .with_progress(show_download_progress)
-        // A download cut off midway resumes where it stopped.
-        .with_retries(3)
+        // No retries here: hf-hub 0.5 returns an error when its last retry succeeds, and then
+        // asks for bytes past the end of the finished partial file on every later try.
+        // `retry_transient` tries again, and resumes from the partial file.
         .build()
         .map_err(|e| Error::Other(format!("Failed to initialize HuggingFace API: {e}")))?;
 
@@ -782,20 +783,37 @@ fn is_not_found(error: &ApiError) -> bool {
 }
 
 /// `fetch`, tried up to three more times, after 1, 2 and 4 seconds, while it fails in a way
-/// that may pass: a status of 429 or 5xx, or a connection that fails or times out.
+/// that may pass: a status of 429 or 5xx, or a connection that fails, times out or is cut off
+/// midway. The next try resumes from the partial file.
 #[cfg(feature = "hf-hub")]
 fn retry_transient<T>(
     mut fetch: impl FnMut() -> std::result::Result<T, ApiError>,
     mut pause: impl FnMut(u64),
 ) -> std::result::Result<T, ApiError> {
-    let transient = |error: &ApiError| match error {
-        ApiError::RequestError(error) => matches!(
-            **error,
+    use std::io::ErrorKind;
+    let request = |error: &ureq::Error| {
+        matches!(
+            error,
             ureq::Error::StatusCode(429 | 500..=599)
                 | ureq::Error::Io(_)
                 | ureq::Error::Timeout(_)
                 | ureq::Error::ConnectionFailed
-        ),
+        )
+    };
+    let transient = |error: &ApiError| match error {
+        ApiError::RequestError(error) => request(error),
+        // Reading the body. A write to a full disk is not worth another try.
+        ApiError::IoError(error) => match error.get_ref().and_then(|e| e.downcast_ref()) {
+            Some(error) => request(error),
+            None => matches!(
+                error.kind(),
+                ErrorKind::ConnectionReset
+                    | ErrorKind::ConnectionAborted
+                    | ErrorKind::UnexpectedEof
+                    | ErrorKind::TimedOut
+                    | ErrorKind::BrokenPipe
+            ),
+        },
         _ => false,
     };
     for seconds in [1, 2, 4] {
@@ -1719,6 +1737,27 @@ pub(crate) mod tests {
         );
         assert!(matches!(result, Err(ApiError::RequestError(_))));
         assert_eq!((tries, pauses), (4, vec![1, 2, 4]));
+
+        // A transfer cut off midway is tried again, and a full disk is not.
+        let cases: [(fn() -> std::io::Error, usize); 3] = [
+            (|| std::io::ErrorKind::UnexpectedEof.into(), 4),
+            (
+                || std::io::Error::other(ureq::Error::Timeout(ureq::Timeout::RecvBody)),
+                4,
+            ),
+            (|| std::io::ErrorKind::StorageFull.into(), 1),
+        ];
+        for (error, expected) in cases {
+            let mut tries = 0;
+            let _ = retry_transient::<()>(
+                || {
+                    tries += 1;
+                    Err(ApiError::IoError(error()))
+                },
+                |_| {},
+            );
+            assert_eq!(tries, expected);
+        }
 
         // A missing file does not appear on a second try.
         let mut tries = 0;
