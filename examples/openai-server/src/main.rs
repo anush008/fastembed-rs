@@ -2,8 +2,10 @@ use std::sync::Arc;
 
 use axum::{
     Json, Router,
-    extract::{State, rejection::JsonRejection},
+    extract::{Extension, Request as HttpRequest, State, rejection::JsonRejection},
     http::StatusCode,
+    middleware::{self, Next},
+    response::{IntoResponse, Response as HttpResponse},
     routing::post,
 };
 use base64::{Engine, engine::general_purpose::STANDARD};
@@ -54,13 +56,21 @@ struct RerankRequest {
     return_documents: bool,
 }
 
-fn busy(server: &Server) -> Result<OwnedSemaphorePermit, (StatusCode, Json<Value>)> {
-    let message = "the server is busy, try again later";
-    server
-        .in_flight
-        .clone()
-        .try_acquire_owned()
-        .map_err(|_| error(StatusCode::SERVICE_UNAVAILABLE, message))
+type Permit = Arc<OwnedSemaphorePermit>;
+
+// Takes a slot before the body is read. The handler hands it to its blocking job, which keeps
+// it after a client hangs up.
+async fn limit(
+    State(server): State<Arc<Server>>,
+    mut request: HttpRequest,
+    next: Next,
+) -> HttpResponse {
+    let Ok(permit) = server.in_flight.clone().try_acquire_owned() else {
+        let message = "the server is busy, try again later";
+        return error(StatusCode::SERVICE_UNAVAILABLE, message).into_response();
+    };
+    request.extensions_mut().insert::<Permit>(Arc::new(permit));
+    next.run(request).await
 }
 
 type Response = Result<Json<Value>, (StatusCode, Json<Value>)>;
@@ -76,6 +86,7 @@ fn error(status: StatusCode, message: impl ToString) -> (StatusCode, Json<Value>
 
 async fn embeddings(
     State(server): State<Arc<Server>>,
+    Extension(permit): Extension<Permit>,
     request: Result<Json<Request>, JsonRejection>,
 ) -> Response {
     let Json(request) = request.map_err(|e| error(StatusCode::BAD_REQUEST, e.body_text()))?;
@@ -109,11 +120,10 @@ async fn embeddings(
         }
     };
 
-    let permit = busy(&server)?;
-    let worker = server.clone();
+    let (worker, slot) = (server.clone(), permit.clone());
     let result = tokio::task::spawn_blocking(move || {
         // Held until the work ends, even if the client has gone.
-        let _permit = permit;
+        let _slot = slot;
         let counts = worker.model.token_counts(&texts)?;
         // Like OpenAI, refuse a text that would be truncated rather than embed part of it.
         if let Some(max) = worker.model.max_length()
@@ -155,6 +165,7 @@ async fn embeddings(
 
 async fn rerank(
     State(server): State<Arc<Server>>,
+    Extension(permit): Extension<Permit>,
     request: Result<Json<RerankRequest>, JsonRejection>,
 ) -> Response {
     let Json(request) = request.map_err(|e| error(StatusCode::BAD_REQUEST, e.body_text()))?;
@@ -167,7 +178,6 @@ async fn rerank(
         return Err(error(StatusCode::BAD_REQUEST, message));
     }
 
-    let permit = busy(&server)?;
     let worker = server.clone();
     let RerankRequest {
         query,
@@ -175,8 +185,9 @@ async fn rerank(
         top_n,
         return_documents,
     } = request;
+    let slot = permit.clone();
     let (results, documents) = tokio::task::spawn_blocking(move || {
-        let _permit = permit;
+        let _slot = slot;
         let (reranker, _) = worker.reranker.as_ref().expect("checked above");
         let results = reranker.rerank(&query, &documents, false, None)?;
         Ok::<_, fastembed::Error>((results, documents))
@@ -252,6 +263,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let app = Router::new()
         .route("/v1/embeddings", post(embeddings))
         .route("/v1/rerank", post(rerank))
+        .layer(middleware::from_fn_with_state(server.clone(), limit))
         .with_state(server);
     let listener = tokio::net::TcpListener::bind(&address).await?;
     println!("Listening on http://{address}/v1");
