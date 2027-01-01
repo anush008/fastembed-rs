@@ -60,8 +60,10 @@ pub type Embedding = Vec<f32>;
 #[derive(Debug, thiserror::Error)]
 #[non_exhaustive]
 pub enum Error {
-    #[error("Failed to retrieve model file '{file}'")]
+    #[error("Failed to retrieve '{file}' from {repo}")]
     ModelRetrieval {
+        /// The Hugging Face repo, such as `Qdrant/all-MiniLM-L6-v2-onnx`.
+        repo: String,
         file: String,
         #[source]
         source: Box<dyn std::error::Error + Send + Sync>,
@@ -686,7 +688,8 @@ pub fn pull_from_hf(
 
     Ok(HubRepo {
         cache: cache.model(model_name.clone()),
-        repo: api.model(model_name),
+        repo: api.model(model_name.clone()),
+        id: model_name,
     })
 }
 
@@ -695,6 +698,7 @@ pub fn pull_from_hf(
 pub struct HubRepo {
     repo: ApiRepo,
     cache: hf_hub::CacheRepo,
+    id: String,
 }
 
 #[cfg(feature = "hf-hub")]
@@ -718,10 +722,11 @@ impl HubRepo {
         )
     }
 
-    /// [`Self::get`], with an error that names the file's URL.
+    /// [`Self::get`], with an error that names the repo.
     pub(crate) fn file(&self, file: &str) -> Result<PathBuf> {
         self.get(file).map_err(|e| Error::ModelRetrieval {
-            file: self.repo.url(file),
+            repo: self.id.clone(),
+            file: file.to_string(),
             source: Box::new(e),
         })
     }
@@ -907,7 +912,8 @@ pub(crate) fn safetensors_weight_files(repo: &HubRepo) -> Result<Vec<PathBuf>> {
     let index_path = repo
         .get(INDEX_FILE)
         .map_err(|index_error| Error::ModelRetrieval {
-            file: format!("{} or {INDEX_FILE}", repo.repo.url(SINGLE_FILE)),
+            repo: repo.id.clone(),
+            file: format!("{SINGLE_FILE} or {INDEX_FILE}"),
             source: format!("{SINGLE_FILE}: {single_file_error}; {INDEX_FILE}: {index_error}")
                 .into(),
         })?;
@@ -1881,12 +1887,13 @@ pub(crate) mod tests {
     #[test]
     fn error_with_cause_adds_the_source_of_a_failed_download() {
         let failed = Error::ModelRetrieval {
+            repo: "Qwen/Qwen3-Embedding-0.6B".into(),
             file: "model.safetensors".into(),
             source: "status code 401".into(),
         };
         assert_eq!(
             error_with_cause(failed),
-            "Failed to retrieve model file 'model.safetensors': status code 401"
+            "Failed to retrieve 'model.safetensors' from Qwen/Qwen3-Embedding-0.6B: status code 401"
         );
         assert_eq!(error_with_cause(Error::Other("plain".into())), "plain");
         // This `Display` has its cause already.
