@@ -81,6 +81,8 @@ pub enum EmbeddingModel {
     GTELargeENV15Q,
     /// Qdrant/clip-ViT-B-32-text
     ClipVitB32,
+    /// google/siglip2-base-patch16-224, pairs with `ImageEmbeddingModel::SigLIP2Base`
+    SigLIP2Base,
     /// jinaai/jina-embeddings-v2-base-code
     JinaEmbeddingsV2BaseCode,
     /// jinaai/jina-embeddings-v2-base-en
@@ -491,6 +493,19 @@ pub fn models_list() -> Vec<ModelInfo<EmbeddingModel>> {
             passage_prompt: None,
         },
         ModelInfo {
+            model: EmbeddingModel::SigLIP2Base,
+            dim: 768,
+            description: String::from(
+                "SigLIP 2 text encoder, multilingual, 64 tokens, pairs with ImageEmbeddingModel::SigLIP2Base",
+            ),
+            model_code: String::from("onnx-community/siglip2-base-patch16-224-ONNX"),
+            model_file: String::from("onnx/text_model.onnx"),
+            additional_files: Vec::new(),
+            output_key: Some(crate::OutputKey::ByName("pooler_output")),
+            query_prompt: None,
+            passage_prompt: None,
+        },
+        ModelInfo {
             model: EmbeddingModel::JinaEmbeddingsV2BaseCode,
             dim: 768,
             description: String::from("Jina embeddings v2 base code"),
@@ -845,6 +860,7 @@ pub(crate) fn all_variants() -> Vec<EmbeddingModel> {
             EmbeddingModel::GTELargeENV15 => (),
             EmbeddingModel::GTELargeENV15Q => (),
             EmbeddingModel::ClipVitB32 => (),
+            EmbeddingModel::SigLIP2Base => (),
             EmbeddingModel::JinaEmbeddingsV2BaseCode => (),
             EmbeddingModel::JinaEmbeddingsV2BaseEN => (),
             EmbeddingModel::JinaEmbeddingsV2SmallEN => (),
@@ -903,6 +919,7 @@ pub(crate) fn all_variants() -> Vec<EmbeddingModel> {
         EmbeddingModel::GTELargeENV15,
         EmbeddingModel::GTELargeENV15Q,
         EmbeddingModel::ClipVitB32,
+        EmbeddingModel::SigLIP2Base,
         EmbeddingModel::JinaEmbeddingsV2BaseCode,
         EmbeddingModel::JinaEmbeddingsV2BaseEN,
         EmbeddingModel::JinaEmbeddingsV2SmallEN,

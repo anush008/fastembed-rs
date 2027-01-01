@@ -131,3 +131,66 @@ fn test_nomic_embed_vision_v1_5() {
     assert_eq!(text_embeddings.len(), texts.len());
     assert_eq!(text_embeddings[0].len(), 768);
 }
+
+/// SigLIP 2 embeds images and text, in many languages, into one space. Expected values from
+/// Python fastembed 0.10.1.
+#[test]
+fn siglip2_matches_python() {
+    let images = ImageEmbedding::try_new(
+        ImageInitOptions::new(ImageEmbeddingModel::SigLIP2Base).with_environment(environment()),
+    )
+    .unwrap()
+    .embed(
+        ["tests/assets/image_0.png", "tests/assets/image_1.png"],
+        None,
+    )
+    .unwrap();
+    // `image_1.png` has the size of the model input. `image_0.png` is resized first, which PIL
+    // rounds differently from the image crate.
+    let expected_images = [
+        [0.00027509, -0.05586, -0.010443],
+        [-0.0026577, -0.046527, -0.0020441],
+    ];
+    for ((image, expected), tolerance) in images.iter().zip(expected_images).zip([5e-3, 1e-5]) {
+        assert_eq!(image.len(), 768);
+        for (actual, expected) in image.iter().zip(expected) {
+            assert!(
+                (actual - expected).abs() < tolerance,
+                "{actual} != {expected}"
+            );
+        }
+    }
+
+    let text = TextEmbedding::try_new(
+        TextInitOptions::new(fastembed::EmbeddingModel::SigLIP2Base)
+            .with_environment(environment()),
+    )
+    .unwrap();
+    // The last text is longer than the 64 tokens SigLIP takes.
+    let words = vec!["word"; 100].join(" ");
+    let texts = [
+        "a photo of a cat",
+        "ein Foto von einem Hund",
+        "une photo d'une voiture",
+        words.as_str(),
+    ];
+    let expected_texts = [
+        [-0.011983461, 0.0007587352, -0.009031221],
+        [0.0041582617, 0.008145328, 0.003378793],
+        [0.004554585, 0.052974492, 0.0036396026],
+        [0.013519009, 0.008463427, 0.011384177],
+    ];
+    let embeddings = text.embed(texts, None).unwrap();
+    assert_eq!(embeddings.len(), texts.len());
+    for (embedding, expected) in embeddings.iter().zip(expected_texts) {
+        assert_eq!(embedding.len(), 768);
+        for (actual, expected) in embedding.iter().zip(expected) {
+            assert!((actual - expected).abs() < 1e-5, "{actual} != {expected}");
+        }
+    }
+    // A text is embedded the same alone as in a batch, since every text is padded to 64 tokens.
+    let alone = text.embed([texts[0]], None).unwrap();
+    for (a, b) in alone[0].iter().zip(&embeddings[0]) {
+        assert!((a - b).abs() < 1e-5, "{a} != {b}");
+    }
+}

@@ -209,6 +209,8 @@ impl ImagePreprocessor {
 pub struct ImageEmbedding {
     pub(crate) preprocessor: ImagePreprocessor,
     pub(crate) session: crate::common::SessionPool,
+    /// The output that holds the embedding, when the model has several.
+    pub(crate) output_name: Option<&'static str>,
 }
 
 #[cfg(test)]

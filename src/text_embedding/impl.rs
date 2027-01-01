@@ -84,6 +84,9 @@ impl TextEmbedding {
             Ok(session_builder.commit_from_file(&model_file_reference)?)
         })?;
 
+        // SigLIP pools the last position, so its texts are padded to the length it was trained on.
+        let fixed_length = (model_name == EmbeddingModel::SigLIP2Base).then_some(64);
+        let max_length = fixed_length.map_or(max_length, |length| max_length.min(length));
         let tokenizer = load_tokenizer_hf_hub(model_repo, max_length)?;
         let mut model = Self::new(
             tokenizer,
@@ -95,6 +98,9 @@ impl TextEmbedding {
         model.passage_prompt = model_info.passage_prompt.clone();
         model.dim = Some(model_info.dim);
         model.matryoshka = matryoshka(&model_name);
+        if fixed_length.is_some() {
+            model.input_shape.length = Some(max_length);
+        }
         Ok(model)
     }
 
@@ -235,6 +241,7 @@ impl TextEmbedding {
 
             EmbeddingModel::ClipVitB32 => Some(Pooling::Mean),
 
+            EmbeddingModel::SigLIP2Base => Some(Pooling::Cls),
             EmbeddingModel::JinaEmbeddingsV2BaseCode => Some(Pooling::Mean),
             EmbeddingModel::JinaEmbeddingsV2BaseEN => Some(Pooling::Mean),
             EmbeddingModel::JinaEmbeddingsV2SmallEN => Some(Pooling::Mean),
@@ -321,6 +328,7 @@ impl TextEmbedding {
             | EmbeddingModel::GTEBaseENV15
             | EmbeddingModel::GTELargeENV15
             | EmbeddingModel::ClipVitB32
+            | EmbeddingModel::SigLIP2Base
             | EmbeddingModel::JinaEmbeddingsV2BaseCode
             | EmbeddingModel::JinaEmbeddingsV2BaseEN
             | EmbeddingModel::JinaEmbeddingsV2SmallEN
@@ -438,7 +446,9 @@ impl TextEmbedding {
     }
 
     fn run_encoded(&self, mut encoded: EncodedBatch) -> Result<SingleBatchOutput> {
-        let session_inputs = encoded.session_inputs(self.need_token_type_ids)?;
+        let mut session_inputs = encoded.session_inputs(self.need_token_type_ids)?;
+        let input_names = self.session.input_names();
+        session_inputs.retain(|(name, _)| input_names.iter().any(|input| input == name));
 
         let outputs_map = self
             .session

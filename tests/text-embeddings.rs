@@ -110,6 +110,7 @@ fn verify_embeddings(model: &EmbeddingModel, embeddings: &[Embedding]) -> Result
         EmbeddingModel::JinaEmbeddingsV2BaseZH => [0.28522745, 0.028813869, 0.10038128, 0.054412156],
         EmbeddingModel::JinaEmbeddingsV2BaseES => [-0.035728566, 0.03637606, -0.12105468, 0.056747854],
         EmbeddingModel::GTEBase => [-0.54333007, -0.5054822, -0.54328674, -0.5441855],
+        EmbeddingModel::SigLIP2Base => [-0.30184928, -0.067394972, 0.070575, -0.044266582],
         EmbeddingModel::GTELarge => [-0.016410351, -0.029715568, -0.044965386, -0.01726681],
         EmbeddingModel::PolarisEmbedBaseENV1 => [0.27282667, 0.36460423, 0.16453272, 0.22879821],
         EmbeddingModel::PolarisEmbedBaseENV1Q => [0.26899722, 0.36605260, 0.17229915, 0.22778070],
