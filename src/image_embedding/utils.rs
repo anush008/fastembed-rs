@@ -314,7 +314,10 @@ fn load_preprocessor(config: serde_json::Value) -> Result<Compose> {
         .as_str()
         .unwrap_or("CLIPImageProcessor");
     match mode {
-        "CLIPImageProcessor" | "CLIPFeatureExtractor" | "BitImageProcessor" => {
+        "CLIPImageProcessor"
+        | "CLIPFeatureExtractor"
+        | "BitImageProcessor"
+        | "SiglipImageProcessor" => {
             if config["do_resize"].as_bool().unwrap_or(false) {
                 transformers.push(Box::new(Resize {
                     size: parse_resize_size(&config["size"])?,

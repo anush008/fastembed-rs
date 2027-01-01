@@ -131,3 +131,72 @@ fn test_nomic_embed_vision_v1_5() {
     assert_eq!(text_embeddings.len(), texts.len());
     assert_eq!(text_embeddings[0].len(), 768);
 }
+
+/// SigLIP 2 embeds images and text, in many languages, into one space. The expected vectors come
+/// from Python fastembed 0.10.1.
+#[test]
+fn siglip2_matches_python() {
+    #[derive(serde::Deserialize)]
+    struct Expected {
+        texts: Vec<Vec<f32>>,
+        images: Vec<Vec<f32>>,
+    }
+    let expected: Expected =
+        serde_json::from_str(include_str!("assets/siglip2_python.json")).unwrap();
+    let distance = |a: &[f32], b: &[f32]| {
+        assert_eq!(a.len(), b.len());
+        a.iter()
+            .zip(b)
+            .map(|(x, y)| (x - y).powi(2))
+            .sum::<f32>()
+            .sqrt()
+    };
+
+    let images = ImageEmbedding::try_new(
+        ImageInitOptions::new(ImageEmbeddingModel::SigLIP2Base).with_environment(environment()),
+    )
+    .unwrap()
+    .embed(
+        ["tests/assets/image_0.png", "tests/assets/image_1.png"],
+        None,
+    )
+    .unwrap();
+    assert_eq!(images.len(), expected.images.len());
+    // `image_1.png` has the size of the model input. `image_0.png` is resized first, which PIL
+    // rounds differently from the image crate.
+    for ((image, expected), tolerance) in images.iter().zip(&expected.images).zip([3e-2, 1e-4]) {
+        let distance = distance(image, expected);
+        assert!(distance < tolerance, "distance {distance}");
+    }
+
+    let options = || {
+        TextInitOptions::new(fastembed::EmbeddingModel::SigLIP2Base).with_environment(environment())
+    };
+    let text = TextEmbedding::try_new(options()).unwrap();
+    // The last text is longer than the 64 tokens SigLIP takes.
+    let words = vec!["word"; 100].join(" ");
+    let texts = [
+        "a photo of a cat",
+        "ein Foto von einem Hund",
+        "une photo d'une voiture",
+        words.as_str(),
+    ];
+    let embeddings = text.embed(texts, None).unwrap();
+    assert_eq!(embeddings.len(), expected.texts.len());
+    for (embedding, expected) in embeddings.iter().zip(&expected.texts) {
+        let distance = distance(embedding, expected);
+        assert!(distance < 1e-4, "distance {distance}");
+    }
+
+    // Texts are padded to 64 tokens however they are run or truncated, so a short text embeds
+    // the same alone and with a lower max length.
+    let alone = text.embed([texts[0]], None).unwrap();
+    let truncated = TextEmbedding::try_new(options().with_max_length(32))
+        .unwrap()
+        .embed([texts[0]], None)
+        .unwrap();
+    for other in [&alone[0], &truncated[0]] {
+        let distance = distance(other, &embeddings[0]);
+        assert!(distance < 1e-5, "distance {distance}");
+    }
+}

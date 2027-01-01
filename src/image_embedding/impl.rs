@@ -61,7 +61,8 @@ impl ImageEmbedding {
                 })?;
         let preprocessor = ImagePreprocessor::new(Compose::from_file(preprocessor_file)?);
 
-        let model_file_name = ImageEmbedding::get_model_info(&model_name).model_file;
+        let model_info = ImageEmbedding::get_model_info(&model_name);
+        let model_file_name = model_info.model_file;
         let model_file_reference =
             model_repo
                 .get(&model_file_name)
@@ -82,7 +83,11 @@ impl ImageEmbedding {
             Ok(session_builder.commit_from_file(&model_file_reference)?)
         })?;
 
-        Ok(Self::new(preprocessor, session))
+        let mut model = Self::new(preprocessor, session);
+        if let Some(crate::OutputKey::ByName(name)) = model_info.output_key {
+            model.output_name = Some(name);
+        }
+        Ok(model)
     }
 
     /// Create an ImageEmbedding instance from model files provided by the user.
@@ -123,6 +128,7 @@ impl ImageEmbedding {
         Self {
             preprocessor,
             session,
+            output_name: None,
         }
     }
 
@@ -290,14 +296,15 @@ impl ImageEmbedding {
 
         // Try to get the only output key
         // If multiple, then default to few known keys `image_embeds` and `last_hidden_state`
-        let last_hidden_state_key = match outputs.len() {
-            1 => vec![outputs
+        let last_hidden_state_key = match (self.output_name, outputs.len()) {
+            (Some(name), _) => vec![name],
+            (None, 1) => vec![outputs
                 .keys()
                 .next()
                 .ok_or_else(|| Error::OutputKeyMissing {
                     key: "<only output>".into(),
                 })?],
-            _ => vec!["image_embeds", "last_hidden_state"],
+            (None, _) => vec!["image_embeds", "last_hidden_state"],
         };
 
         // Extract tensor and handle different dimensionalities

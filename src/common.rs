@@ -998,7 +998,7 @@ pub(crate) fn token_counts<S: AsRef<str>>(
 }
 
 /// Tokenize a batch into padded `[batch, sequence]` tensors.
-#[cfg(feature = "onnx")]
+#[cfg(all(feature = "onnx", test))]
 pub(crate) fn encode_batch(
     tokenizer: &Tokenizer,
     inputs: impl Into<Inputs>,

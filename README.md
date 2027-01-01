@@ -43,6 +43,7 @@
 - [**Alibaba-NLP/gte-large-en-v1.5**](https://huggingface.co/Alibaba-NLP/gte-large-en-v1.5) `EmbeddingModel::GTELargeENV15`
 - [**lightonai/ModernBERT-embed-large**](https://huggingface.co/lightonai/modernbert-embed-large) `EmbeddingModel::ModernBertEmbedLarge`
 - [**Qdrant/clip-ViT-B-32-text**](https://huggingface.co/Qdrant/clip-ViT-B-32-text) `EmbeddingModel::ClipVitB32` - pairs with `clip-ViT-B-32-vision` for image-to-text search
+- [**google/siglip2-base-patch16-224**](https://huggingface.co/google/siglip2-base-patch16-224) `EmbeddingModel::SigLIP2Base` - pairs with `ImageEmbeddingModel::SigLIP2Base`, texts up to 64 tokens
 - [**jinaai/jina-embeddings-v2-base-code**](https://huggingface.co/jinaai/jina-embeddings-v2-base-code) `EmbeddingModel::JinaEmbeddingsV2BaseCode`
 - [**jinaai/jina-embeddings-v2-base-en**](https://huggingface.co/jinaai/jina-embeddings-v2-base-en) `EmbeddingModel::JinaEmbeddingsV2BaseEN`
 - [**jinaai/jina-embeddings-v2-small-en**](https://huggingface.co/Xenova/jina-embeddings-v2-small-en) `EmbeddingModel::JinaEmbeddingsV2SmallEN`
@@ -109,6 +110,7 @@ Quantized versions are also available for several models above (append `Q` to th
 - [**Qdrant/Unicom-ViT-B-16**](https://huggingface.co/Qdrant/Unicom-ViT-B-16) `ImageEmbeddingModel::UnicomVitB16`
 - [**Qdrant/Unicom-ViT-B-32**](https://huggingface.co/Qdrant/Unicom-ViT-B-32) `ImageEmbeddingModel::UnicomVitB32`
 - [**nomic-ai/nomic-embed-vision-v1.5**](https://huggingface.co/nomic-ai/nomic-embed-vision-v1.5) `ImageEmbeddingModel::NomicEmbedVisionV15`
+- [**google/siglip2-base-patch16-224**](https://huggingface.co/google/siglip2-base-patch16-224) `ImageEmbeddingModel::SigLIP2Base` - pairs with `EmbeddingModel::SigLIP2Base` for multilingual image-to-text search
 
 </details>
 

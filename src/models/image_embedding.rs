@@ -15,6 +15,8 @@ pub enum ImageEmbeddingModel {
     UnicomVitB32,
     /// nomic-ai/nomic-embed-vision-v1.5
     NomicEmbedVisionV15,
+    /// google/siglip2-base-patch16-224
+    SigLIP2Base,
 }
 
 pub fn models_list() -> Vec<ModelInfo<ImageEmbeddingModel>> {
@@ -74,6 +76,19 @@ pub fn models_list() -> Vec<ModelInfo<ImageEmbeddingModel>> {
             query_prompt: None,
             passage_prompt: None,
         },
+        ModelInfo {
+            model: ImageEmbeddingModel::SigLIP2Base,
+            dim: 768,
+            description: String::from(
+                "SigLIP 2 vision encoder, pairs with EmbeddingModel::SigLIP2Base",
+            ),
+            model_code: String::from("onnx-community/siglip2-base-patch16-224-ONNX"),
+            model_file: String::from("onnx/vision_model.onnx"),
+            additional_files: Vec::new(),
+            output_key: Some(crate::OutputKey::ByName("pooler_output")),
+            query_prompt: None,
+            passage_prompt: None,
+        },
     ];
 
     models_list
@@ -122,6 +137,7 @@ pub(crate) fn all_variants() -> Vec<ImageEmbeddingModel> {
             ImageEmbeddingModel::UnicomVitB16 => (),
             ImageEmbeddingModel::UnicomVitB32 => (),
             ImageEmbeddingModel::NomicEmbedVisionV15 => (),
+            ImageEmbeddingModel::SigLIP2Base => (),
         }
     }
     vec![
@@ -130,6 +146,7 @@ pub(crate) fn all_variants() -> Vec<ImageEmbeddingModel> {
         ImageEmbeddingModel::UnicomVitB16,
         ImageEmbeddingModel::UnicomVitB32,
         ImageEmbeddingModel::NomicEmbedVisionV15,
+        ImageEmbeddingModel::SigLIP2Base,
     ]
 }
 
