@@ -54,7 +54,7 @@ for (index, score) in top_k(query_vector, &document_vectors, 1) {
 //!
 //! # Feature flags
 //!
-//! The default features are `onnx`, `ort-download-binaries-native-tls`, `hf-hub-native-tls`,
+//! The default features are `onnx`, `ort-download-binaries-native-tls`, `hf-hub-rustls-tls`,
 //! `image-models` and `onig`.
 //!
 //! | Feature | Adds |
