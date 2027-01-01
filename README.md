@@ -705,7 +705,7 @@ Models download on first use, then load from the cache with no network.
 
 ### Using the ONNX Runtime from Microsoft
 
-By default, `ort` downloads a prebuilt ONNX Runtime and links it statically. With the same ONNX Runtime version (1.31), Microsoft's own build can embed single short texts faster on CPU, so it is worth measuring on your hardware.
+By default, `ort` downloads a prebuilt ONNX Runtime and links it statically. With the same ONNX Runtime version (1.31), Microsoft's own build can run faster on CPU, for single short texts and for batches on large models such as jina-embeddings-v3, so it is worth measuring on your hardware.
 
 To use it, turn off the default features, enable `ort-load-dynamic`, and point `ORT_DYLIB_PATH` at `libonnxruntime.so` (`.dylib` on macOS, `.dll` on Windows) from a [release](https://github.com/microsoft/onnxruntime/releases). Versions 1.31 and 1.32 both work:
 
