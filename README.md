@@ -160,6 +160,8 @@ Quantized versions are also available for several models above (append `Q` to th
 - [**Alibaba-NLP/gte-reranker-modernbert-base**](https://huggingface.co/Alibaba-NLP/gte-reranker-modernbert-base) `RerankerModel::GTERerankerModernBertBase`
 - [**cross-encoder/mmarco-mMiniLMv2-L12-H384-v1**](https://huggingface.co/cross-encoder/mmarco-mMiniLMv2-L12-H384-v1) `RerankerModel::MMarcoMiniLMv2L12`
 - [**BAAI/bge-reranker-large**](https://huggingface.co/BAAI/bge-reranker-large) `RerankerModel::BGERerankerLarge`
+- [**Qwen/Qwen3-Reranker-0.6B**](https://huggingface.co/Qwen/Qwen3-Reranker-0.6B) `Qwen3Reranker` - requires `qwen3` feature ([candle backend](#qwen3-and-jina-v3-rerankers))
+- [**jinaai/jina-reranker-v3**](https://huggingface.co/jinaai/jina-reranker-v3) `JinaRerankerV3` - requires `qwen3` feature ([candle backend](#qwen3-and-jina-v3-rerankers))
 
 </details>
 
@@ -651,6 +653,28 @@ let embeddings = model.embed(&[
 ])?;
 println!("Embeddings length: {}", embeddings.len());
 ```
+
+### Qwen3 and Jina v3 Rerankers
+
+Two rerankers built on Qwen3 load with the `qwen3` feature. `Qwen3Reranker` scores each document on its own, as the probability that it answers the query. `JinaRerankerV3` reads the query and the documents in one prompt and scores each document from -1 to 1.
+
+```rust
+use fastembed::{DType, Device, JinaRerankerV3, Qwen3Reranker};
+
+let documents = ["The capital of China is Beijing.", "Gravity pulls two bodies together."];
+
+// The last argument caps the tokens of one query and document pair.
+let qwen = Qwen3Reranker::from_hf("Qwen/Qwen3-Reranker-0.6B", &Device::Cpu, DType::F32, 8192)?;
+// `None` uses the model card's default instruction.
+let scores = qwen.score(None, "What is the capital of China?", &documents)?;
+
+// The last argument caps the tokens of one pass through the model. More documents than fit go
+// in further passes. Queries are cut at 512 tokens and documents at 2048.
+let jina = JinaRerankerV3::from_hf("jinaai/jina-reranker-v3", &Device::Cpu, DType::F32, 4096)?;
+let scores = jina.score("What is the capital of China?", &documents)?;
+```
+
+Both are 0.6B-parameter models, far slower on a CPU than the ONNX rerankers above, so they suit a GPU or a short list of candidates. The memory of one pass of `JinaRerankerV3` grows with the square of its length. The model reads up to 131072 tokens in a pass, so raise the cap where the memory allows.
 
 ### Nomic Embed Text v2 MoE
 

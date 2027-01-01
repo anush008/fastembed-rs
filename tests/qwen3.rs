@@ -304,6 +304,71 @@ fn qwen3_reranker_06b_matches_python() {
     check_mid_relevance(&model, 1e-3);
 }
 
+/// jina-reranker-v3, f32 on the CPU, against the model's own `rerank` (transformers, f32 on the
+/// CPU): all documents in one pass, then with two documents past the 2048-token cut and a
+/// `max_length` of 4000, which splits them over several passes.
+#[test]
+fn jina_reranker_v3_matches_python() {
+    use fastembed::JinaRerankerV3;
+
+    let load = |max_length| {
+        one_download_at_a_time(|| {
+            JinaRerankerV3::from_hf(
+                "jinaai/jina-reranker-v3",
+                &Device::Cpu,
+                DType::F32,
+                max_length,
+            )
+        })
+        .expect("load model")
+    };
+    let check = |got: Vec<f32>, want: &[f32]| {
+        assert_eq!(got.len(), want.len());
+        for (g, w) in got.iter().zip(want) {
+            assert!((g - w).abs() < 1e-4, "got {got:?}, expected {want:?}");
+        }
+    };
+
+    let model = load(131072);
+    let documents = [
+        "hi",
+        "The giant panda, sometimes called a panda bear or simply panda, is a bear species endemic to China.",
+        "panda is an animal",
+        "i dont know",
+        "Pandas is a Python library for data analysis.",
+    ];
+    check(
+        model.score("what is panda?", &documents).expect("score"),
+        &[-0.03685927, 0.24364896, 0.34636387, -0.09925164, 0.13949366],
+    );
+    assert!(model
+        .score("what is panda?", &[] as &[&str])
+        .expect("score")
+        .is_empty());
+
+    let model = load(4000);
+    let long = ["The giant panda eats bamboo in the mountains of Sichuan."; 300].join(" ");
+    let documents = [
+        "hi".to_string(),
+        long.clone(),
+        "panda is an animal".into(),
+        "i dont know <|embed_token|>".into(),
+        format!("{long} end"),
+        "Pandas is a Python library for data analysis.".into(),
+    ];
+    check(
+        model.score("what is panda?", &documents).expect("score"),
+        &[
+            0.02278623,
+            0.12625153,
+            0.33059463,
+            -0.05655578,
+            0.07579369,
+            0.2819969,
+        ],
+    );
+}
+
 /// Two pairs the model is unsure about (P("yes") 0.45 and 0.63), where a saturated pair would
 /// hide a template, mask or precision error, compared on the logit difference ("yes" minus "no")
 /// against the model card's own code (transformers, f32 on the CPU, each pair alone), within `tol`.
