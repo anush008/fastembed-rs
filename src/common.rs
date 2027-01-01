@@ -1055,6 +1055,16 @@ pub(crate) fn pad_to_batch(
     if let Some(padding) = batch_padding(tokenizer, fixed_length) {
         pad_batch(&mut encodings, &padding);
     }
+    if let Some(length) = fixed_length {
+        // Padding leaves a longer text as it is.
+        if let Some(encoding) = encodings.iter().find(|e| e.len() != length) {
+            return Err(Error::InvalidShape(format!(
+                "a text of {} tokens for a model that takes {length}: the tokenizer must \
+                 truncate and pad texts to the model's fixed input length",
+                encoding.len()
+            )));
+        }
+    }
     encodings_to_batch(&encodings)
 }
 
@@ -1181,11 +1191,9 @@ fn batch_sizes(widths: &[usize], batch_size: usize, max_tokens: usize, sorted: b
 #[cfg(feature = "onnx")]
 fn encodings_to_batch(encodings: &[Encoding]) -> Result<EncodedBatch> {
     let encoding_length = encodings.first().ok_or(Error::EmptyTokenizations)?.len();
-    // Padding leaves a text longer than a fixed length as it is.
     if let Some(encoding) = encodings.iter().find(|e| e.len() != encoding_length) {
         return Err(Error::InvalidShape(format!(
-            "a batch holds texts of {encoding_length} and {} tokens: the tokenizer must truncate \
-             texts to the model's fixed input length",
+            "a batch holds texts of {encoding_length} and {} tokens",
             encoding.len()
         )));
     }
@@ -2330,11 +2338,15 @@ pub(crate) mod tests {
                 .dim(),
             (1, 2)
         );
-        let texts = vec!["hello", "hello hello hello hello"];
-        assert!(matches!(
-            pad_to_batch(&tokenizer, encode(texts), Some(2)),
-            Err(Error::InvalidShape(_))
-        ));
+        for texts in [
+            vec!["hello hello hello hello"],
+            vec!["hello", "hello hello hello hello"],
+        ] {
+            assert!(matches!(
+                pad_to_batch(&tokenizer, encode(texts), Some(2)),
+                Err(Error::InvalidShape(_))
+            ));
+        }
     }
 
     #[test]
