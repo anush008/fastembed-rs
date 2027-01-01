@@ -167,6 +167,8 @@ jobs:
     env:
       # Newer lints are not an MSRV failure.
       RUSTFLAGS: ""
+      # Cargo.lock isn't committed: resolve dependencies that build on the MSRV.
+      CARGO_RESOLVER_INCOMPATIBLE_RUST_VERSIONS: fallback
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Install the minimum Rust version
