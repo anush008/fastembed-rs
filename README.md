@@ -49,6 +49,7 @@
 - [**jinaai/jina-embeddings-v2-base-de**](https://huggingface.co/jinaai/jina-embeddings-v2-base-de) `EmbeddingModel::JinaEmbeddingsV2BaseDE`
 - [**jinaai/jina-embeddings-v2-base-zh**](https://huggingface.co/jinaai/jina-embeddings-v2-base-zh) `EmbeddingModel::JinaEmbeddingsV2BaseZH`
 - [**jinaai/jina-embeddings-v2-base-es**](https://huggingface.co/jinaai/jina-embeddings-v2-base-es) `EmbeddingModel::JinaEmbeddingsV2BaseES`
+- [**jinaai/jina-embeddings-v3**](https://huggingface.co/jinaai/jina-embeddings-v3) `EmbeddingModel::JinaEmbeddingsV3` - see `with_task`
 - [**thenlper/gte-base**](https://huggingface.co/thenlper/gte-base) `EmbeddingModel::GTEBase`
 - [**thenlper/gte-large**](https://huggingface.co/Qdrant/gte-large-onnx) `EmbeddingModel::GTELarge`
 - [**Qdrant/polaris-embed-base-en-v1**](https://huggingface.co/Qdrant/polaris-embed-base-en-v1) `EmbeddingModel::PolarisEmbedBaseENV1`
@@ -180,7 +181,7 @@ for (text, tokens) in documents.iter().zip(model.token_counts(&documents)?) {
 }
 ```
 
-nomic-embed-text-v1.5, mxbai-embed-large-v1, EmbeddingGemma-300m and polaris-embed-base-en-v1 can return shorter vectors (Matryoshka), which take less space in a vector database:
+nomic-embed-text-v1.5, mxbai-embed-large-v1, EmbeddingGemma-300m, polaris-embed-base-en-v1 and jina-embeddings-v3 can return shorter vectors (Matryoshka), which take less space in a vector database:
 
 ```rust
 let mut model = TextEmbedding::try_new(TextInitOptions::new(EmbeddingModel::NomicEmbedTextV15))?
@@ -192,6 +193,14 @@ Many retrieval models expect a prompt before queries and documents, like `query:
 ```rust
 let query = model.query_embed(["how much protein should a female eat"], None)?;
 let documents = model.passage_embed(documents, None)?;
+```
+
+jina-embeddings-v3 picks a task adapter instead: `query_embed` and `passage_embed` run the retrieval ones, and `with_task` sets the one `embed` runs:
+
+```rust
+let model = TextEmbedding::try_new(TextInitOptions::new(EmbeddingModel::JinaEmbeddingsV3))?
+    .with_task("text-matching")?;
+let embeddings = model.embed(["How is the weather today?", "Wie ist das Wetter heute?"], None)?;
 ```
 
 ### Sparse Text Embeddings

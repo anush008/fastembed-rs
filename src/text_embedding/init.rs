@@ -286,6 +286,10 @@ pub struct TextEmbedding {
     pub(crate) dim: Option<usize>,
     pub(crate) matryoshka: Option<super::output::Matryoshka>,
     pub(crate) output_dim: Option<usize>,
+    /// The task names of a multi-task model, in the order of their ids.
+    pub(crate) tasks: &'static [&'static str],
+    /// The task [`TextEmbedding::embed`] runs, for a multi-task model.
+    pub(crate) task: Option<i64>,
 }
 
 #[cfg(test)]
