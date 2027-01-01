@@ -25,7 +25,7 @@ impl Dense {
                 .ok_or_else(|| invalid(format!("config.json has no {key}")))
         };
         let (in_features, out_features) = (size("in_features")?, size("out_features")?);
-        let weights = in_features
+        in_features
             .checked_mul(out_features)
             .filter(|&n| n > 0 && n.checked_mul(4).is_some())
             .ok_or_else(|| {
@@ -42,11 +42,11 @@ impl Dense {
             _ => return Err(invalid(format!("{activation} is not supported"))),
         };
         let tensors = SafeTensors::deserialize(model).map_err(|e| invalid(e.to_string()))?;
-        let tensor = |name: &str, len: usize| -> Result<Vec<f32>> {
+        let tensor = |name: &str, shape: &[usize]| -> Result<Vec<f32>> {
             let tensor = tensors.tensor(name).map_err(|e| invalid(e.to_string()))?;
-            if tensor.dtype() != Dtype::F32 || tensor.data().len() != len * 4 {
+            if tensor.dtype() != Dtype::F32 || tensor.shape() != shape {
                 return Err(invalid(format!(
-                    "{name} is {:?} {:?}, not F32 with {len} values",
+                    "{name} is {:?} {:?}, not F32 {shape:?}",
                     tensor.dtype(),
                     tensor.shape()
                 )));
@@ -59,9 +59,9 @@ impl Dense {
                 .map(|bytes| f32::from_le_bytes(*bytes))
                 .collect())
         };
-        let weight = tensor("linear.weight", weights)?;
+        let weight = tensor("linear.weight", &[out_features, in_features])?;
         let bias = match config["bias"].as_bool().unwrap_or(true) {
-            true => Some(tensor("linear.bias", out_features)?),
+            true => Some(tensor("linear.bias", &[out_features])?),
             false => None,
         };
         Ok(Self {
@@ -141,5 +141,8 @@ mod tests {
         assert!(Dense::new(&huge, &model).is_err());
         let empty = serde_json::json!({ "in_features": 0, "out_features": 2 });
         assert!(Dense::new(&empty, &model).is_err());
+        let transposed = safetensors(&[1.0, 2.0, 0.0, -1.0, 3.0, 4.0], &[0.0, 0.0, 0.0], 2, 3);
+        let config = serde_json::json!({ "in_features": 2, "out_features": 3 });
+        assert!(Dense::new(&config, &transposed).is_err());
     }
 }

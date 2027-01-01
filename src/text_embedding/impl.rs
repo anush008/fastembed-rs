@@ -198,14 +198,13 @@ impl TextEmbedding {
             .iter()
             .map(|path| {
                 let config = json(&format!("{path}/config.json"))?.unwrap_or_default();
-                let weights = repo
-                    .file(&format!("{path}/model.safetensors"))
-                    .map_err(|_| {
-                        Error::InvalidArgument(format!(
-                            "{repo_id} has no {path}/model.safetensors, the only format of Dense \
-                        weights that fastembed reads"
-                        ))
-                    })?;
+                let file = format!("{path}/model.safetensors");
+                let weights = optional(&file)?.ok_or_else(|| {
+                    Error::InvalidArgument(format!(
+                        "{repo_id} has no {file}, the only format of Dense weights that \
+                        fastembed reads"
+                    ))
+                })?;
                 let weights =
                     std::fs::read(&weights).map_err(|e| crate::common::read_error(&weights, e))?;
                 super::dense::Dense::new(&config, &weights)
@@ -846,6 +845,7 @@ fn pipeline(
             std::path::Path::new(path)
                 .components()
                 .all(|part| matches!(part, std::path::Component::Normal(_)))
+                && !path.is_empty()
         };
         match (class(module), module["path"].as_str().filter(in_repo)) {
             (Some("Transformer" | "Pooling"), _) => {}
@@ -1003,6 +1003,11 @@ mod tests {
             { "type": "sentence_transformers.models.Dense", "path": "../2_Dense" },
         ]);
         assert!(plan(&hidden, Some(&outside), false).is_err());
+        let empty = serde_json::json!([
+            { "type": "sentence_transformers.models.Pooling", "path": "1_Pooling" },
+            { "type": "sentence_transformers.models.Dense", "path": "" },
+        ]);
+        assert!(plan(&hidden, Some(&empty), false).is_err());
         let prompts = plan(&hidden, None, true).unwrap_err().to_string();
         assert!(prompts.contains("leaves its prompts out"), "{prompts}");
         assert_eq!(
