@@ -1409,8 +1409,14 @@ pub(crate) fn init_session_builder(
         None => default_environment()?,
     };
 
+    // ort adds the environment's execution providers on every commit, and `SessionPool`
+    // commits one builder once per session: add them here, once.
     let mut builder = ort::session::Session::builder(&environment)?
         .with_execution_providers(execution_providers)
+        .map_err(builder_error)?
+        .with_execution_providers(environment.execution_providers())
+        .map_err(builder_error)?
+        .with_no_environment_execution_providers()
         .map_err(builder_error)?
         .with_optimization_level(GraphOptimizationLevel::Level3)
         .map_err(builder_error)?;
