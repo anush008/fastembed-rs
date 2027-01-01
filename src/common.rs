@@ -211,6 +211,23 @@ pub fn load_tokenizer_hf_hub(model_repo: HubRepo, max_length: usize) -> Result<T
     load_tokenizer(tokenizer_files, max_length)
 }
 
+/// The `model_max_length` of the repo's `tokenizer_config.json`, the most tokens the tokenizer
+/// keeps.
+#[cfg(all(feature = "onnx", feature = "hf-hub"))]
+pub(crate) fn model_max_length(model_repo: &HubRepo) -> Result<usize> {
+    let config: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(model_repo.get("tokenizer_config.json")?)?)
+            .map_err(|e| Error::TokenizerConfig(format!("tokenizer_config.json: {e}")))?;
+    config["model_max_length"]
+        .as_f64()
+        .map(|length| length as usize)
+        .ok_or_else(|| {
+            Error::TokenizerConfig(
+                "tokenizer_config.json is missing a numeric `model_max_length` field".into(),
+            )
+        })
+}
+
 /// tokenizers subtracts the special-token count from `max_length` unchecked, so reject
 /// smaller values.
 #[cfg(any(
