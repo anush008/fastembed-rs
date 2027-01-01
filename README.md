@@ -200,7 +200,7 @@ for (text, tokens) in documents.iter().zip(model.token_counts(&documents)?) {
 }
 ```
 
-To embed all of a long text, split it into chunks that fit. The [text-splitter](https://crates.io/crates/text-splitter) crate splits at paragraph, sentence and word boundaries, and `token_counts` can tell it how many tokens each chunk has:
+To embed all of a long text, split it into chunks that fit. The [text-splitter](https://crates.io/crates/text-splitter) crate splits at paragraph, sentence and word boundaries, and `token_counts` can tell it how many tokens each chunk has. Add it with `cargo add text-splitter`:
 
 ```rust
 use text_splitter::{ChunkConfig, ChunkSizer, TextSplitter};
