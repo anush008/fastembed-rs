@@ -589,14 +589,41 @@ fn add_special_token(
     }
 }
 
-/// `reader.decode()`, which goes by the file extension. When that fails, the file's content
+/// Decodes an image and turns it upright as its EXIF orientation says.
+#[cfg(any(feature = "image-models", feature = "qwen3-vl"))]
+pub(crate) fn decode_upright<R: std::io::BufRead + std::io::Seek>(
+    reader: image::ImageReader<R>,
+) -> image::ImageResult<image::DynamicImage> {
+    use image::ImageDecoder;
+    let mut decoder = reader.into_decoder()?;
+    // Phone cameras store photos sideways, with an EXIF tag that says how to turn them. Broken
+    // metadata leaves the image as stored.
+    let orientation = decoder
+        .orientation()
+        .unwrap_or(image::metadata::Orientation::NoTransforms);
+    // A quarter turn can't be done in place, so it makes a second copy of the image.
+    use image::metadata::Orientation::*;
+    let copies = match orientation {
+        Rotate90 | Rotate270 | Rotate90FlipH | Rotate270FlipH => 2,
+        _ => 1,
+    };
+    // As in `ImageReader::decode`, the decoder gets what is left of the limits.
+    let mut limits = image::Limits::default();
+    limits.reserve(decoder.total_bytes().saturating_mul(copies))?;
+    decoder.set_limits(limits)?;
+    let mut image = image::DynamicImage::from_decoder(decoder)?;
+    image.apply_orientation(orientation);
+    Ok(image)
+}
+
+/// [`decode_upright`], which goes by the file extension. When that fails, the file's content
 /// names the format instead. The first error is the one returned.
 #[cfg(any(feature = "image-models", feature = "qwen3-vl"))]
 pub(crate) fn decode_image(
     path: &std::path::Path,
     reader: image::ImageReader<std::io::BufReader<std::fs::File>>,
 ) -> image::ImageResult<image::DynamicImage> {
-    let by_extension = match reader.decode() {
+    let by_extension = match decode_upright(reader) {
         Ok(image) => return Ok(image),
         Err(err) => err,
     };
@@ -607,7 +634,7 @@ pub(crate) fn decode_image(
     image::ImageReader::open(path)
         .and_then(|reader| reader.with_guessed_format())
         .ok()
-        .and_then(|reader| reader.decode().ok())
+        .and_then(|reader| decode_upright(reader).ok())
         .filter(|image| image.width() > 0 && image.height() > 0)
         .ok_or(by_extension)
 }
@@ -1463,6 +1490,59 @@ pub(crate) mod image_tests {
     fn extension_error(path: &Path) -> String {
         let reader = image::ImageReader::open(path).unwrap();
         reader.decode().unwrap_err().to_string()
+    }
+
+    /// A 32x16 JPEG, white on its left half and black on its right.
+    fn jpeg_with_orientation(orientation: u8) -> Vec<u8> {
+        use image::ImageEncoder;
+        let exif = [
+            b"MM\0*\0\0\0\x08\0\x01\x01\x12\0\x03\0\0\0\x01\0".as_slice(),
+            &[orientation, 0, 0, 0, 0, 0, 0],
+        ]
+        .concat();
+        let pixels =
+            image::GrayImage::from_fn(32, 16, |x, _| image::Luma([if x < 16 { 255 } else { 0 }]));
+        let mut bytes = Vec::new();
+        let mut encoder = image::codecs::jpeg::JpegEncoder::new(&mut bytes);
+        encoder.set_exif_metadata(exif).unwrap();
+        encoder
+            .write_image(&pixels, 32, 16, image::ExtendedColorType::L8)
+            .unwrap();
+        bytes
+    }
+
+    #[test]
+    fn photos_are_turned_upright_by_their_exif_orientation() {
+        // Where the white half ends up, as (column, row) in 16 px cells, and the size.
+        let upright = [
+            (1, (0, 0), (32, 16)),
+            (2, (1, 0), (32, 16)),
+            (3, (1, 0), (32, 16)),
+            (4, (0, 0), (32, 16)),
+            (5, (0, 0), (16, 32)),
+            (6, (0, 0), (16, 32)),
+            (7, (0, 1), (16, 32)),
+            (8, (0, 1), (16, 32)),
+        ];
+        let files = Files::new("decode-exif");
+        for (orientation, (column, row), size) in upright {
+            let bytes = jpeg_with_orientation(orientation);
+            let from_file = decode(&files.write("photo.jpg", &bytes)).unwrap();
+            let reader = image::ImageReader::new(std::io::Cursor::new(&bytes));
+            let from_bytes = super::decode_upright(reader.with_guessed_format().unwrap()).unwrap();
+            for image in [from_file, from_bytes] {
+                assert_eq!((image.width(), image.height()), size, "{orientation}");
+                let image = image.into_luma8();
+                let white = image.get_pixel(column * 16 + 8, row * 16 + 8)[0];
+                let (x, y) = if size.0 > size.1 {
+                    (1 - column, 0)
+                } else {
+                    (0, 1 - row)
+                };
+                let black = image.get_pixel(x * 16 + 8, y * 16 + 8)[0];
+                assert!(white > 200 && black < 50, "{orientation}");
+            }
+        }
     }
 
     #[test]
