@@ -2646,12 +2646,21 @@ impl JinaRerankerV3 {
     fn truncate(&self, text: &str, max: usize) -> Result<(String, usize)> {
         let options =
             crate::common::encode_options(tokenizers::Override::Off, tokenizers::Override::Off);
-        let encoding = self
-            .tokenizer
-            .encode(text, &options)
-            .wait()
-            .map_err(map_err)?
-            .swap_remove(0);
+        let encode = |text: &str| -> Result<tokenizers::Encoding> {
+            Ok(self
+                .tokenizer
+                .encode(text, &options)
+                .wait()
+                .map_err(map_err)?
+                .swap_remove(0))
+        };
+        // A long text is encoded only up to a prefix that holds its first `max` tokens, as in
+        // `encode_texts`; one whose prefix comes up short is encoded whole.
+        let prefix = token_prefix(text, max.saturating_mul(PREFIX_BYTES_PER_TOKEN));
+        let mut encoding = encode(prefix)?;
+        if encoding.ids().len() < max && prefix.len() < text.len() {
+            encoding = encode(text)?;
+        }
         let ids = encoding.ids();
         if ids.len() < max {
             return Ok((text.to_string(), ids.len()));
