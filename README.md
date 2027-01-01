@@ -54,6 +54,8 @@
 - [**jinaai/jina-embeddings-v3**](https://huggingface.co/jinaai/jina-embeddings-v3) `EmbeddingModel::JinaEmbeddingsV3` - see `with_task`
 - [**Qwen/Qwen3-Embedding-0.6B**](https://huggingface.co/Qdrant/Qwen3-Embedding-0.6B-onnx) `EmbeddingModel::Qwen3Embedding06B`, int8 `Qwen3Embedding06BQ` - `query_embed` adds the model card's web search instruction
 - [**papr-ai/papr-embed-code-1-0.6b**](https://huggingface.co/papr-ai/papr-embed-code-1-0.6b) `EmbeddingModel::PaprEmbedCode06B`, int8 `PaprEmbedCode06BQ` - code search, `query_embed` adds the model card's code search instruction
+- [**NovaSearch/stella_en_400M_v5**](https://huggingface.co/Qdrant/stella-en-400M-v5-doc-onnx) `EmbeddingModel::StellaEN400MV5` - see [Stella and Constella](#stella-and-constella)
+- [**Qdrant/constella-nano**](https://huggingface.co/Qdrant/constella-nano) `EmbeddingModel::ConstellaNano` - queries only, for documents embedded with `StellaEN400MV5`
 - [**thenlper/gte-base**](https://huggingface.co/thenlper/gte-base) `EmbeddingModel::GTEBase`
 - [**thenlper/gte-large**](https://huggingface.co/Qdrant/gte-large-onnx) `EmbeddingModel::GTELarge`
 - [**Qdrant/polaris-embed-base-en-v1**](https://huggingface.co/Qdrant/polaris-embed-base-en-v1) `EmbeddingModel::PolarisEmbedBaseENV1`
@@ -74,6 +76,7 @@
 - [**minishlab/potion-base-8M**](https://huggingface.co/minishlab/potion-base-8M) `StaticModel::PotionBase8M` - [static](#static-embeddings)
 - [**minishlab/potion-retrieval-32M**](https://huggingface.co/minishlab/potion-retrieval-32M) `StaticModel::PotionRetrieval32M` - [static](#static-embeddings)
 - [**minishlab/potion-multilingual-128M**](https://huggingface.co/minishlab/potion-multilingual-128M) `StaticModel::PotionMultilingual128M` - [static](#static-embeddings)
+- [**Qdrant/constella-zero**](https://huggingface.co/Qdrant/constella-zero) `StaticModel::ConstellaZero` - queries only, for documents embedded with `StellaEN400MV5`
 
 Quantized versions are also available for several models above (append `Q` to the model enum variant, e.g., `EmbeddingModel::AllMiniLML6V2Q`). The `Q` variants of the English BGE v1.5 models and of paraphrase-multilingual-MiniLM-L12-v2 are half-precision (fp16) models. They are half the download, but most CPUs have no fast fp16 math, so they run slower than the full models: on a 4-core x86 machine `BGEBaseENV15Q` took 22% longer on a batch of 500 texts and twice as long on a single query. EmbeddingGemma additionally ships a 4-bit build as `EmbeddingModel::EmbeddingGemma300MQ4`.
 
@@ -266,6 +269,26 @@ let query = model.query_embed(["bats that drink blood"])?;
 ```
 
 `SparseModel::Bm42` works the same way. It weighs each word of a document by the attention a small transformer pays to it, in place of BM25's count, which helps short texts where most words occur once. Its queries run no model.
+
+### Stella and Constella
+
+Embed documents once with Stella 400M, then pick a query encoder by speed. Stella's own `query_embed` is the most accurate. Constella Nano is a 34.5M-parameter model, and Constella Zero looks up a vector per token with no model to run. All three embed into the same space, so you can switch between them without re-indexing.
+
+```rust
+use fastembed::{
+    EmbeddingModel, StaticEmbedding, StaticInitOptions, StaticModel, TextEmbedding,
+    TextInitOptions,
+};
+
+let stella = TextEmbedding::try_new(TextInitOptions::new(EmbeddingModel::StellaEN400MV5))?;
+let documents = stella.embed(["You can reset your password from the sign-in page."], None)?;
+
+let nano = TextEmbedding::try_new(TextInitOptions::new(EmbeddingModel::ConstellaNano))?;
+let query = nano.query_embed(["I forgot my password"], None)?;
+
+let zero = StaticEmbedding::try_new(StaticInitOptions::new(StaticModel::ConstellaZero))?;
+let query = zero.embed(["I forgot my password"])?;
+```
 
 ### Static Embeddings
 

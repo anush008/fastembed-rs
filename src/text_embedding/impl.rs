@@ -294,6 +294,9 @@ impl TextEmbedding {
             EmbeddingModel::Qwen3Embedding06BQ => Some(Pooling::LastToken),
             EmbeddingModel::PaprEmbedCode06B => Some(Pooling::LastToken),
             EmbeddingModel::PaprEmbedCode06BQ => Some(Pooling::LastToken),
+            // The ONNX graph pools and projects.
+            EmbeddingModel::StellaEN400MV5 => Some(Pooling::Cls),
+            EmbeddingModel::ConstellaNano => Some(Pooling::Mean),
             EmbeddingModel::GTEBase => Some(Pooling::Mean),
             EmbeddingModel::GTELarge => Some(Pooling::Mean),
             EmbeddingModel::PolarisEmbedBaseENV1 => Some(Pooling::Cls),
@@ -387,6 +390,8 @@ impl TextEmbedding {
             | EmbeddingModel::Qwen3Embedding06BQ
             | EmbeddingModel::PaprEmbedCode06B
             | EmbeddingModel::PaprEmbedCode06BQ
+            | EmbeddingModel::StellaEN400MV5
+            | EmbeddingModel::ConstellaNano
             | EmbeddingModel::GTEBase
             | EmbeddingModel::GTELarge
             | EmbeddingModel::PolarisEmbedBaseENV1
