@@ -814,6 +814,55 @@ pub(crate) fn is_external_data(file: &std::path::Path) -> bool {
     name.contains(".onnx") || !name.contains('.')
 }
 
+/// The ONNX model of a Hub repo, `onnx/model.onnx` or `model.onnx`, with its external data
+/// downloaded next to it. `cached` is a file of the repo that is in the cache already.
+#[cfg(all(feature = "hf-hub", feature = "onnx"))]
+pub(crate) fn hf_onnx_model(repo: &HubRepo, cached: &std::path::Path) -> Result<PathBuf> {
+    let repo_id = repo.id.as_str();
+    let optional = |file: &str| -> Result<Option<PathBuf>> {
+        repo.get_optional(file, cached)
+            .map_err(|e| Error::ModelRetrieval {
+                repo: repo_id.to_string(),
+                file: file.to_string(),
+                source: Box::new(e),
+            })
+    };
+    let mut model_file = None;
+    for file in ["onnx/model.onnx", "model.onnx"] {
+        if let Some(path) = optional(file)? {
+            model_file = Some((file, path));
+            break;
+        }
+    }
+    let (model_name, model_path) = model_file.ok_or_else(|| {
+        Error::InvalidArgument(format!(
+            "{repo_id} has no onnx/model.onnx or model.onnx. Export it to ONNX and load it \
+            with try_new_from_user_defined"
+        ))
+    })?;
+    let graph = std::fs::File::open(&model_path)
+        .and_then(external_data_locations)
+        .map_err(|e| read_error(&model_path, e))?;
+    let dir = model_name.rsplit_once('/').map_or("", |(dir, _)| dir);
+    let mut data = Vec::new();
+    for location in graph {
+        let inside = std::path::Path::new(&location)
+            .components()
+            .all(|part| matches!(part, std::path::Component::Normal(_)));
+        // Not a file of the repo, such as a `location` in the model's metadata.
+        if !inside || location.contains('\\') {
+            continue;
+        }
+        let file = if dir.is_empty() {
+            location
+        } else {
+            format!("{dir}/{location}")
+        };
+        data.extend(optional(&file)?);
+    }
+    colocate(model_path, &data)
+}
+
 #[cfg(all(feature = "hf-hub", feature = "onnx"))]
 pub(crate) fn colocate(model: PathBuf, files: &[PathBuf]) -> Result<PathBuf> {
     static COPIES: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);

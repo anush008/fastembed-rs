@@ -1,10 +1,13 @@
 use super::DEFAULT_MAX_LENGTH;
 use crate::{
+    common::{init_session_builder, Error, Result},
     init::{HasMaxLength, InitOptionsWithLength, ProviderNames},
     RerankerModel, TokenizerFiles,
 };
 use ort::{
-    environment::Environment, ep::ExecutionProviderDispatch, session::builder::AutoDevicePolicy,
+    environment::Environment,
+    ep::ExecutionProviderDispatch,
+    session::builder::{AutoDevicePolicy, SessionBuilder},
 };
 use std::path::PathBuf;
 use tokenizers::Tokenizer;
@@ -107,6 +110,40 @@ impl std::fmt::Debug for RerankInitOptionsUserDefined {
 }
 
 impl RerankInitOptionsUserDefined {
+    /// A session builder with every option applied, plus the max length and session count.
+    pub(crate) fn into_session_builder(self) -> Result<(SessionBuilder, usize, usize)> {
+        let Self {
+            environment,
+            execution_providers,
+            max_length,
+            intra_threads,
+            disable_cpu_fallback,
+            dimension_overrides,
+            session_config,
+            auto_device,
+            sessions,
+        } = self;
+
+        let builder_error = |err: ort::Error<SessionBuilder>| Error::OrtBuilder(err.to_string());
+        let mut builder = init_session_builder(
+            environment,
+            execution_providers,
+            intra_threads,
+            session_config,
+            auto_device,
+            sessions,
+        )?;
+        if disable_cpu_fallback {
+            builder = builder.with_disable_cpu_fallback().map_err(builder_error)?;
+        }
+        for (name, size) in dimension_overrides {
+            builder = builder
+                .with_dimension_override(name, size)
+                .map_err(builder_error)?;
+        }
+        Ok((builder, max_length, sessions))
+    }
+
     pub fn new() -> Self {
         Self::default()
     }

@@ -493,6 +493,15 @@ let model = TextEmbedding::from_hf(
 
 A model that runs a Dense layer after pooling loads only when its ONNX export includes it.
 
+`TextRerank::from_hf` does the same for a cross-encoder, and also takes an `HfModel`:
+
+```rust
+use fastembed::TextRerank;
+
+let model = TextRerank::from_hf("cross-encoder/ms-marco-MiniLM-L6-v2", Default::default())?;
+let results = model.rerank("what is panda?", ["panda is an animal", "i dont know"], true, None)?;
+```
+
 ### Locally Available Models
 
 To run a model that is not in the lists above, such as your own fine-tune, export it to ONNX (for example with `optimum-cli export onnx --model <repo> <dir>`) and load it with `try_new_from_user_defined`. `TokenizerFiles::from_dir` reads the tokenizer files from that directory:
