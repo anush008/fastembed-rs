@@ -39,6 +39,20 @@
 - [**intfloat/multilingual-e5-base**](https://huggingface.co/intfloat/multilingual-e5-base) `EmbeddingModel::MultilingualE5Base`
 - [**intfloat/multilingual-e5-large**](https://huggingface.co/intfloat/multilingual-e5-large) `EmbeddingModel::MultilingualE5Large`
 - [**mixedbread-ai/mxbai-embed-large-v1**](https://huggingface.co/mixedbread-ai/mxbai-embed-large-v1) `EmbeddingModel::MxbaiEmbedLargeV1` - also available on the candle backend with the `bert-text` feature
+- [**onnx-community/gte-multilingual-base**](https://huggingface.co/onnx-community/gte-multilingual-base) `EmbeddingModel::GTEMultilingualBase`
+- [**Snowflake/snowflake-arctic-embed-l-v2.0**](https://huggingface.co/Snowflake/snowflake-arctic-embed-l-v2.0) `EmbeddingModel::SnowflakeArcticEmbedLV2`
+- [**intfloat/e5-small-v2**](https://huggingface.co/intfloat/e5-small-v2) `EmbeddingModel::E5SmallV2`
+- [**intfloat/e5-base-v2**](https://huggingface.co/intfloat/e5-base-v2) `EmbeddingModel::E5BaseV2`
+- [**intfloat/e5-large-v2**](https://huggingface.co/intfloat/e5-large-v2) `EmbeddingModel::E5LargeV2`
+- [**intfloat/multilingual-e5-large-instruct**](https://huggingface.co/intfloat/multilingual-e5-large-instruct) `EmbeddingModel::MultilingualE5LargeInstruct`
+- [**thenlper/gte-small**](https://huggingface.co/thenlper/gte-small) `EmbeddingModel::GTESmall`
+- [**WhereIsAI/UAE-Large-V1**](https://huggingface.co/WhereIsAI/UAE-Large-V1) `EmbeddingModel::UAELargeV1`
+- [**sentence-transformers/paraphrase-MiniLM-L3-v2**](https://huggingface.co/sentence-transformers/paraphrase-MiniLM-L3-v2) `EmbeddingModel::ParaphraseMiniLML3V2`
+- [**sentence-transformers/paraphrase-MiniLM-L6-v2**](https://huggingface.co/sentence-transformers/paraphrase-MiniLM-L6-v2) `EmbeddingModel::ParaphraseMiniLML6V2`
+- [**sentence-transformers/paraphrase-mpnet-base-v2**](https://huggingface.co/sentence-transformers/paraphrase-mpnet-base-v2) `EmbeddingModel::ParaphraseMpnetBaseV2`
+- [**sentence-transformers/multi-qa-MiniLM-L6-cos-v1**](https://huggingface.co/sentence-transformers/multi-qa-MiniLM-L6-cos-v1) `EmbeddingModel::MultiQAMiniLML6CosV1`
+- [**sentence-transformers/all-distilroberta-v1**](https://huggingface.co/sentence-transformers/all-distilroberta-v1) `EmbeddingModel::AllDistilrobertaV1`
+- [**sentence-transformers/all-roberta-large-v1**](https://huggingface.co/sentence-transformers/all-roberta-large-v1) `EmbeddingModel::AllRobertaLargeV1`
 - [**Alibaba-NLP/gte-base-en-v1.5**](https://huggingface.co/Alibaba-NLP/gte-base-en-v1.5) `EmbeddingModel::GTEBaseENV15`
 - [**Alibaba-NLP/gte-large-en-v1.5**](https://huggingface.co/Alibaba-NLP/gte-large-en-v1.5) `EmbeddingModel::GTELargeENV15`
 - [**lightonai/ModernBERT-embed-large**](https://huggingface.co/lightonai/modernbert-embed-large) `EmbeddingModel::ModernBertEmbedLarge`
@@ -141,6 +155,11 @@ Quantized versions are also available for several models above (append `Q` to th
 - [**jinaai/jina-reranker-v1-tiny-en**](https://huggingface.co/jinaai/jina-reranker-v1-tiny-en) `RerankerModel::JINARerankerV1TinyEn`
 - [**Xenova/ms-marco-MiniLM-L-6-v2**](https://huggingface.co/Xenova/ms-marco-MiniLM-L-6-v2) `RerankerModel::MsMarcoMiniLML6V2`
 - [**Xenova/ms-marco-MiniLM-L-12-v2**](https://huggingface.co/Xenova/ms-marco-MiniLM-L-12-v2) `RerankerModel::MsMarcoMiniLML12V2`
+- [**Xenova/ms-marco-MiniLM-L-4-v2**](https://huggingface.co/Xenova/ms-marco-MiniLM-L-4-v2) `RerankerModel::MsMarcoMiniLML4V2`
+- [**onnx-community/gte-multilingual-reranker-base**](https://huggingface.co/onnx-community/gte-multilingual-reranker-base) `RerankerModel::GTEMultilingualRerankerBase`
+- [**Alibaba-NLP/gte-reranker-modernbert-base**](https://huggingface.co/Alibaba-NLP/gte-reranker-modernbert-base) `RerankerModel::GTERerankerModernBertBase`
+- [**cross-encoder/mmarco-mMiniLMv2-L12-H384-v1**](https://huggingface.co/cross-encoder/mmarco-mMiniLMv2-L12-H384-v1) `RerankerModel::MMarcoMiniLMv2L12`
+- [**BAAI/bge-reranker-large**](https://huggingface.co/BAAI/bge-reranker-large) `RerankerModel::BGERerankerLarge`
 
 </details>
 
@@ -219,7 +238,7 @@ let chunks: Vec<&str> = splitter.chunks(&long_text).collect();
 let embeddings = model.embed(&chunks, None)?;
 ```
 
-nomic-embed-text-v1.5, mxbai-embed-large-v1, EmbeddingGemma-300m, polaris-embed-base-en-v1, jina-embeddings-v3 and Qwen3-Embedding-0.6B can return shorter vectors (Matryoshka), which take less space in a vector database:
+nomic-embed-text-v1.5, mxbai-embed-large-v1, EmbeddingGemma-300m, gte-multilingual-base, polaris-embed-base-en-v1, jina-embeddings-v3 and Qwen3-Embedding-0.6B can return shorter vectors (Matryoshka), which take less space in a vector database:
 
 ```rust
 let mut model = TextEmbedding::try_new(TextInitOptions::new(EmbeddingModel::NomicEmbedTextV15))?

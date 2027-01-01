@@ -77,7 +77,9 @@ impl TextEmbedding {
         // SigLIP pools the last position, so its texts are padded to the length it was trained on,
         // whatever they are truncated to.
         let fixed_length = (model_name == EmbeddingModel::SigLIP2Base).then_some(64);
-        let max_length = fixed_length.map_or(max_length, |length| max_length.min(length));
+        let max_length = fixed_length
+            .or(max_seq_length(&model_name))
+            .map_or(max_length, |length| max_length.min(length));
         let tokenizer = load_tokenizer_hf_hub(model_repo, max_length)?;
         let mut model = Self::new(
             tokenizer,
@@ -309,7 +311,8 @@ impl TextEmbedding {
     /// Shortens the vectors returned by [`TextEmbedding::embed`] to their first `dim` values,
     /// re-normalized (Matryoshka). Supported models and sizes, from their model cards:
     /// nomic-embed-text-v1.5 `64..=768`, mxbai-embed-large-v1 `128..=1024`,
-    /// embeddinggemma-300m `128..=768`, polaris-embed-base-en-v1 `256..=768`, and
+    /// embeddinggemma-300m `128..=768`, gte-multilingual-base `128..=768`,
+    /// polaris-embed-base-en-v1 `256..=768`, and
     /// jina-embeddings-v3 and Qwen3-Embedding-0.6B `32..=1024`, including their quantized
     /// variants.
     pub fn with_output_dim(mut self, dim: usize) -> Result<Self> {
@@ -381,6 +384,20 @@ impl TextEmbedding {
             EmbeddingModel::MxbaiEmbedLargeV1Q => Some(Pooling::Cls),
 
             EmbeddingModel::GTEBaseENV15 => Some(Pooling::Cls),
+            EmbeddingModel::GTEMultilingualBase => Some(Pooling::Cls),
+            EmbeddingModel::SnowflakeArcticEmbedLV2 => Some(Pooling::Cls),
+            EmbeddingModel::E5SmallV2 => Some(Pooling::Mean),
+            EmbeddingModel::E5BaseV2 => Some(Pooling::Mean),
+            EmbeddingModel::E5LargeV2 => Some(Pooling::Mean),
+            EmbeddingModel::MultilingualE5LargeInstruct => Some(Pooling::Mean),
+            EmbeddingModel::GTESmall => Some(Pooling::Mean),
+            EmbeddingModel::UAELargeV1 => Some(Pooling::Cls),
+            EmbeddingModel::ParaphraseMiniLML3V2 => Some(Pooling::Mean),
+            EmbeddingModel::ParaphraseMiniLML6V2 => Some(Pooling::Mean),
+            EmbeddingModel::ParaphraseMpnetBaseV2 => Some(Pooling::Mean),
+            EmbeddingModel::MultiQAMiniLML6CosV1 => Some(Pooling::Mean),
+            EmbeddingModel::AllDistilrobertaV1 => Some(Pooling::Mean),
+            EmbeddingModel::AllRobertaLargeV1 => Some(Pooling::Mean),
             EmbeddingModel::GTEBaseENV15Q => Some(Pooling::Cls),
             EmbeddingModel::GTELargeENV15 => Some(Pooling::Cls),
             EmbeddingModel::GTELargeENV15Q => Some(Pooling::Cls),
@@ -481,6 +498,20 @@ impl TextEmbedding {
             | EmbeddingModel::MultilingualE5Large
             | EmbeddingModel::MxbaiEmbedLargeV1
             | EmbeddingModel::GTEBaseENV15
+            | EmbeddingModel::GTEMultilingualBase
+            | EmbeddingModel::SnowflakeArcticEmbedLV2
+            | EmbeddingModel::E5SmallV2
+            | EmbeddingModel::E5BaseV2
+            | EmbeddingModel::E5LargeV2
+            | EmbeddingModel::MultilingualE5LargeInstruct
+            | EmbeddingModel::GTESmall
+            | EmbeddingModel::UAELargeV1
+            | EmbeddingModel::ParaphraseMiniLML3V2
+            | EmbeddingModel::ParaphraseMiniLML6V2
+            | EmbeddingModel::ParaphraseMpnetBaseV2
+            | EmbeddingModel::MultiQAMiniLML6CosV1
+            | EmbeddingModel::AllDistilrobertaV1
+            | EmbeddingModel::AllRobertaLargeV1
             | EmbeddingModel::GTELargeENV15
             | EmbeddingModel::ClipVitB32
             | EmbeddingModel::SigLIP2Base
@@ -773,6 +804,24 @@ impl TextEmbedding {
     }
 }
 
+/// The `max_seq_length` of a model's sentence-transformers config, where it is below the
+/// tokenizer's `model_max_length`.
+#[cfg(feature = "hf-hub")]
+fn max_seq_length(model: &EmbeddingModel) -> Option<usize> {
+    match model {
+        EmbeddingModel::AllMiniLML12V2
+        | EmbeddingModel::AllMiniLML12V2Q
+        | EmbeddingModel::ParaphraseMLMiniLML12V2
+        | EmbeddingModel::ParaphraseMLMiniLML12V2Q
+        | EmbeddingModel::ParaphraseMLMpnetBaseV2
+        | EmbeddingModel::ParaphraseMiniLML3V2
+        | EmbeddingModel::ParaphraseMiniLML6V2 => Some(128),
+        EmbeddingModel::AllRobertaLargeV1 => Some(256),
+        EmbeddingModel::AllMpnetBaseV2 => Some(384),
+        _ => None,
+    }
+}
+
 #[cfg(feature = "hf-hub")]
 fn matryoshka(model: &EmbeddingModel) -> Option<output::Matryoshka> {
     use output::Matryoshka;
@@ -799,7 +848,8 @@ fn matryoshka(model: &EmbeddingModel) -> Option<output::Matryoshka> {
         | EmbeddingModel::MxbaiEmbedLargeV1Q
         | EmbeddingModel::EmbeddingGemma300M
         | EmbeddingModel::EmbeddingGemma300MQ
-        | EmbeddingModel::EmbeddingGemma300MQ4 => Some(Matryoshka {
+        | EmbeddingModel::EmbeddingGemma300MQ4
+        | EmbeddingModel::GTEMultilingualBase => Some(Matryoshka {
             min_dim: 128,
             layer_norm: false,
         }),

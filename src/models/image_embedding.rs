@@ -3,6 +3,7 @@ use std::{fmt::Display, str::FromStr};
 use super::model_info::ModelInfo;
 
 #[derive(Debug, Default, Clone, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum ImageEmbeddingModel {
     /// Qdrant/clip-ViT-B-32-vision
     #[default]

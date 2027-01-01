@@ -6,6 +6,7 @@ use crate::ModelInfo;
 pub(crate) const IDF_FILE: &str = "idf.json";
 
 #[derive(Default, Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum SparseModel {
     /// prithivida/Splade_PP_en_v1
     #[default]
