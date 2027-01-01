@@ -6,6 +6,8 @@ use crate::{
     pooling::Pooling,
 };
 
+use super::dense::Dense;
+
 #[cfg(doc)]
 use super::TextEmbedding;
 
@@ -45,50 +47,41 @@ fn shorten(row: &[f32], dim: usize, matryoshka: Matryoshka) -> Result<Vec<f32>> 
     Ok(normalize(&short))
 }
 
-/// Generates the default array transformer for the [`TextEmbedding`] model using the
-/// provided output precedence.
-pub fn transformer_with_precedence(
-    output_precedence: impl OutputPrecedence,
+/// One unit-length vector per text of `batches`: pooled, run through `dense`, then cut to
+/// `output_dim`.
+pub(crate) fn transform(
+    batches: &[SingleBatchOutput],
+    output_precedence: &impl OutputPrecedence,
     pooling: Option<Pooling>,
     output_dim: Option<(usize, Matryoshka)>,
-) -> impl Fn(&[SingleBatchOutput]) -> Result<Vec<Embedding>> {
-    move |batches| {
-        // Not using `par_iter` here: the operations here is probably not
-        // computationally expensive enough to warrant spinning up costs of the threads.
-        batches
-            .iter()
-            .map(|batch| {
-                batch
-                    .select_and_pool_output(&output_precedence, pooling.clone())
-                    .and_then(|array| {
-                        let texts = batch.attention_mask_array.nrows();
-                        if array.nrows() != texts {
-                            return Err(Error::InvalidShape(format!(
-                                "Expected one embedding row per text, got shape {:?} for {texts} texts",
-                                array.shape()
-                            )));
-                        }
-
-                        array
-                            .rows()
-                            .into_iter()
-                            .map(|row| {
-                                let row = row.as_slice().ok_or_else(|| {
-                                    Error::Other("Failed to convert array row to slice".into())
-                                })?;
-                                match output_dim {
-                                    Some((dim, matryoshka)) => shorten(row, dim, matryoshka),
-                                    None => Ok(normalize(row)),
-                                }
-                            })
-                            .collect::<Result<Vec<Embedding>>>()
-                    })
-            })
-            .try_fold(Vec::new(), |mut acc, res| {
-                acc.extend(res?);
-                Ok(acc)
-            })
+    dense: &[Dense],
+) -> Result<Vec<Embedding>> {
+    let mut embeddings = Vec::new();
+    for batch in batches {
+        let array = batch.select_and_pool_output(output_precedence, pooling.clone())?;
+        let texts = batch.attention_mask_array.nrows();
+        if array.nrows() != texts {
+            return Err(Error::InvalidShape(format!(
+                "Expected one embedding row per text, got shape {:?} for {texts} texts",
+                array.shape()
+            )));
+        }
+        for row in array.rows() {
+            let row = row
+                .as_slice()
+                .ok_or_else(|| Error::Other("Failed to convert array row to slice".into()))?;
+            let mut projected = None;
+            for layer in dense {
+                projected = Some(layer.apply(projected.as_deref().unwrap_or(row))?);
+            }
+            let row = projected.as_deref().unwrap_or(row);
+            embeddings.push(match output_dim {
+                Some((dim, matryoshka)) => shorten(row, dim, matryoshka)?,
+                None => normalize(row),
+            });
+        }
     }
+    Ok(embeddings)
 }
 
 #[cfg(test)]

@@ -113,7 +113,8 @@ impl TextEmbedding {
     /// `sentence_bert_config.json` and the query and document prompts of
     /// `config_sentence_transformers.json`, which [`Self::query_embed`] and
     /// [`Self::passage_embed`] add. [`Self::embed`] adds the prompt that `default_prompt_name`
-    /// names, if any. Vectors are L2-normalized.
+    /// names, if any. Dense layers after pooling run from their `model.safetensors`. Vectors
+    /// are L2-normalized.
     ///
     /// Use it for a model that [`EmbeddingModel`] doesn't list. The cache is the one of
     /// [`TextInitOptions`]. Pass an [`HfModel`] to pin a commit, or to give the pooling of the
@@ -186,7 +187,7 @@ impl TextEmbedding {
         let default_prompt = or_default(None);
         let prompted =
             query_prompt.is_some() || passage_prompt.is_some() || default_prompt.is_some();
-        let (pooling, output_key) = pipeline(
+        let (pooling, output_key, dense) = pipeline(
             repo_id,
             &outputs,
             modules.as_ref(),
@@ -195,11 +196,28 @@ impl TextEmbedding {
             prompted,
         )?;
 
+        let dense = dense
+            .iter()
+            .map(|path| {
+                let config = json(&format!("{path}/config.json"))?.unwrap_or_default();
+                let file = format!("{path}/model.safetensors");
+                let weights = optional(&file)?.ok_or_else(|| {
+                    Error::InvalidArgument(format!(
+                        "{repo_id} has no {file}, the only format of Dense weights that \
+                        fastembed reads"
+                    ))
+                })?;
+                let weights =
+                    std::fs::read(&weights).map_err(|e| crate::common::read_error(&weights, e))?;
+                super::dense::Dense::new(&config, &weights)
+            })
+            .collect::<Result<Vec<_>>>()?;
         let tokenizer = load_tokenizer_hf_hub(repo, max_seq_length)?;
         let mut model = Self::new(tokenizer, session, pooling, output_key);
         model.query_prompt = query_prompt;
         model.passage_prompt = passage_prompt;
         model.default_prompt = default_prompt;
+        model.dense = dense;
         Ok(model)
     }
 
@@ -259,6 +277,7 @@ impl TextEmbedding {
             matryoshka: None,
             output_dim: None,
             tasks: &[],
+            dense: Vec::new(),
             task: None,
         }
     }
@@ -731,11 +750,15 @@ impl TextEmbedding {
             None => output::OUTPUT_TYPE_PRECEDENCE.to_vec(),
         };
         let output_dim = self.output_dim.zip(self.matryoshka);
-        let transformer = output::transformer_with_precedence(
-            precedence.as_slice(),
-            self.pooling.clone(),
-            output_dim,
-        );
+        let transformer = |batches: &[_]| {
+            output::transform(
+                batches,
+                &precedence.as_slice(),
+                self.pooling.clone(),
+                output_dim,
+                &self.dense,
+            )
+        };
 
         let mut embeddings = vec![Embedding::new(); texts.len()];
         // A session error in a later batch is returned before a pooling error.
@@ -845,24 +868,45 @@ fn pipeline(
     pooling_config: Option<&serde_json::Value>,
     pooling: Option<Pooling>,
     prompted: bool,
-) -> Result<(Option<Pooling>, Option<OutputKey>)> {
+) -> Result<(Option<Pooling>, Option<OutputKey>, Vec<String>)> {
     // An export with the whole sentence-transformers pipeline outputs the pooled vector.
     if outputs.iter().any(|name| name == "sentence_embedding") {
-        return Ok((None, Some(OutputKey::ByName("sentence_embedding"))));
+        return Ok((
+            None,
+            Some(OutputKey::ByName("sentence_embedding")),
+            Vec::new(),
+        ));
     }
-    let unsupported: Vec<&str> = modules
+    let modules: Vec<&serde_json::Value> = modules
         .and_then(|m| m.as_array())
         .into_iter()
         .flatten()
-        .filter_map(|m| m["type"].as_str())
-        // By class name, which older and newer sentence-transformers put after different paths.
-        .filter(|kind| {
-            !matches!(
-                kind.rsplit('.').next(),
-                Some("Transformer" | "Pooling" | "Normalize")
-            )
-        })
         .collect();
+    // By class name, which older and newer sentence-transformers put after different paths.
+    fn class(module: &serde_json::Value) -> Option<&str> {
+        module["type"].as_str()?.rsplit('.').next()
+    }
+    let pooled = modules.iter().position(|m| class(m) == Some("Pooling"));
+    let mut dense = Vec::new();
+    let mut unsupported = Vec::new();
+    let mut normalized = false;
+    for (i, module) in modules.iter().enumerate() {
+        let in_repo = |path: &&str| {
+            std::path::Path::new(path)
+                .components()
+                .all(|part| matches!(part, std::path::Component::Normal(_)))
+                && !path.is_empty()
+        };
+        match (class(module), module["path"].as_str().filter(in_repo)) {
+            (Some("Transformer" | "Pooling"), _) => {}
+            (Some("Normalize"), _) => normalized = true,
+            // Dense takes the pooled vector before it is normalized.
+            (Some("Dense"), Some(path)) if pooled.is_some_and(|p| p < i) && !normalized => {
+                dense.push(path.to_string())
+            }
+            _ => unsupported.push(module["type"].as_str().unwrap_or("an unnamed module")),
+        }
+    }
     if !unsupported.is_empty() {
         return Err(Error::InvalidArgument(format!(
             "{repo_id} runs {} after the transformer, and its ONNX model has no \
@@ -888,7 +932,7 @@ fn pipeline(
             "{repo_id} leaves its prompts out of mean pooling, which fastembed doesn't do"
         )));
     }
-    Ok((Some(pooling), None))
+    Ok((Some(pooling), None, dense))
 }
 
 /// The pooling that a sentence-transformers `1_Pooling/config.json` turns on, when it is one
@@ -988,11 +1032,37 @@ mod tests {
             dense.contains("sentence_transformers.models.Dense"),
             "{dense}"
         );
+        let with_path = serde_json::json!([
+            { "type": "sentence_transformers.models.Transformer" },
+            { "type": "sentence_transformers.models.Pooling", "path": "1_Pooling" },
+            { "type": "sentence_transformers.models.Dense", "path": "2_Dense" },
+            { "type": "sentence_transformers.models.Normalize", "path": "3_Normalize" },
+        ]);
+        assert_eq!(
+            plan(&hidden, Some(&with_path), false).unwrap().2,
+            vec!["2_Dense".to_string()]
+        );
+        let after_normalize = serde_json::json!([
+            { "type": "sentence_transformers.models.Pooling", "path": "1_Pooling" },
+            { "type": "sentence_transformers.models.Normalize", "path": "2_Normalize" },
+            { "type": "sentence_transformers.models.Dense", "path": "3_Dense" },
+        ]);
+        assert!(plan(&hidden, Some(&after_normalize), false).is_err());
+        let outside = serde_json::json!([
+            { "type": "sentence_transformers.models.Pooling", "path": "1_Pooling" },
+            { "type": "sentence_transformers.models.Dense", "path": "../2_Dense" },
+        ]);
+        assert!(plan(&hidden, Some(&outside), false).is_err());
+        let empty = serde_json::json!([
+            { "type": "sentence_transformers.models.Pooling", "path": "1_Pooling" },
+            { "type": "sentence_transformers.models.Dense", "path": "" },
+        ]);
+        assert!(plan(&hidden, Some(&empty), false).is_err());
         let prompts = plan(&hidden, None, true).unwrap_err().to_string();
         assert!(prompts.contains("leaves its prompts out"), "{prompts}");
         assert_eq!(
             plan(&hidden, None, false).unwrap(),
-            (Some(Pooling::Mean), None)
+            (Some(Pooling::Mean), None, Vec::new())
         );
         let newer = serde_json::json!([
             { "type": "sentence_transformers.sentence_transformer.modules.transformer.Transformer" },
@@ -1005,13 +1075,17 @@ mod tests {
         let pooled = ["sentence_embedding".to_string()];
         assert_eq!(
             plan(&pooled, Some(&modules), true).unwrap(),
-            (None, Some(OutputKey::ByName("sentence_embedding")))
+            (
+                None,
+                Some(OutputKey::ByName("sentence_embedding")),
+                Vec::new()
+            )
         );
         let none = pipeline("repo", &hidden, None, None, None, false).unwrap_err();
         assert!(none.to_string().contains("HfModel::with_pooling"), "{none}");
         assert_eq!(
             pipeline("repo", &hidden, None, None, Some(Pooling::Cls), false).unwrap(),
-            (Some(Pooling::Cls), None)
+            (Some(Pooling::Cls), None, Vec::new())
         );
     }
 
@@ -1138,11 +1212,9 @@ mod tests {
             let transformed = model
                 .transform(texts, batch_size)
                 .unwrap()
-                .export_with_transformer(output::transformer_with_precedence(
-                    output::OUTPUT_TYPE_PRECEDENCE,
-                    None,
-                    None,
-                ))
+                .export_with_transformer(|batches| {
+                    output::transform(batches, &output::OUTPUT_TYPE_PRECEDENCE, None, None, &[])
+                })
                 .unwrap();
             assert_eq!(embedded, transformed, "{default_prompt:?}, {batch_size:?}");
         }

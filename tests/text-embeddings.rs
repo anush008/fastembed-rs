@@ -302,6 +302,32 @@ fn test_sparse_embeddings() {
         });
 }
 
+/// A model that runs a Dense layer after pooling gives the vectors of sentence-transformers
+/// 6.3.0.
+#[test]
+fn a_model_with_a_dense_layer_embeds_as_sentence_transformers() {
+    let model = TextEmbedding::from_hf(
+        HfModel::new("sentence-transformers/distiluse-base-multilingual-cased-v2")
+            .with_revision("bfe45d0732ca50787611c0fe107ba278c7f3f889"),
+        InitOptionsUserDefined::new().with_environment(environment()),
+    )
+    .unwrap();
+    let texts = [
+        "what is a vector database?",
+        "Qdrant ist eine Vektordatenbank.",
+    ];
+    let expected = [
+        [0.010297, -0.069636, 0.033295, 0.006681],
+        [-0.011765, -0.033473, -0.008411, 0.012227],
+    ];
+    for (embedding, expected) in model.embed(texts, None).unwrap().iter().zip(expected) {
+        assert_eq!(embedding.len(), 512);
+        for (actual, expected) in embedding.iter().zip(expected) {
+            assert!((actual - expected).abs() < 1e-4, "{actual} != {expected}");
+        }
+    }
+}
+
 /// A repo loaded by id gets the pooling and query prompt of its sentence-transformers config,
 /// the same as the listed model of that repo.
 #[test]
