@@ -69,8 +69,12 @@ async fn limit(
         let message = "the server is busy, try again later";
         return error(StatusCode::SERVICE_UNAVAILABLE, message).into_response();
     };
-    request.extensions_mut().insert::<Permit>(Arc::new(permit));
-    next.run(request).await
+    let permit: Permit = Arc::new(permit);
+    request.extensions_mut().insert(permit.clone());
+    // `next` returns once the reply is serialized, so the slot covers that too.
+    let response = next.run(request).await;
+    drop(permit);
+    response
 }
 
 type Response = Result<Json<Value>, (StatusCode, Json<Value>)>;
