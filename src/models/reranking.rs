@@ -23,6 +23,7 @@ pub enum RerankerModel {
     MsMarcoMiniLML12V2,
     /// jinaai/jina-reranker-v1-tiny-en
     JINARerankerV1TinyEn,
+    /// onnx-community/gte-multilingual-reranker-base, an ONNX export of
     /// Alibaba-NLP/gte-multilingual-reranker-base
     GTEMultilingualRerankerBase,
     /// Alibaba-NLP/gte-reranker-modernbert-base

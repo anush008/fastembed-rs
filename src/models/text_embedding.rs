@@ -87,7 +87,7 @@ pub enum EmbeddingModel {
     GTELargeENV15,
     /// Quantized Alibaba-NLP/gte-large-en-v1.5
     GTELargeENV15Q,
-    /// Alibaba-NLP/gte-multilingual-base
+    /// onnx-community/gte-multilingual-base, an ONNX export of Alibaba-NLP/gte-multilingual-base
     GTEMultilingualBase,
     /// Qdrant/clip-ViT-B-32-text
     ClipVitB32,

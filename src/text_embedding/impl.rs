@@ -323,7 +323,8 @@ impl TextEmbedding {
     /// Shortens the vectors returned by [`TextEmbedding::embed`] to their first `dim` values,
     /// re-normalized (Matryoshka). Supported models and sizes, from their model cards:
     /// nomic-embed-text-v1.5 `64..=768`, mxbai-embed-large-v1 `128..=1024`,
-    /// embeddinggemma-300m `128..=768`, polaris-embed-base-en-v1 `256..=768`, and
+    /// embeddinggemma-300m `128..=768`, gte-multilingual-base `128..=768`,
+    /// polaris-embed-base-en-v1 `256..=768`, and
     /// jina-embeddings-v3 and Qwen3-Embedding-0.6B `32..=1024`, including their quantized
     /// variants.
     pub fn with_output_dim(mut self, dim: usize) -> Result<Self> {
@@ -811,7 +812,8 @@ fn matryoshka(model: &EmbeddingModel) -> Option<output::Matryoshka> {
         | EmbeddingModel::MxbaiEmbedLargeV1Q
         | EmbeddingModel::EmbeddingGemma300M
         | EmbeddingModel::EmbeddingGemma300MQ
-        | EmbeddingModel::EmbeddingGemma300MQ4 => Some(Matryoshka {
+        | EmbeddingModel::EmbeddingGemma300MQ4
+        | EmbeddingModel::GTEMultilingualBase => Some(Matryoshka {
             min_dim: 128,
             layer_norm: false,
         }),
