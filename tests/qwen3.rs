@@ -345,6 +345,9 @@ fn jina_reranker_v3_matches_python() {
         .score("what is panda?", &[] as &[&str])
         .expect("score")
         .is_empty());
+    // A long text with no space to cut at is read only up to its first tokens.
+    let unbroken = "a".repeat(50_000_000);
+    assert_eq!(model.score(&unbroken, &["hi"]).expect("score").len(), 1);
 
     drop(model);
     let model = load(4000);

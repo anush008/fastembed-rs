@@ -2522,6 +2522,8 @@ const JINA_V3_QUERY_TOKEN: &str = "<|rerank_token|>";
 const JINA_V3_MAX_QUERY_TOKENS: usize = 512;
 const JINA_V3_MAX_DOC_TOKENS: usize = 2048;
 const JINA_V3_DOCS_PER_PASS: usize = 125;
+/// The bytes of a query or document that `truncate` reads at most for each token it keeps.
+const JINA_V3_MAX_BYTES_PER_TOKEN: usize = 1024;
 
 impl JinaRerankerV3 {
     /// Build from a loaded model, its tokenizer and the projector's two weights, `[P, H]` and
@@ -2655,11 +2657,19 @@ impl JinaRerankerV3 {
                 .swap_remove(0))
         };
         // A long text is encoded only up to a prefix that holds its first `max` tokens, as in
-        // `encode_texts`; one whose prefix comes up short is encoded whole.
+        // `encode_texts`. When that prefix comes up short (no space to cut at, or long runs of
+        // punctuation), the text is cut at a character boundary far past where `max` tokens end,
+        // so that no input is encoded whole.
         let prefix = token_prefix(text, max.saturating_mul(PREFIX_BYTES_PER_TOKEN));
         let mut encoding = encode(prefix)?;
         if encoding.ids().len() < max && prefix.len() < text.len() {
-            encoding = encode(text)?;
+            let mut end = text
+                .len()
+                .min(max.saturating_mul(JINA_V3_MAX_BYTES_PER_TOKEN));
+            while !text.is_char_boundary(end) {
+                end -= 1;
+            }
+            encoding = encode(&text[..end])?;
         }
         let ids = encoding.ids();
         if ids.len() < max {
