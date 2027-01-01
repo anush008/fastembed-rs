@@ -1,6 +1,6 @@
 [package]
 name = "fastembed"
-version = "9.0.0"
+version = "10.0.0"
 edition = "2021"
 rust-version = "1.94"
 description = "Library for generating vector embeddings, reranking locally."
