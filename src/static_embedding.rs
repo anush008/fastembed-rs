@@ -536,11 +536,12 @@ impl AsciiWordPiece {
             .map(|token| token.content.clone().into_bytes())
             .filter(|token| !token.is_empty())
             .collect();
-        // Text cleaning could turn the text around such a token into it.
+        // Text cleaning could turn the text around such a token into it, and normalizing could
+        // turn a non-ASCII token into ASCII, such as `café` into `cafe`.
         if added
             .iter()
             .flatten()
-            .any(|&byte| byte.is_ascii_whitespace() || byte.is_ascii_control())
+            .any(|&byte| !byte.is_ascii() || byte.is_ascii_whitespace() || byte.is_ascii_control())
         {
             return None;
         }
@@ -834,6 +835,8 @@ mod tests {
         assert!(model.wordpiece.is_none());
         // An added token that text cleaning could form.
         let model = with(&|t| t["added_tokens"][1]["content"] = "a\nb".into());
+        assert!(model.wordpiece.is_none());
+        let model = with(&|t| t["added_tokens"][1]["content"] = "café".into());
         assert!(model.wordpiece.is_none());
 
         // No limit on the length of a word.
