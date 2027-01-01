@@ -105,6 +105,10 @@ Quantized versions are also available for several models above (append `Q` to th
 
 </details>
 
+### Visual Document Retrieval (ColModernVBERT)
+
+- [**ModernVBERT/colmodernvbert**](https://huggingface.co/Qdrant/colmodernvbert) `LateInteractionMultimodalModel::ColModernVBert` - Default, page images and English text queries
+
 ### Image Embedding
 
 <details><summary>Click to list models</summary>
@@ -298,6 +302,23 @@ let scores: Vec<f32> = document_vectors
     .map(|document| max_sim(&query_vectors[0], document))
     .collect();
 ```
+
+### Visual Document Retrieval
+
+ColModernVBERT embeds page images, such as scanned documents, slides or rendered PDF pages, and text queries into one multivector space, so pages are searched by what they show without OCR. A page gets 1149 vectors, and takes about 8 seconds on 4 CPU cores.
+
+```rust
+use fastembed::{similarity::max_sim, LateInteractionMultimodalEmbedding};
+
+let model = LateInteractionMultimodalEmbedding::try_new(Default::default())?;
+
+let pages = model.embed_images(["tests/assets/image_0.png", "tests/assets/image_1.png"], None)?;
+let query = &model.embed_text(["a chart of quarterly revenue"], None)?[0];
+
+let scores: Vec<f32> = pages.iter().map(|page| max_sim(query, page)).collect();
+```
+
+`embed_image_bytes` takes encoded images, and `embed_decoded_images` takes `image::DynamicImage`s.
 
 ### Image Embeddings
 
