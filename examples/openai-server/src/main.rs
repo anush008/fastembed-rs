@@ -7,7 +7,9 @@ use axum::{
     routing::post,
 };
 use base64::{Engine, engine::general_purpose::STANDARD};
-use fastembed::{EmbeddingModel, TextEmbedding, TextInitOptions};
+use fastembed::{
+    EmbeddingModel, RerankInitOptions, RerankerModel, TextEmbedding, TextInitOptions, TextRerank,
+};
 use serde::Deserialize;
 use serde_json::{Value, json};
 
@@ -18,6 +20,7 @@ struct Server {
     model: TextEmbedding,
     name: String,
     dim: usize,
+    reranker: Option<(TextRerank, String)>,
 }
 
 #[derive(Deserialize)]
@@ -37,12 +40,22 @@ struct Request {
     dimensions: Option<usize>,
 }
 
+#[derive(Deserialize)]
+struct RerankRequest {
+    query: String,
+    documents: Vec<String>,
+    #[serde(default)]
+    top_n: Option<usize>,
+    #[serde(default)]
+    return_documents: bool,
+}
+
 type Response = Result<Json<Value>, (StatusCode, Json<Value>)>;
 
 fn error(status: StatusCode, message: impl ToString) -> (StatusCode, Json<Value>) {
-    let kind = match status {
-        StatusCode::BAD_REQUEST => "invalid_request_error",
-        _ => "server_error",
+    let kind = match status.is_client_error() {
+        true => "invalid_request_error",
+        false => "server_error",
     };
     let body = json!({ "error": { "message": message.to_string(), "type": kind } });
     (status, Json(body))
@@ -124,11 +137,75 @@ async fn embeddings(
     })))
 }
 
+async fn rerank(
+    State(server): State<Arc<Server>>,
+    request: Result<Json<RerankRequest>, JsonRejection>,
+) -> Response {
+    let Json(request) = request.map_err(|e| error(StatusCode::BAD_REQUEST, e.body_text()))?;
+    if server.reranker.is_none() {
+        let message = "start the server with --reranker to rerank";
+        return Err(error(StatusCode::NOT_FOUND, message));
+    }
+    if request.documents.len() > MAX_INPUTS {
+        let message = format!("documents can have at most {MAX_INPUTS} texts");
+        return Err(error(StatusCode::BAD_REQUEST, message));
+    }
+
+    let worker = server.clone();
+    let RerankRequest {
+        query,
+        documents,
+        top_n,
+        return_documents,
+    } = request;
+    let (results, documents) = tokio::task::spawn_blocking(move || {
+        let (reranker, _) = worker.reranker.as_ref().expect("checked above");
+        let results = reranker.rerank(&query, &documents, false, None)?;
+        Ok::<_, fastembed::Error>((results, documents))
+    })
+    .await
+    .map_err(|e| error(StatusCode::INTERNAL_SERVER_ERROR, e))?
+    .map_err(|e| error(StatusCode::INTERNAL_SERVER_ERROR, e))?;
+
+    let results: Vec<Value> = results
+        .into_iter()
+        .take(top_n.unwrap_or(usize::MAX))
+        .map(|result| {
+            // Scores in 0..1, as other rerank APIs return them.
+            let score = 1.0 / (1.0 + (-result.score).exp());
+            let mut entry = json!({ "index": result.index, "relevance_score": score });
+            if return_documents {
+                entry["document"] = json!({ "text": documents[result.index] });
+            }
+            entry
+        })
+        .collect();
+    let (_, name) = server.reranker.as_ref().expect("checked above");
+    Ok(Json(json!({ "model": name, "results": results })))
+}
+
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn std::error::Error>> {
-    let mut args = std::env::args().skip(1);
-    let name = args.next().unwrap_or_else(|| "BGESmallENV15".to_string());
-    let address = args.next().unwrap_or_else(|| "127.0.0.1:8080".to_string());
+    let mut name = "BGESmallENV15".to_string();
+    let mut reranker_name = None;
+    let mut address = "127.0.0.1:8080".to_string();
+    let mut args = std::env::args().skip(1).peekable();
+    // The model and address can also come first, without flags.
+    if let Some(model) = args.next_if(|arg| !arg.starts_with("--")) {
+        name = model;
+    }
+    if let Some(value) = args.next_if(|arg| !arg.starts_with("--")) {
+        address = value;
+    }
+    while let Some(flag) = args.next() {
+        let value = args.next().ok_or(format!("{flag} needs a value"))?;
+        match flag.as_str() {
+            "--model" => name = value,
+            "--reranker" => reranker_name = Some(value),
+            "--address" => address = value,
+            _ => return Err(format!("unknown argument {flag}").into()),
+        }
+    }
 
     let model = if name.contains('/') {
         TextEmbedding::from_hf(name.as_str(), Default::default())?
@@ -139,13 +216,26 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         Some(dim) => dim,
         None => model.embed(["dim"], None)?[0].len(),
     };
-    let server = Arc::new(Server { model, name, dim });
+    let reranker = match reranker_name {
+        Some(name) => {
+            let model = name.parse::<RerankerModel>()?;
+            Some((TextRerank::try_new(RerankInitOptions::new(model))?, name))
+        }
+        None => None,
+    };
+    let server = Arc::new(Server {
+        model,
+        name,
+        dim,
+        reranker,
+    });
 
     let app = Router::new()
         .route("/v1/embeddings", post(embeddings))
+        .route("/v1/rerank", post(rerank))
         .with_state(server);
     let listener = tokio::net::TcpListener::bind(&address).await?;
-    println!("Listening on http://{address}/v1/embeddings");
+    println!("Listening on http://{address}/v1");
     axum::serve(listener, app).await?;
     Ok(())
 }
