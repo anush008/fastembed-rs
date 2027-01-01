@@ -46,7 +46,9 @@ for (index, score) in top_k(query_vector, &document_vectors, 1) {
 //!
 //! Each type lists its models with `list_supported_models()` and takes a model enum, such as
 //! [`EmbeddingModel`], in its init options. A model that is not listed, such as your own
-//! fine-tune exported to ONNX, loads with `try_new_from_user_defined`.
+//! fine-tune exported to ONNX, loads with `try_new_from_user_defined`. [`StaticEmbedding`] is
+//! the exception: its list is on [`StaticModel`], and its own files load with
+//! [`StaticEmbedding::from_dir`] or [`StaticEmbedding::from_bytes`].
 //!
 //! Every dense text model implements [`Embed`], so code can take any of them.
 //!
@@ -74,7 +76,8 @@ for (index, score) in top_k(query_vector, &document_vectors, 1) {
 //! # Threads and async
 //!
 //! `embed` takes `&self`, so one model can be shared across threads in an `Arc`. Set
-//! `with_sessions(n)` in the init options to let `n` calls run at the same time. Embedding is
+//! `with_sessions(n)` in the init options of an ONNX model to let `n` calls run at the same
+//! time. Embedding is
 //! CPU-bound, so in async code call it from `spawn_blocking` or your runtime's equivalent.
 //!
 //! # Model cache
