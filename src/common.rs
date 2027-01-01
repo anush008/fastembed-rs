@@ -2306,6 +2306,33 @@ pub(crate) mod tests {
         assert!(matches!(refused, Err(Error::OrtBuilder(_))));
     }
 
+    #[test]
+    fn intra_op_spinning_is_on_unless_a_config_entry_turns_it_off() {
+        use ort::AsPointer;
+
+        let spinning = |config: Vec<(String, String)>| {
+            let builder = init_session_builder(None, vec![], Some(1), config, None, 1).unwrap();
+            let mut value = [0u8; 2];
+            let mut len = value.len();
+            // SAFETY: the builder is alive, the key is NUL-terminated and `len` is `value`'s size.
+            let status = unsafe {
+                (ort::api().GetSessionConfigEntry)(
+                    builder.ptr(),
+                    c"session.intra_op.allow_spinning".as_ptr(),
+                    value.as_mut_ptr().cast(),
+                    &mut len,
+                )
+            };
+            assert!(status.0.is_null());
+            value
+        };
+        assert_eq!(&spinning(vec![]), b"1\0");
+        assert_eq!(
+            &spinning(vec![("session.intra_op.allow_spinning".into(), "0".into())]),
+            b"0\0"
+        );
+    }
+
     /// Encodes a protobuf field tag followed by a length-delimited payload.
     fn protobuf_bytes(field: u8, payload: &[u8]) -> Vec<u8> {
         let mut out = vec![(field << 3) | 2];
