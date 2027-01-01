@@ -74,8 +74,10 @@ onnx = ["dep:ort", "dep:ndarray"]
 hf-hub = ["dep:hf-hub", "hf-hub?/ureq", "dep:ureq"]
 # TLS for model downloads, which can carry HF_TOKEN. `hf-hub-rustls-tls` (the default) uses rustls
 # with aws-lc-rs, which offers the hybrid post-quantum X25519MLKEM768 key exchange on every
-# platform. `hf-hub-native-tls` uses the platform TLS library for file downloads: hybrid key
-# exchange there needs OpenSSL 3.5+ on Linux, and macOS's native-tls backend has none.
+# platform, unless the application installs another rustls CryptoProvider as the process default.
+# `hf-hub-native-tls` uses the platform TLS library for file downloads: hybrid key exchange there
+# needs OpenSSL 3.5+ on Linux, and macOS's native-tls backend has none. Any crate in the build
+# that enables `hf-hub/native-tls` (hf-hub's default features do) switches downloads to it.
 hf-hub-native-tls = ["hf-hub", "hf-hub?/native-tls"]
 hf-hub-rustls-tls = ["hf-hub", "hf-hub?/rustls-tls"]
 
