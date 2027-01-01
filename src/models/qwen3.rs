@@ -2660,17 +2660,28 @@ impl JinaRerankerV3 {
         // `encode_texts`. When that prefix comes up short (no space to cut at, or long runs of
         // punctuation), the text is cut at a character boundary far past where `max` tokens end,
         // so that no input is encoded whole.
-        let prefix = token_prefix(text, max.saturating_mul(PREFIX_BYTES_PER_TOKEN));
-        let mut encoding = encode(prefix)?;
-        if encoding.ids().len() < max && prefix.len() < text.len() {
-            let mut end = text
-                .len()
-                .min(max.saturating_mul(JINA_V3_MAX_BYTES_PER_TOKEN));
-            while !text.is_char_boundary(end) {
-                end -= 1;
+        let limit = max.saturating_mul(PREFIX_BYTES_PER_TOKEN);
+        let prefix = token_prefix(text, limit);
+        let mut encoding = None;
+        // `token_prefix` gives the whole text back when it finds no space to cut at.
+        if prefix.len() <= limit {
+            let prefix_encoding = encode(prefix)?;
+            if prefix_encoding.ids().len() >= max || prefix.len() == text.len() {
+                encoding = Some(prefix_encoding);
             }
-            encoding = encode(&text[..end])?;
         }
+        let encoding = match encoding {
+            Some(encoding) => encoding,
+            None => {
+                let mut end = text
+                    .len()
+                    .min(max.saturating_mul(JINA_V3_MAX_BYTES_PER_TOKEN));
+                while !text.is_char_boundary(end) {
+                    end -= 1;
+                }
+                encode(&text[..end])?
+            }
+        };
         let ids = encoding.ids();
         if ids.len() < max {
             return Ok((text.to_string(), ids.len()));
