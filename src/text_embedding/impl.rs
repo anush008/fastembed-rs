@@ -77,7 +77,9 @@ impl TextEmbedding {
         // SigLIP pools the last position, so its texts are padded to the length it was trained on,
         // whatever they are truncated to.
         let fixed_length = (model_name == EmbeddingModel::SigLIP2Base).then_some(64);
-        let max_length = fixed_length.map_or(max_length, |length| max_length.min(length));
+        let max_length = fixed_length
+            .or(max_seq_length(&model_name))
+            .map_or(max_length, |length| max_length.min(length));
         let tokenizer = load_tokenizer_hf_hub(model_repo, max_length)?;
         let mut model = Self::new(
             tokenizer,
@@ -807,6 +809,24 @@ impl TextEmbedding {
             Some(error) => Err(error),
             None => Ok(embeddings),
         }
+    }
+}
+
+/// The `max_seq_length` of a model's sentence-transformers config, where it is below the
+/// tokenizer's `model_max_length`.
+#[cfg(feature = "hf-hub")]
+fn max_seq_length(model: &EmbeddingModel) -> Option<usize> {
+    match model {
+        EmbeddingModel::AllMiniLML12V2
+        | EmbeddingModel::AllMiniLML12V2Q
+        | EmbeddingModel::ParaphraseMLMiniLML12V2
+        | EmbeddingModel::ParaphraseMLMiniLML12V2Q
+        | EmbeddingModel::ParaphraseMLMpnetBaseV2
+        | EmbeddingModel::ParaphraseMiniLML3V2
+        | EmbeddingModel::ParaphraseMiniLML6V2 => Some(128),
+        EmbeddingModel::AllRobertaLargeV1 => Some(256),
+        EmbeddingModel::AllMpnetBaseV2 => Some(384),
+        _ => None,
     }
 }
 
