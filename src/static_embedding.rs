@@ -500,9 +500,9 @@ struct AddedToken {
 /// `[CLS]` written in it, is left to `tokenizers`.
 struct AsciiWordPiece {
     /// Pieces that start a word, and the length of the longest.
-    starts: (HashMap<Box<str>, u32>, usize),
+    starts: (HashMap<Box<str>, u32, ahash::RandomState>, usize),
     /// Pieces that continue a word, without their `##`, and the length of the longest.
-    continuations: (HashMap<Box<str>, u32>, usize),
+    continuations: (HashMap<Box<str>, u32, ahash::RandomState>, usize),
     unk: u32,
     /// Longer words are unknown. `None` is no limit.
     max_word_chars: Option<usize>,
@@ -524,7 +524,7 @@ impl AsciiWordPiece {
             return None;
         }
         let lowercase = normalizer["lowercase"].as_bool()?;
-        let (mut starts, mut continuations) = ((HashMap::new(), 0), (HashMap::new(), 0));
+        let (mut starts, mut continuations) = ((HashMap::default(), 0), (HashMap::default(), 0));
         for (piece, id) in tokenizer.get_vocab(false) {
             let (pieces, longest) = match piece.strip_prefix("##") {
                 Some(rest) => (&mut continuations, rest.len()),
