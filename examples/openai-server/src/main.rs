@@ -12,7 +12,7 @@ use fastembed::{
 };
 use serde::Deserialize;
 use serde_json::{Value, json};
-use tokio::sync::{Semaphore, SemaphorePermit};
+use tokio::sync::{OwnedSemaphorePermit, Semaphore};
 
 // OpenAI's own limit.
 const MAX_INPUTS: usize = 2048;
@@ -24,7 +24,7 @@ struct Server {
     name: String,
     dim: usize,
     reranker: Option<(TextRerank, String)>,
-    in_flight: Semaphore,
+    in_flight: Arc<Semaphore>,
 }
 
 #[derive(Deserialize)]
@@ -54,11 +54,12 @@ struct RerankRequest {
     return_documents: bool,
 }
 
-fn busy(server: &Server) -> Result<SemaphorePermit<'_>, (StatusCode, Json<Value>)> {
+fn busy(server: &Server) -> Result<OwnedSemaphorePermit, (StatusCode, Json<Value>)> {
     let message = "the server is busy, try again later";
     server
         .in_flight
-        .try_acquire()
+        .clone()
+        .try_acquire_owned()
         .map_err(|_| error(StatusCode::SERVICE_UNAVAILABLE, message))
 }
 
@@ -108,9 +109,11 @@ async fn embeddings(
         }
     };
 
-    let _permit = busy(&server)?;
+    let permit = busy(&server)?;
     let worker = server.clone();
     let result = tokio::task::spawn_blocking(move || {
+        // Held until the work ends, even if the client has gone.
+        let _permit = permit;
         let counts = worker.model.token_counts(&texts)?;
         // Like OpenAI, refuse a text that would be truncated rather than embed part of it.
         if let Some(max) = worker.model.max_length()
@@ -164,7 +167,7 @@ async fn rerank(
         return Err(error(StatusCode::BAD_REQUEST, message));
     }
 
-    let _permit = busy(&server)?;
+    let permit = busy(&server)?;
     let worker = server.clone();
     let RerankRequest {
         query,
@@ -173,6 +176,7 @@ async fn rerank(
         return_documents,
     } = request;
     let (results, documents) = tokio::task::spawn_blocking(move || {
+        let _permit = permit;
         let (reranker, _) = worker.reranker.as_ref().expect("checked above");
         let results = reranker.rerank(&query, &documents, false, None)?;
         Ok::<_, fastembed::Error>((results, documents))
@@ -242,7 +246,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         name,
         dim,
         reranker,
-        in_flight: Semaphore::new(MAX_IN_FLIGHT),
+        in_flight: Arc::new(Semaphore::new(MAX_IN_FLIGHT)),
     });
 
     let app = Router::new()
