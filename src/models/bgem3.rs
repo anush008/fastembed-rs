@@ -38,13 +38,17 @@ impl FromStr for Bgem3Model {
     type Err = crate::Error;
 
     fn from_str(s: &str) -> Result<Self, Self::Err> {
-        models_list()
-            .into_iter()
-            .find(|m| {
-                m.model_code.eq_ignore_ascii_case(s)
-                    || format!("{:?}", m.model).eq_ignore_ascii_case(s)
+        let mut models = models_list();
+        let by_code = models
+            .iter()
+            .position(|m| m.model_code.eq_ignore_ascii_case(s));
+        by_code
+            .or_else(|| {
+                models
+                    .iter()
+                    .position(|m| format!("{:?}", m.model).eq_ignore_ascii_case(s))
             })
-            .map(|m| m.model)
+            .map(|i| models.swap_remove(i).model)
             .ok_or_else(|| crate::Error::UnknownModel {
                 kind: "BGE-M3 model",
                 name: s.to_string(),

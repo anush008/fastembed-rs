@@ -70,9 +70,11 @@ impl std::str::FromStr for StaticModel {
     fn from_str(s: &str) -> Result<Self, Self::Err> {
         Self::ALL
             .into_iter()
-            .find(|model| {
-                model.model_code().eq_ignore_ascii_case(s)
-                    || format!("{model:?}").eq_ignore_ascii_case(s)
+            .find(|model| model.model_code().eq_ignore_ascii_case(s))
+            .or_else(|| {
+                Self::ALL
+                    .into_iter()
+                    .find(|model| format!("{model:?}").eq_ignore_ascii_case(s))
             })
             .ok_or_else(|| crate::Error::UnknownModel {
                 kind: "static model",
@@ -886,5 +888,9 @@ mod tests {
             assert_eq!(model.to_string().parse::<StaticModel>().unwrap(), model);
         }
         assert!("minishlab/potion-base-2M".parse::<StaticModel>().is_err());
+        assert_eq!(
+            "potionbase8m".parse::<StaticModel>().unwrap(),
+            StaticModel::PotionBase8M
+        );
     }
 }
