@@ -110,7 +110,11 @@ Quantized versions are also available for several models above (append `Q` to th
 
 ### Visual Document Retrieval (ColModernVBERT)
 
+<details><summary>Click to list models</summary>
+
 - [**ModernVBERT/colmodernvbert**](https://huggingface.co/Qdrant/colmodernvbert) `LateInteractionMultimodalModel::ColModernVBert` - Default, page images and English text queries
+
+</details>
 
 ### Image Embedding
 
