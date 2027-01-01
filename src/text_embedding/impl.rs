@@ -594,7 +594,7 @@ impl TextEmbedding {
 
         let batches = texts
             .chunks(batch_size)
-            .map(|batch| self.run_batch(batch, None, self.task))
+            .map(|batch| self.run_batch(batch, self.default_prompt.as_deref(), self.task))
             .collect::<Result<Vec<_>>>()?;
 
         Ok(EmbeddingOutput::new(batches))
@@ -1109,9 +1109,14 @@ mod tests {
 
     #[test]
     fn embed_gives_the_vectors_of_transform_in_one_batch() {
-        let model = token_ids_model(None, None);
+        let mut model = token_ids_model(None, None);
         let texts = ["hello", "hello hello hello", "hello hello"];
-        for batch_size in [None, Some(usize::MAX)] {
+        for (default_prompt, batch_size) in [
+            (None, None),
+            (None, Some(usize::MAX)),
+            (Some("hello "), None),
+        ] {
+            model.default_prompt = default_prompt.map(String::from);
             let embedded = model.embed(texts, batch_size).unwrap();
             let transformed = model
                 .transform(texts, batch_size)
@@ -1122,8 +1127,9 @@ mod tests {
                     None,
                 ))
                 .unwrap();
-            assert_eq!(embedded, transformed, "batch size {batch_size:?}");
+            assert_eq!(embedded, transformed, "{default_prompt:?}, {batch_size:?}");
         }
+        model.default_prompt = None;
         // One text alone: its ids 0, 2 and 1, normalized.
         let alone = &model.embed(["hello"], None).unwrap()[0];
         let norm = 5f32.sqrt();
