@@ -160,6 +160,7 @@ fn jina_colbert_v2_embeddings_match_python() {
         .unwrap();
     let counts: Vec<usize> = documents.iter().map(Vec::len).collect();
     assert_eq!(counts, [17, 15, 4]);
+    assert!(documents.iter().flatten().all(|vector| vector.len() == 128));
     assert_close(
         &documents[0][0],
         &[0.1432338, 0.14481984, 0.01230897, -0.14073426, 0.2618375],
@@ -174,6 +175,7 @@ fn jina_colbert_v2_embeddings_match_python() {
         .query_embed(["welche Datenbank ist in Rust geschrieben?"], None)
         .unwrap();
     assert_eq!(queries[0].len(), 32);
+    assert!(queries[0].iter().all(|vector| vector.len() == 128));
     assert_close(
         &queries[0][0],
         &[0.11967855, 0.16706935, -0.09807833, -0.11132939, 0.17427933],
