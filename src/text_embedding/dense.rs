@@ -25,6 +25,14 @@ impl Dense {
                 .ok_or_else(|| invalid(format!("config.json has no {key}")))
         };
         let (in_features, out_features) = (size("in_features")?, size("out_features")?);
+        let weights = in_features
+            .checked_mul(out_features)
+            .filter(|&n| n > 0 && n.checked_mul(4).is_some())
+            .ok_or_else(|| {
+                invalid(format!(
+                    "{out_features} x {in_features} is not a valid size"
+                ))
+            })?;
         let activation = config["activation_function"]
             .as_str()
             .unwrap_or("torch.nn.modules.activation.Tanh");
@@ -51,7 +59,7 @@ impl Dense {
                 .map(|bytes| f32::from_le_bytes(*bytes))
                 .collect())
         };
-        let weight = tensor("linear.weight", in_features * out_features)?;
+        let weight = tensor("linear.weight", weights)?;
         let bias = match config["bias"].as_bool().unwrap_or(true) {
             true => Some(tensor("linear.bias", out_features)?),
             false => None,
@@ -129,5 +137,9 @@ mod tests {
         );
         assert!(tanh.apply(&[1.0]).is_err());
         assert!(Dense::new(&config("torch.nn.modules.activation.ReLU"), &model).is_err());
+        let huge = serde_json::json!({ "in_features": u64::MAX, "out_features": 2 });
+        assert!(Dense::new(&huge, &model).is_err());
+        let empty = serde_json::json!({ "in_features": 0, "out_features": 2 });
+        assert!(Dense::new(&empty, &model).is_err());
     }
 }
