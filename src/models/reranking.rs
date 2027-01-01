@@ -9,7 +9,9 @@ pub enum RerankerModel {
     BGERerankerBase,
     /// rozgo/bge-reranker-v2-m3
     BGERerankerV2M3,
-    /// BAAI/bge-reranker-v2-m3 with int8 weights, from onnx-community/bge-reranker-v2-m3-ONNX
+    /// BAAI/bge-reranker-v2-m3 with int8 weights, from onnx-community/bge-reranker-v2-m3-ONNX.
+    /// It is dynamically quantized, so a document's score varies slightly with the other
+    /// documents in its batch.
     BGERerankerV2M3Q,
     /// jinaai/jina-reranker-v1-turbo-en
     JINARerankerV1TurboEn,
