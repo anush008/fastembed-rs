@@ -101,6 +101,16 @@ impl TextEmbedding {
         if fixed_length.is_some() {
             model.input_shape.length = Some(max_length);
         }
+        if model_name == EmbeddingModel::JinaEmbeddingsV3 {
+            model.tasks = &[
+                "retrieval.query",
+                "retrieval.passage",
+                "separation",
+                "classification",
+                "text-matching",
+            ];
+            model.task = model.task_id("retrieval.passage");
+        }
         Ok(model)
     }
 
@@ -158,14 +168,42 @@ impl TextEmbedding {
             dim: None,
             matryoshka: None,
             output_dim: None,
+            tasks: &[],
+            task: None,
         }
+    }
+
+    /// Sets the task that [`TextEmbedding::embed`] runs, for a model trained on several. For
+    /// jina-embeddings-v3: `retrieval.query`, `retrieval.passage` (the default), `separation`,
+    /// `classification` and `text-matching`. [`TextEmbedding::query_embed`] and
+    /// [`TextEmbedding::passage_embed`] always run the retrieval tasks.
+    pub fn with_task(mut self, task: &str) -> Result<Self> {
+        if self.tasks.is_empty() {
+            return Err(Error::InvalidArgument(
+                "This model has no tasks to choose from".into(),
+            ));
+        }
+        self.task = Some(self.task_id(task).ok_or_else(|| {
+            Error::InvalidArgument(format!(
+                "Unknown task {task}, expected one of {}",
+                self.tasks.join(", ")
+            ))
+        })?);
+        Ok(self)
+    }
+
+    fn task_id(&self, task: &str) -> Option<i64> {
+        self.tasks
+            .iter()
+            .position(|&name| name == task)
+            .map(|id| id as i64)
     }
 
     /// Shortens the vectors returned by [`TextEmbedding::embed`] to their first `dim` values,
     /// re-normalized (Matryoshka). Supported models and sizes, from their model cards:
     /// nomic-embed-text-v1.5 `64..=768`, mxbai-embed-large-v1 `128..=1024` and
-    /// embeddinggemma-300m `128..=768` and polaris-embed-base-en-v1 `256..=768`, including
-    /// their quantized variants.
+    /// embeddinggemma-300m `128..=768`, polaris-embed-base-en-v1 `256..=768` and
+    /// jina-embeddings-v3 `32..=1024`, including their quantized variants.
     pub fn with_output_dim(mut self, dim: usize) -> Result<Self> {
         let (Some(full), Some(matryoshka)) = (self.dim, self.matryoshka) else {
             return Err(Error::InvalidArgument(
@@ -248,6 +286,7 @@ impl TextEmbedding {
             EmbeddingModel::JinaEmbeddingsV2BaseDE => Some(Pooling::Mean),
             EmbeddingModel::JinaEmbeddingsV2BaseZH => Some(Pooling::Mean),
             EmbeddingModel::JinaEmbeddingsV2BaseES => Some(Pooling::Mean),
+            EmbeddingModel::JinaEmbeddingsV3 => Some(Pooling::Mean),
             EmbeddingModel::GTEBase => Some(Pooling::Mean),
             EmbeddingModel::GTELarge => Some(Pooling::Mean),
             EmbeddingModel::PolarisEmbedBaseENV1 => Some(Pooling::Cls),
@@ -335,6 +374,7 @@ impl TextEmbedding {
             | EmbeddingModel::JinaEmbeddingsV2BaseDE
             | EmbeddingModel::JinaEmbeddingsV2BaseZH
             | EmbeddingModel::JinaEmbeddingsV2BaseES
+            | EmbeddingModel::JinaEmbeddingsV3
             | EmbeddingModel::GTEBase
             | EmbeddingModel::GTELarge
             | EmbeddingModel::PolarisEmbedBaseENV1
@@ -406,7 +446,7 @@ impl TextEmbedding {
 
         let batches = texts
             .chunks(batch_size)
-            .map(|batch| self.run_batch(batch, None))
+            .map(|batch| self.run_batch(batch, None, self.task))
             .collect::<Result<Vec<_>>>()?;
 
         Ok(EmbeddingOutput::new(batches))
@@ -430,6 +470,7 @@ impl TextEmbedding {
         &self,
         batch: &[S],
         prompt: Option<&str>,
+        task: Option<i64>,
     ) -> Result<SingleBatchOutput> {
         let prompted: Vec<String>;
         let inputs: Vec<&str> = match prompt {
@@ -442,13 +483,23 @@ impl TextEmbedding {
             }
             None => batch.iter().map(|text| text.as_ref()).collect(),
         };
-        self.run_encoded(encode_batch(&self.tokenizer, inputs)?)
+        self.run_encoded(encode_batch(&self.tokenizer, inputs)?, task)
     }
 
-    fn run_encoded(&self, mut encoded: EncodedBatch) -> Result<SingleBatchOutput> {
+    fn run_encoded(
+        &self,
+        mut encoded: EncodedBatch,
+        task: Option<i64>,
+    ) -> Result<SingleBatchOutput> {
         let mut session_inputs = encoded.session_inputs(self.need_token_type_ids)?;
         let input_names = self.session.input_names();
         session_inputs.retain(|(name, _)| input_names.iter().any(|input| input == name));
+        if let Some(task) = task {
+            session_inputs.push((
+                "task_id".into(),
+                ort::value::Value::from_array(ndarray::arr0(task))?.into(),
+            ));
+        }
 
         let outputs_map = self
             .session
@@ -483,7 +534,7 @@ impl TextEmbedding {
         texts: impl AsRef<[S]>,
         batch_size: Option<usize>,
     ) -> Result<Vec<Embedding>> {
-        self.embed_with_prompt(None, texts.as_ref(), batch_size)
+        self.embed_with_prompt(None, self.task, texts.as_ref(), batch_size)
     }
 
     /// Like [`TextEmbedding::embed`], with [`ModelInfo::query_prompt`] put before each text.
@@ -492,7 +543,13 @@ impl TextEmbedding {
         texts: impl AsRef<[S]>,
         batch_size: Option<usize>,
     ) -> Result<Vec<Embedding>> {
-        self.embed_with_prompt(self.query_prompt.as_deref(), texts.as_ref(), batch_size)
+        let task = self.task_id("retrieval.query");
+        self.embed_with_prompt(
+            self.query_prompt.as_deref(),
+            task,
+            texts.as_ref(),
+            batch_size,
+        )
     }
 
     /// Like [`TextEmbedding::embed`], with [`ModelInfo::passage_prompt`] put before each text.
@@ -501,12 +558,19 @@ impl TextEmbedding {
         texts: impl AsRef<[S]>,
         batch_size: Option<usize>,
     ) -> Result<Vec<Embedding>> {
-        self.embed_with_prompt(self.passage_prompt.as_deref(), texts.as_ref(), batch_size)
+        let task = self.task_id("retrieval.passage");
+        self.embed_with_prompt(
+            self.passage_prompt.as_deref(),
+            task,
+            texts.as_ref(),
+            batch_size,
+        )
     }
 
     fn embed_with_prompt<S: AsRef<str> + Send + Sync>(
         &self,
         prompt: Option<&str>,
+        task: Option<i64>,
         texts: &[S],
         batch_size: Option<usize>,
     ) -> Result<Vec<Embedding>> {
@@ -547,7 +611,7 @@ impl TextEmbedding {
                 }
             },
             |rows, batch| {
-                let output = self.run_encoded(batch)?;
+                let output = self.run_encoded(batch, task)?;
                 if pooling_error.is_none() {
                     match transformer(std::slice::from_ref(&output)) {
                         Ok(vectors) => {
@@ -578,6 +642,10 @@ fn matryoshka(model: &EmbeddingModel) -> Option<output::Matryoshka> {
                 layer_norm: true,
             })
         }
+        EmbeddingModel::JinaEmbeddingsV3 => Some(Matryoshka {
+            min_dim: 32,
+            layer_norm: false,
+        }),
         EmbeddingModel::PolarisEmbedBaseENV1 | EmbeddingModel::PolarisEmbedBaseENV1Q => {
             Some(Matryoshka {
                 min_dim: 256,
@@ -617,6 +685,19 @@ mod tests {
         let model = UserDefinedEmbeddingModel::new(relu_model_bytes(), bert_tokenizer_files())
             .with_quantization(quantization);
         TextEmbedding::try_new_from_user_defined(model, Default::default()).unwrap()
+    }
+
+    #[test]
+    fn with_task_needs_a_model_with_that_task() {
+        assert!(model(QuantizationMode::None)
+            .with_task("retrieval.query")
+            .is_err());
+
+        let mut multitask = model(QuantizationMode::None);
+        multitask.tasks = &["retrieval.query", "text-matching"];
+        let multitask = multitask.with_task("text-matching").unwrap();
+        assert_eq!(multitask.task, Some(1));
+        assert!(multitask.with_task("classification").is_err());
     }
 
     #[test]
