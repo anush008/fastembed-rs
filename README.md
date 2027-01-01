@@ -84,6 +84,7 @@ Quantized versions are also available for several models above (append `Q` to th
 - [**BAAI/bge-m3**](https://huggingface.co/BAAI/bge-m3) `SparseModel::BGEM3`
 - [**opensearch-project/opensearch-neural-sparse-encoding-doc-v3-gte**](https://huggingface.co/Qdrant/opensearch-neural-sparse-encoding-doc-v3-gte) `SparseModel::OpenSearchNeuralSparseDocV3Gte` - [Inference-free](#inference-free-sparse-embeddings)
 - [**Qdrant/minicoil-v1**](https://huggingface.co/Qdrant/minicoil-v1) `SparseModel::MiniCOILV1` - [miniCOIL](#minicoil)
+- [**Qdrant/all_miniLM_L6_v2_with_attentions**](https://huggingface.co/Qdrant/all_miniLM_L6_v2_with_attentions) `SparseModel::Bm42` - BM42
 - [**Qdrant/bm25**](https://huggingface.co/Qdrant/bm25) `Bm25` - [BM25](#bm25)
 
 </details>
@@ -259,6 +260,8 @@ let model = SparseTextEmbedding::try_new(SparseInitOptions::new(SparseModel::Min
 let documents = model.embed(["Vampire bats feed on blood"], None)?;
 let query = model.query_embed(["bats that drink blood"])?;
 ```
+
+`SparseModel::Bm42` works the same way. It weighs each word of a document by the attention a small transformer pays to it, in place of BM25's count, which helps short texts where most words occur once. Its queries run no model.
 
 ### Static Embeddings
 

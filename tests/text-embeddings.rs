@@ -237,10 +237,11 @@ fn test_sparse_embeddings() {
     SparseTextEmbedding::list_supported_models()
         .iter()
         // The inference-free models produce far denser documents and miniCOIL has negative
-        // values, and both have a query path of their own. The `if_splade` and `minicoil` suites
-        // cover them.
+        // values, and they and BM42 have a query path of their own. The `if_splade`, `minicoil`
+        // and `bm42` suites cover them.
         .filter(|supported_model| {
             supported_model.model != SparseModel::MiniCOILV1
+                && supported_model.model != SparseModel::Bm42
                 && supported_model
                     .additional_files
                     .iter()

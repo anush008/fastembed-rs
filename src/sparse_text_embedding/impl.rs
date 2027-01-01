@@ -20,6 +20,7 @@ use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 use tokenizers::{EncodeOptions, Tokenizer};
 
+use super::bm42::Bm42;
 use super::minicoil::MiniCoil;
 #[cfg(feature = "hf-hub")]
 use super::SparseInitOptions;
@@ -112,8 +113,17 @@ impl SparseTextEmbedding {
             _ => None,
         };
 
+        let bm42 = match model_name {
+            SparseModel::Bm42 => {
+                let stopwords = read(super::bm42::STOPWORDS_FILE)?.unwrap_or_default();
+                Some(Bm42::new(&String::from_utf8_lossy(&stopwords), &tokenizer))
+            }
+            _ => None,
+        };
+
         let mut model = Self::new(tokenizer, session, model_name, token_id_to_idf);
         model.minicoil = minicoil;
+        model.bm42 = bm42;
         Ok(model)
     }
 
@@ -124,10 +134,18 @@ impl SparseTextEmbedding {
         model: UserDefinedSparseModel,
         options: InitOptionsUserDefined,
     ) -> Result<Self> {
-        if model.model == SparseModel::MiniCOILV1 {
-            return Err(Error::InvalidArgument(
-                "miniCOIL needs its vocabulary and word weights, load it with `try_new`".into(),
-            ));
+        match model.model {
+            SparseModel::MiniCOILV1 => {
+                return Err(Error::InvalidArgument(
+                    "miniCOIL needs its vocabulary and word weights, load it with `try_new`".into(),
+                ))
+            }
+            SparseModel::Bm42 => {
+                return Err(Error::InvalidArgument(
+                    "BM42 needs its stopwords, load it with `try_new`".into(),
+                ))
+            }
+            _ => {}
         }
         let (mut session_builder, max_length, sessions) = options.into_session_builder()?;
         let session = SessionPool::build(sessions, || {
@@ -170,6 +188,7 @@ impl SparseTextEmbedding {
             special_token_ids,
             token_id_to_idf,
             minicoil: None,
+            bm42: None,
         }
     }
 
@@ -301,6 +320,17 @@ impl SparseTextEmbedding {
                             &self.special_token_ids,
                         )?
                     }
+                    SparseModel::Bm42 => {
+                        let bm42 = self.bm42.as_ref().ok_or_else(|| {
+                            Error::Other("BM42 was loaded without its stopwords".into())
+                        })?;
+                        Self::post_process_bm42(
+                            bm42,
+                            &outputs,
+                            &encoded.input_ids,
+                            &encoded.attention_mask,
+                        )?
+                    }
                     SparseModel::MiniCOILV1 => {
                         let minicoil = self.minicoil.as_ref().ok_or_else(|| {
                             Error::Other("miniCOIL was loaded without its vocabulary".into())
@@ -340,6 +370,24 @@ impl SparseTextEmbedding {
         if self.minicoil.is_some() {
             return self.run(texts.as_ref(), None, true);
         }
+        if let Some(bm42) = &self.bm42 {
+            return texts
+                .as_ref()
+                .iter()
+                .map(|text| {
+                    let encoding = self
+                        .tokenizer
+                        .encode(text.as_ref(), &EncodeOptions::default())
+                        .wait()
+                        .map_err(|e| {
+                            Error::Tokenization(format!("Failed to encode the query: {e}"))
+                        })?
+                        .swap_remove(0);
+                    let ids: Vec<i64> = encoding.ids().iter().map(|&id| i64::from(id)).collect();
+                    bm42.embed_query(&ids)
+                })
+                .collect();
+        }
         let token_id_to_idf = self.token_id_to_idf.as_ref().ok_or_else(|| {
             Error::InvalidArgument(format!(
                 "{} has no IDF table and no separate query representation, use `embed` instead",
@@ -378,6 +426,49 @@ impl SparseTextEmbedding {
                 }
 
                 Ok(SparseEmbedding { values, indices })
+            })
+            .collect()
+    }
+
+    /// The attention `[CLS]` pays to each token, averaged over the heads of the last layer.
+    fn post_process_bm42(
+        bm42: &Bm42,
+        outputs: &SessionOutputs<'_>,
+        input_ids: &Array2<i64>,
+        attention_mask: &Array2<i64>,
+    ) -> Result<Vec<SparseEmbedding>> {
+        let key = super::bm42::OUTPUT_NAME;
+        let (shape, data) = outputs
+            .get(key)
+            .ok_or_else(|| Error::OutputKeyMissing { key: key.into() })?
+            .try_extract_tensor::<f32>()
+            .map_err(|e| Error::TensorExtraction(e.to_string()))?;
+        let shape: Vec<usize> = shape.iter().map(|&d| d as usize).collect();
+        let (batch, length) = input_ids.dim();
+        let [b, heads, rows, columns] = shape[..] else {
+            return Err(Error::InvalidShape(format!(
+                "Output '{key}' must be rank-4 [batch, heads, sequence, sequence], got {shape:?}"
+            )));
+        };
+        if b != batch || rows != length || columns != length {
+            return Err(Error::InvalidShape(format!(
+                "Output '{key}' of shape {shape:?} doesn't fit {batch} texts of {length} tokens"
+            )));
+        }
+        let attention = ndarray::ArrayView4::from_shape((b, heads, rows, columns), data)
+            .map_err(|e| Error::InvalidShape(e.to_string()))?;
+        (0..batch)
+            .map(|i| {
+                let cls = attention
+                    .slice(ndarray::s![i, .., 0, ..])
+                    .mean_axis(ndarray::Axis(0));
+                let weights: Vec<f32> = cls
+                    .into_iter()
+                    .flatten()
+                    .zip(attention_mask.row(i))
+                    .map(|(w, &mask)| w * mask as f32)
+                    .collect();
+                bm42.embed(&input_ids.row(i).to_vec(), &weights)
             })
             .collect()
     }
