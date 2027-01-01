@@ -441,7 +441,7 @@ client = OpenAI(base_url="http://127.0.0.1:8080/v1", api_key="unused")
 vectors = client.embeddings.create(model="bge-small", input=["hello world"])
 ```
 
-The server embeds text, not token ids. LangChain's `OpenAIEmbeddings` sends token ids unless you pass `check_embedding_ctx_length=False`.
+The server embeds text, not token ids, and refuses a text longer than the model's `max_length` instead of truncating it. LangChain's `OpenAIEmbeddings` sends token ids unless you pass `check_embedding_ctx_length=False`.
 
 ### Any Sentence Transformers Model on the Hub
 

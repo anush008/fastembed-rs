@@ -11,6 +11,9 @@ use fastembed::{EmbeddingModel, TextEmbedding, TextInitOptions};
 use serde::Deserialize;
 use serde_json::{Value, json};
 
+// OpenAI's own limit.
+const MAX_INPUTS: usize = 2048;
+
 struct Server {
     model: TextEmbedding,
     name: String,
@@ -37,8 +40,11 @@ struct Request {
 type Response = Result<Json<Value>, (StatusCode, Json<Value>)>;
 
 fn error(status: StatusCode, message: impl ToString) -> (StatusCode, Json<Value>) {
-    let body =
-        json!({ "error": { "message": message.to_string(), "type": "invalid_request_error" } });
+    let kind = match status {
+        StatusCode::BAD_REQUEST => "invalid_request_error",
+        _ => "server_error",
+    };
+    let body = json!({ "error": { "message": message.to_string(), "type": kind } });
     (status, Json(body))
 }
 
@@ -56,6 +62,10 @@ async fn embeddings(
             return Err(error(StatusCode::BAD_REQUEST, message));
         }
     };
+    if texts.len() > MAX_INPUTS {
+        let message = format!("input can have at most {MAX_INPUTS} texts");
+        return Err(error(StatusCode::BAD_REQUEST, message));
+    }
     if let Some(dim) = request.dimensions
         && dim != server.dim
     {
@@ -74,13 +84,24 @@ async fn embeddings(
     };
 
     let worker = server.clone();
-    let (embeddings, tokens) = tokio::task::spawn_blocking(move || {
-        let tokens: usize = worker.model.token_counts(&texts)?.iter().sum();
-        Ok::<_, fastembed::Error>((worker.model.embed(&texts, None)?, tokens))
+    let result = tokio::task::spawn_blocking(move || {
+        let counts = worker.model.token_counts(&texts)?;
+        // Like OpenAI, refuse a text that would be truncated rather than embed part of it.
+        if let Some(max) = worker.model.max_length()
+            && let Some(index) = counts.iter().position(|&count| count > max)
+        {
+            let count = counts[index];
+            return Ok(Err(format!(
+                "input {index} has {count} tokens, over the limit of {max}"
+            )));
+        }
+        let tokens: usize = counts.iter().sum();
+        Ok::<_, fastembed::Error>(Ok((worker.model.embed(&texts, None)?, tokens)))
     })
     .await
     .map_err(|e| error(StatusCode::INTERNAL_SERVER_ERROR, e))?
-    .map_err(|e| error(StatusCode::BAD_REQUEST, e))?;
+    .map_err(|e| error(StatusCode::INTERNAL_SERVER_ERROR, e))?;
+    let (embeddings, tokens) = result.map_err(|e| error(StatusCode::BAD_REQUEST, e))?;
 
     let data: Vec<Value> = embeddings
         .into_iter()
