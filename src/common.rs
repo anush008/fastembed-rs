@@ -711,6 +711,83 @@ pub fn pull_from_hf(
     })
 }
 
+/// `model`, downloaded with `additional_files`, at a path that ONNX Runtime can load.
+///
+/// ONNX Runtime reads a model's external data from the directory of the model's real path, and
+/// refuses data whose real path is elsewhere. huggingface_hub 1.x keeps each blob of a cache in a
+/// shard directory of its own, so a model that it downloaded is apart from its data. Then the
+/// model and the files beside it are hard linked into one directory, and the model's path there is
+/// returned.
+#[cfg(all(feature = "hf-hub", feature = "onnx"))]
+pub(crate) fn onnx_model_file(
+    repo: &HubRepo,
+    model: &str,
+    additional_files: &[String],
+) -> Result<PathBuf> {
+    let model = repo.file(model)?;
+    let files = additional_files
+        .iter()
+        .map(|file| repo.file(file))
+        .collect::<Result<Vec<_>>>()?;
+    colocate(model, &files)
+}
+
+#[cfg(all(feature = "hf-hub", feature = "onnx"))]
+pub(crate) fn colocate(model: PathBuf, files: &[PathBuf]) -> Result<PathBuf> {
+    static COPIES: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+    let real_dir = |path: &std::path::Path| -> Result<PathBuf> {
+        let real = std::fs::canonicalize(path).map_err(|e| read_error(path, e))?;
+        Ok(real.parent().unwrap_or(&real).to_path_buf())
+    };
+    // External data is named like `model.onnx_data`, or has no extension at all.
+    let is_data = |file: &&PathBuf| {
+        let name = file.file_name().unwrap_or_default().to_string_lossy();
+        name.contains(".onnx") || !name.contains('.')
+    };
+    let dir = model.parent().unwrap_or(std::path::Path::new(""));
+    let data: Vec<&PathBuf> = files
+        .iter()
+        .filter(|file| file.parent() == Some(dir))
+        .filter(is_data)
+        .collect();
+    let model_dir = real_dir(&model)?;
+    let mut apart = false;
+    for file in &data {
+        apart |= real_dir(file)? != model_dir;
+    }
+    if !apart {
+        return Ok(model);
+    }
+    let linked = dir.join(".fastembed-onnx");
+    std::fs::create_dir_all(&linked)?;
+    for file in std::iter::once(&model).chain(data) {
+        let Some(name) = file.file_name() else {
+            continue;
+        };
+        let target = linked.join(name);
+        if target.exists() {
+            continue;
+        }
+        let real = std::fs::canonicalize(file).map_err(|e| read_error(file, e))?;
+        if std::fs::hard_link(&real, &target).is_err() && !target.exists() {
+            // Another file system, where a link can't go.
+            let copy = COPIES.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            let partial = linked.join(format!(
+                ".{}.{}.{copy}",
+                name.to_string_lossy(),
+                std::process::id()
+            ));
+            let copied =
+                std::fs::copy(&real, &partial).and_then(|_| std::fs::rename(&partial, &target));
+            if let Err(e) = copied {
+                let _ = std::fs::remove_file(&partial);
+                return Err(e.into());
+            }
+        }
+    }
+    Ok(linked.join(model.file_name().unwrap_or_default()))
+}
+
 /// A model repository on the Hugging Face Hub.
 #[cfg(feature = "hf-hub")]
 pub struct HubRepo {
@@ -1657,6 +1734,53 @@ pub(crate) mod image_tests {
 pub(crate) mod tests {
     use super::*;
     use std::sync::Arc;
+
+    #[cfg(all(feature = "hf-hub", unix))]
+    #[test]
+    fn a_model_is_linked_beside_its_data_when_the_cache_keeps_them_apart() {
+        use std::os::unix::fs::symlink;
+        let root = std::env::temp_dir().join(format!("fastembed-colocate-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let (blobs, snapshot) = (root.join("blobs"), root.join("snapshot/onnx"));
+        for dir in [blobs.join("aa"), blobs.join("bb"), snapshot.clone()] {
+            std::fs::create_dir_all(dir).unwrap();
+        }
+        std::fs::write(blobs.join("aa/model"), b"graph").unwrap();
+        std::fs::write(blobs.join("bb/data"), b"weights").unwrap();
+        symlink(blobs.join("aa/model"), snapshot.join("model.onnx")).unwrap();
+        symlink(blobs.join("bb/data"), snapshot.join("model.onnx_data")).unwrap();
+        let (model, data) = (
+            snapshot.join("model.onnx"),
+            snapshot.join("model.onnx_data"),
+        );
+
+        // Data in the model's own shard is linked too, and a config file beside it is not.
+        std::fs::write(blobs.join("aa/constant"), b"constant").unwrap();
+        symlink(blobs.join("aa/constant"), snapshot.join("Constant_7")).unwrap();
+        std::fs::write(blobs.join("bb/config"), b"{}").unwrap();
+        symlink(blobs.join("bb/config"), snapshot.join("config.json")).unwrap();
+        let config = snapshot.join("config.json");
+        let files = [data.clone(), snapshot.join("Constant_7"), config.clone()];
+
+        let linked = colocate(model.clone(), &files).unwrap();
+        assert_eq!(linked, snapshot.join(".fastembed-onnx/model.onnx"));
+        assert_eq!(std::fs::read(&linked).unwrap(), b"graph");
+        let beside = |name| std::fs::read(linked.with_file_name(name)).unwrap();
+        assert_eq!(beside("model.onnx_data"), b"weights");
+        assert_eq!(beside("Constant_7"), b"constant");
+        assert!(!linked.with_file_name("config.json").exists());
+        // A second load finds the links in place.
+        assert_eq!(colocate(model.clone(), &files).unwrap(), linked);
+        // A config file apart from the model changes nothing.
+        assert_eq!(colocate(model.clone(), &[config]).unwrap(), model);
+
+        // Files whose real paths share a directory load as they are.
+        std::fs::remove_file(&data).unwrap();
+        std::fs::write(blobs.join("aa/data"), b"weights").unwrap();
+        symlink(blobs.join("aa/data"), &data).unwrap();
+        assert_eq!(colocate(model.clone(), &[data]).unwrap(), model);
+        std::fs::remove_dir_all(&root).unwrap();
+    }
 
     fn minimal_tokenizer_bytes() -> Vec<u8> {
         // Minimal valid tokenizer.json (word-level model with a tiny vocab).

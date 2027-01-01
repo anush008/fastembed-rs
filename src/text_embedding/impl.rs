@@ -54,12 +54,11 @@ impl TextEmbedding {
         )?;
 
         let model_info = TextEmbedding::get_model_info(&model_name)?;
-        let model_file_name = &model_info.model_file;
-        let model_file_reference = model_repo.file(model_file_name)?;
-
-        for file in &model_info.additional_files {
-            model_repo.file(file)?;
-        }
+        let model_file_reference = crate::common::onnx_model_file(
+            &model_repo,
+            &model_info.model_file,
+            &model_info.additional_files,
+        )?;
 
         let post_processing = TextEmbedding::get_default_pooling_method(&model_name);
 
