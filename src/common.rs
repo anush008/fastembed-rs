@@ -1052,14 +1052,22 @@ pub(crate) fn pad_to_batch(
     mut encodings: Vec<Encoding>,
     fixed_length: Option<usize>,
 ) -> Result<EncodedBatch> {
-    if let Some(padding) = tokenizer.get_padding() {
-        let mut padding = padding.clone();
-        if let Some(length) = fixed_length {
-            padding.strategy = PaddingStrategy::Fixed(length);
-        }
+    if let Some(padding) = batch_padding(tokenizer, fixed_length) {
         pad_batch(&mut encodings, &padding);
     }
     encodings_to_batch(&encodings)
+}
+
+/// The tokenizer's padding, to exactly `fixed_length` tokens when the model takes only that many.
+#[cfg(feature = "onnx")]
+fn batch_padding(tokenizer: &Tokenizer, fixed_length: Option<usize>) -> Option<PaddingParams> {
+    let mut padding = tokenizer.get_padding()?.clone();
+    if let Some(length) = fixed_length {
+        padding.strategy = PaddingStrategy::Fixed(length);
+        // A multiple would pad past the fixed length.
+        padding.pad_to_multiple_of = None;
+    }
+    Some(padding)
 }
 
 /// The dimensions of a model's `input_ids` that take only one size.
@@ -1095,13 +1103,7 @@ pub(crate) fn run_length_sorted(
     mut run: impl FnMut(&[usize], EncodedBatch) -> Result<()>,
 ) -> Result<()> {
     let fixed_length = shape.length;
-    let padding = tokenizer.get_padding().map(|padding| {
-        let mut padding = padding.clone();
-        if let Some(length) = fixed_length {
-            padding.strategy = PaddingStrategy::Fixed(length);
-        }
-        padding
-    });
+    let padding = batch_padding(tokenizer, fixed_length);
     let sorted_by_length = padding
         .as_ref()
         .is_some_and(|padding| padding.direction == PaddingDirection::Right);
@@ -1179,6 +1181,14 @@ fn batch_sizes(widths: &[usize], batch_size: usize, max_tokens: usize, sorted: b
 #[cfg(feature = "onnx")]
 fn encodings_to_batch(encodings: &[Encoding]) -> Result<EncodedBatch> {
     let encoding_length = encodings.first().ok_or(Error::EmptyTokenizations)?.len();
+    // Padding leaves a text longer than a fixed length as it is.
+    if let Some(encoding) = encodings.iter().find(|e| e.len() != encoding_length) {
+        return Err(Error::InvalidShape(format!(
+            "a batch holds texts of {encoding_length} and {} tokens: the tokenizer must truncate \
+             texts to the model's fixed input length",
+            encoding.len()
+        )));
+    }
     let batch_size = encodings.len();
     let max_size = encoding_length * batch_size;
 
@@ -2297,6 +2307,28 @@ pub(crate) mod tests {
         assert_eq!(padded.input_ids, batched.input_ids);
         assert_eq!(padded.attention_mask, batched.attention_mask);
         assert_eq!(padded.token_type_ids, batched.token_type_ids);
+    }
+
+    #[test]
+    fn pad_to_batch_refuses_texts_longer_than_a_fixed_length() {
+        let tokenizer = load_tokenizer(
+            tokenizer_files(r#"{"model_max_length": 4, "pad_token": "[PAD]"}"#),
+            4,
+        )
+        .unwrap();
+        let encode = |texts| encode_unpadded(&tokenizer, texts).unwrap();
+        assert_eq!(
+            pad_to_batch(&tokenizer, encode(vec!["hello"]), Some(2))
+                .unwrap()
+                .input_ids
+                .dim(),
+            (1, 2)
+        );
+        let texts = vec!["hello", "hello hello hello hello"];
+        assert!(matches!(
+            pad_to_batch(&tokenizer, encode(texts), Some(2)),
+            Err(Error::InvalidShape(_))
+        ));
     }
 
     #[test]
