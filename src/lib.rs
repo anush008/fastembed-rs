@@ -1,43 +1,96 @@
 #![cfg_attr(docsrs, feature(doc_cfg))]
-//! [FastEmbed](https://github.com/Anush008/fastembed-rs) - Library for generating vector embeddings and reranking locally.
+//! Text and image embeddings and reranking, run locally inside your Rust process.
 //!
-//! # What's here
+//! A model downloads from the Hugging Face Hub on first use, is cached, and runs in-process on
+//! ONNX Runtime, or on candle for a few models.
 //!
-//! - [`TextEmbedding`] - dense text embeddings (default: BGE small en v1.5)
-//! - [`SparseTextEmbedding`] - sparse (SPLADE) embeddings for lexical search
-//! - [`LateInteractionTextEmbedding`] - one vector per token (ColBERT), for multivector search
-//! - [`Bgem3Embedding`] - dense + sparse + ColBERT in a single pass (BGE-M3)
-//! - [`ImageEmbedding`] - image embeddings (CLIP, ResNet, ...)
-//! - [`TextRerank`] - cross-encoder reranking of candidates
+//! # Quick start
 //!
-//! These run on ONNX Runtime and need the `onnx` feature, which is on by default
-//! and which every `ort-*` feature turns on. [`ImageEmbedding`] also needs the
-//! `image-models` feature, which is on by default too.
+#![cfg_attr(
+    all(feature = "onnx", feature = "hf-hub"),
+    doc = r#"
+```no_run
+use fastembed::{similarity::top_k, TextEmbedding};
+
+# fn main() -> fastembed::Result<()> {
+let model = TextEmbedding::try_new(Default::default())?;
+
+let documents = ["Qdrant is a vector database written in Rust", "The sky is blue"];
+let document_vectors = model.passage_embed(documents, None)?;
+let query_vector = &model.query_embed(["Which database is written in Rust?"], None)?[0];
+
+for (index, score) in top_k(query_vector, &document_vectors, 1) {
+    println!("{score:.3} {}", documents[index]);
+}
+# Ok(())
+# }
+```
+"#
+)]
 //!
-//! [`Bm25`] gives BM25 term weights as sparse vectors. It runs no model, so it needs no
-//! feature; `Bm25::try_new` downloads its stopword list with `hf-hub`.
+//! `query_embed` and `passage_embed` add the prompt a model expects, if it has one, and `embed`
+//! adds none.
 //!
-//! [`StaticEmbedding`] gives dense embeddings from Model2Vec models, a vector per token with no
-//! network to run. It needs no feature either; `StaticEmbedding::try_new` downloads with `hf-hub`.
+//! # Which type to use
 //!
-//! Qwen3, Nomic v2 MoE and EmbeddingGemma 2 embeddings are available
-//! behind the `qwen3`, `nomic-v2-moe` and `embeddinggemma-2` feature flags
-//! (candle backend). A build with
-//! `default-features = false` and only those features compiles no ONNX Runtime.
-//! `qwen3` is `qwen3-text` (the text embedding model and the reranker, loaded from
-//! local files or GGUF) plus `qwen3-vl` (the Qwen3-VL image and text model) plus
-//! `hf-hub` (the `from_hf` loaders); `qwen3-text` alone pulls neither hf-hub nor
-//! the image crates.
+//! | For | Use |
+//! |---|---|
+//! | One vector per text, for semantic search | [`TextEmbedding`] |
+//! | Sparse vectors, for keyword search | [`SparseTextEmbedding`], or [`Bm25`], which runs no model |
+//! | One vector per token, scored with [`similarity::max_sim`] | [`LateInteractionTextEmbedding`] |
+//! | Dense, sparse and per-token vectors from one pass | [`Bgem3Embedding`] |
+//! | Image vectors, some in the same space as a text model | [`ImageEmbedding`] |
+//! | Page images searched by text queries, one vector per token | [`LateInteractionMultimodalEmbedding`] |
+//! | Dense vectors looked up per token, with no network to run | [`StaticEmbedding`] |
+//! | Candidates reordered by a cross-encoder | [`TextRerank`] |
 //!
-//! Every dense text model, ONNX or candle, implements [`Embed`].
+//! Each type lists its models with `list_supported_models()` and takes a model enum, such as
+//! [`EmbeddingModel`], in its init options. A model that is not listed, such as your own
+//! fine-tune exported to ONNX, loads with `try_new_from_user_defined`. [`StaticEmbedding`] is
+//! the exception: its list is on [`StaticModel`], and its own files load with
+//! [`StaticEmbedding::from_dir`] or [`StaticEmbedding::from_bytes`].
+//!
+//! Every dense text model implements [`Embed`], so code can take any of them.
+//!
+//! # Feature flags
+//!
+//! The default features are `onnx`, `ort-download-binaries-native-tls`, `hf-hub-native-tls`,
+//! `image-models` and `onig`.
+//!
+//! | Feature | Adds |
+//! |---|---|
+//! | `onnx` | The ONNX Runtime models. Every `ort-*` feature turns it on. |
+//! | `ort-download-binaries-native-tls`, `ort-download-binaries-rustls-tls` | A prebuilt ONNX Runtime, linked statically |
+//! | `ort-load-dynamic` | ONNX Runtime loaded at run time from `ORT_DYLIB_PATH` |
+//! | `hf-hub-native-tls`, `hf-hub-rustls-tls` | `try_new`, which downloads models from the Hub |
+//! | `image-models` | [`ImageEmbedding`] and, with `hf-hub`, [`LateInteractionMultimodalEmbedding`] |
+//! | `onig` | The tokenizers' regex engine, needed by most tokenizers |
+//! | `directml`, `webgpu` | ONNX Runtime execution providers |
+//! | `qwen3`, `nomic-v2-moe`, `bert-text`, `embeddinggemma-2` | Qwen3, Nomic Embed Text v2 MoE, BERT-family and EmbeddingGemma 2 models on candle |
+//! | `cuda`, `metal`, `mkl`, `accelerate` | GPU and BLAS backends for the candle models |
+//!
+//! A build with `default-features = false` and only candle features compiles no ONNX Runtime.
+//! `qwen3-text` is the Qwen3 text model and reranker loaded from local files or GGUF, without
+//! the Hub client or the image crates.
+//!
+//! # Threads and async
+//!
+//! `embed` takes `&self`, so one model can be shared across threads in an `Arc`. Set
+//! `with_sessions(n)` in the init options of an ONNX model to let `n` calls run at the same
+//! time. Embedding is
+//! CPU-bound, so in async code call it from `spawn_blocking` or your runtime's equivalent.
 //!
 //! # Model cache
 //!
-//! Models download to `./.fastembed_cache` on first use, then load from there.
-//! Override the location with the `FASTEMBED_CACHE_DIR` env var or
-//! [`TextInitOptions`]`::with_cache_dir`. `HF_HOME` takes precedence over both, and models
-//! are cached directly in that directory.
-//! Set `HF_ENDPOINT` to pull from a mirror.
+//! Models download to `./.fastembed_cache`, then load from there with no network. Set the
+//! `FASTEMBED_CACHE_DIR` environment variable or `with_cache_dir` in the init options to move
+//! it. `HF_HOME` takes precedence over both. `HF_ENDPOINT` pulls from a mirror, and `HF_TOKEN`
+//! reads gated repositories.
+//!
+//! # Errors
+//!
+//! The ONNX models return [`Error`], which is `#[non_exhaustive]`. The candle models return
+//! `candle_core::Error`, which converts into it with `?`.
 //!
 // Without `onnx` the ONNX types above are not in the crate, so their links point at docs.rs.
 #![cfg_attr(
@@ -48,7 +101,7 @@
 [`Bgem3Embedding`]: https://docs.rs/fastembed/latest/fastembed/?search=Bgem3Embedding
 [`TextRerank`]: https://docs.rs/fastembed/latest/fastembed/?search=TextRerank
 [`LateInteractionTextEmbedding`]: https://docs.rs/fastembed/latest/fastembed/?search=LateInteractionTextEmbedding
-[`TextInitOptions`]: https://docs.rs/fastembed/latest/fastembed/?search=TextInitOptions
+[`EmbeddingModel`]: https://docs.rs/fastembed/latest/fastembed/?search=EmbeddingModel
 "#
 )]
 #![cfg_attr(
@@ -58,54 +111,9 @@
 "#
 )]
 #![cfg_attr(
-    all(feature = "onnx", feature = "hf-hub"),
+    not(all(feature = "image-models", feature = "hf-hub")),
     doc = r#"
- ### Instantiating [TextEmbedding]
- ```
- use fastembed::{TextEmbedding, TextInitOptions, EmbeddingModel};
-
-# fn model_demo() -> fastembed::Result<()> {
- // With default TextInitOptions
- let model = TextEmbedding::try_new(Default::default())?;
-
- // List all supported models
- dbg!(TextEmbedding::list_supported_models());
-
- // With custom TextInitOptions
- let model = TextEmbedding::try_new(
-        TextInitOptions::new(EmbeddingModel::AllMiniLML6V2).with_show_download_progress(true),
- )?;
- # Ok(())
- # }
- ```
-"#
-)]
-#![cfg_attr(
-    feature = "onnx",
-    doc = "Find more info about the available options in the [TextInitOptions] documentation.\n"
-)]
-//!
-#![cfg_attr(
-    all(feature = "onnx", feature = "hf-hub"),
-    doc = r#"
- ### Embeddings generation
-```
-# use fastembed::{TextEmbedding, TextInitOptions, EmbeddingModel};
-# fn embedding_demo() -> fastembed::Result<()> {
-# let model: TextEmbedding = TextEmbedding::try_new(Default::default())?;
- let documents = vec![
-    "Hello, World!",
-    "This is an example passage.",
-    "fastembed-rs is licensed under Apache 2.0"
-    ];
-
- // Generate embeddings with the default batch size, 256
- let embeddings = model.embed(documents, None)?;
-
- println!("Embeddings length: {}", embeddings.len()); // -> Embeddings length: 3
- # Ok(())
- # }
- ```
+[`LateInteractionMultimodalEmbedding`]: https://docs.rs/fastembed/latest/fastembed/?search=LateInteractionMultimodalEmbedding
 "#
 )]
 

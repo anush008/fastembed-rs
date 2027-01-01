@@ -546,8 +546,8 @@ impl TextEmbedding {
     ///
     /// # Note
     ///
-    /// This method is a higher level method than [`TextEmbedding::transform`] by utilizing
-    /// the default output precedence and array transformer for the [`TextEmbedding`] model.
+    /// This is [`TextEmbedding::transform`] with the model's default output precedence and
+    /// array transformer.
     pub fn embed<S: AsRef<str> + Send + Sync>(
         &self,
         texts: impl AsRef<[S]>,

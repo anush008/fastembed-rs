@@ -4,8 +4,8 @@
 //! `candle-transformers`' BERT runs attention as a sequence of per-head tensor
 //! ops; on Metal that leaves the GPU mostly idle (measured ~3 TFLOP/s against
 //! ~9 for MLX on the same checkpoint). This encoder keeps the same math but
-//! hands attention to `candle_nn::ops::sdpa` — the fused Metal kernel the Qwen3
-//! path already uses — and flattens the projections to 2D matmuls.
+//! hands attention to `candle_nn::ops::sdpa`, the fused Metal kernel the Qwen3
+//! path already uses, and flattens the projections to 2D matmuls.
 
 use candle_core::{DType, Device, Result, Tensor};
 use candle_nn::{
