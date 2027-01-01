@@ -169,12 +169,7 @@ impl StaticEmbedding {
             options.cache_dir,
             options.show_download_progress,
         )?;
-        let get = |file: &str| {
-            repo.get(file).map_err(|e| crate::Error::ModelRetrieval {
-                file: file.to_string(),
-                source: Box::new(e),
-            })
-        };
+        let get = |file: &str| repo.file(file);
         Ok(
             Self::from_files(get("model.safetensors")?, get("tokenizer.json")?)?
                 .for_model(options.model),

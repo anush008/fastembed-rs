@@ -718,6 +718,14 @@ impl HubRepo {
         )
     }
 
+    /// [`Self::get`], with an error that names the file's URL.
+    pub(crate) fn file(&self, file: &str) -> Result<PathBuf> {
+        self.get(file).map_err(|e| Error::ModelRetrieval {
+            file: self.repo.url(file),
+            source: Box::new(e),
+        })
+    }
+
     /// `file`, or `None` when the repo has none. A file found missing is marked as such in
     /// the cache, as huggingface_hub does, and not asked for again. `cached` is a file of the
     /// repo that is in the cache already.
@@ -899,7 +907,7 @@ pub(crate) fn safetensors_weight_files(repo: &HubRepo) -> Result<Vec<PathBuf>> {
     let index_path = repo
         .get(INDEX_FILE)
         .map_err(|index_error| Error::ModelRetrieval {
-            file: format!("{SINGLE_FILE} or {INDEX_FILE}"),
+            file: format!("{} or {INDEX_FILE}", repo.repo.url(SINGLE_FILE)),
             source: format!("{SINGLE_FILE}: {single_file_error}; {INDEX_FILE}: {index_error}")
                 .into(),
         })?;
@@ -908,12 +916,7 @@ pub(crate) fn safetensors_weight_files(repo: &HubRepo) -> Result<Vec<PathBuf>> {
 
     shard_files(&index, INDEX_FILE)?
         .iter()
-        .map(|file| {
-            repo.get(file).map_err(|e| Error::ModelRetrieval {
-                file: file.clone(),
-                source: Box::new(e),
-            })
-        })
+        .map(|file| repo.file(file))
         .collect()
 }
 

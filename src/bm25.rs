@@ -217,10 +217,7 @@ impl Bm25 {
             options.cache_dir.clone(),
             options.show_download_progress,
         )?;
-        let path = repo.get(file).map_err(|e| crate::Error::ModelRetrieval {
-            file: file.to_string(),
-            source: Box::new(e),
-        })?;
+        let path = repo.file(file)?;
         let stopwords =
             std::fs::read_to_string(&path).map_err(|e| crate::common::read_error(&path, e))?;
         Self::new(options.with_stopwords(stopwords.lines().map(String::from)))

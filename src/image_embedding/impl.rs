@@ -52,24 +52,12 @@ impl ImageEmbedding {
             show_download_progress,
         )?;
 
-        let preprocessor_file =
-            model_repo
-                .get("preprocessor_config.json")
-                .map_err(|e| Error::ModelRetrieval {
-                    file: "preprocessor_config.json".into(),
-                    source: Box::new(e),
-                })?;
+        let preprocessor_file = model_repo.file("preprocessor_config.json")?;
         let preprocessor = ImagePreprocessor::new(Compose::from_file(preprocessor_file)?);
 
         let model_info = ImageEmbedding::get_model_info(&model_name);
         let model_file_name = model_info.model_file;
-        let model_file_reference =
-            model_repo
-                .get(&model_file_name)
-                .map_err(|e| Error::ModelRetrieval {
-                    file: model_file_name.clone(),
-                    source: Box::new(e),
-                })?;
+        let model_file_reference = model_repo.file(&model_file_name)?;
 
         let mut session_builder = init_session_builder(
             environment,

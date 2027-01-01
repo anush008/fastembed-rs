@@ -66,20 +66,9 @@ impl TextRerank {
         let model_repo = pull_from_hf(model_name.to_string(), cache_dir, show_download_progress)?;
 
         let model_info = TextRerank::get_model_info(&model_name);
-        let model_file_reference =
-            model_repo
-                .get(&model_info.model_file)
-                .map_err(|e| Error::ModelRetrieval {
-                    file: model_info.model_file.clone(),
-                    source: Box::new(e),
-                })?;
+        let model_file_reference = model_repo.file(&model_info.model_file)?;
         for additional_file in &model_info.additional_files {
-            model_repo
-                .get(additional_file)
-                .map_err(|e| Error::ModelRetrieval {
-                    file: additional_file.clone(),
-                    source: Box::new(e),
-                })?;
+            model_repo.file(additional_file)?;
         }
 
         let mut session_builder = init_session_builder(

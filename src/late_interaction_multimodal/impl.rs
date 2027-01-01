@@ -54,13 +54,7 @@ impl LateInteractionMultimodalEmbedding {
 
         let model_repo = pull_from_hf(model_name.to_string(), cache_dir, show_download_progress)?;
         let model_info = Self::get_model_info(&model_name);
-        let model_path =
-            model_repo
-                .get(&model_info.model_file)
-                .map_err(|e| Error::ModelRetrieval {
-                    file: model_info.model_file.clone(),
-                    source: Box::new(e),
-                })?;
+        let model_path = model_repo.file(&model_info.model_file)?;
 
         let mut session_builder = init_session_builder(
             environment,
