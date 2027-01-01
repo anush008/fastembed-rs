@@ -78,7 +78,7 @@
 - [**minishlab/potion-multilingual-128M**](https://huggingface.co/minishlab/potion-multilingual-128M) `StaticModel::PotionMultilingual128M` - [static](#static-embeddings)
 - [**Qdrant/constella-zero**](https://huggingface.co/Qdrant/constella-zero) `StaticModel::ConstellaZero` - queries only, for documents embedded with `StellaEN400MV5`
 
-Quantized versions are also available for several models above (append `Q` to the model enum variant, e.g., `EmbeddingModel::AllMiniLML6V2Q`). The `Q` variants of the English BGE v1.5 models and of paraphrase-multilingual-MiniLM-L12-v2 are half-precision (fp16) models. They are half the download, but most CPUs have no fast fp16 math, so on most CPUs they run slower than the full models. EmbeddingGemma additionally ships a 4-bit build as `EmbeddingModel::EmbeddingGemma300MQ4`.
+Quantized versions are also available for several models above (append `Q` to the model enum variant, e.g., `EmbeddingModel::AllMiniLML6V2Q`). The `Q` variants of the English BGE v1.5 models and of paraphrase-multilingual-MiniLM-L12-v2 are half-precision (fp16) models. They are half the download, but they run slower than the full models on CPUs without fast fp16 math, which is most of them. EmbeddingGemma also ships a 4-bit build as `EmbeddingModel::EmbeddingGemma300MQ4`.
 
 </details>
 
@@ -531,7 +531,7 @@ println!("Embeddings length: {}", embeddings.len());
 
 ### Nomic Embed Text v2 MoE
 
-The [nomic-embed-text-v2-moe](https://huggingface.co/nomic-ai/nomic-embed-text-v2-moe) model is available behind the `nomic-v2-moe` feature flag (candle backend). First general-purpose MoE embedding model with 100+ language support.
+The [nomic-embed-text-v2-moe](https://huggingface.co/nomic-ai/nomic-embed-text-v2-moe) model is available behind the `nomic-v2-moe` feature flag (candle backend). It is the first general-purpose MoE embedding model, and supports 100+ languages.
 
 ```toml
 [dependencies]
@@ -634,7 +634,7 @@ index(&mut candle, &["Hello, World!"])?;
 
 ### BGE-M3 Joint Embeddings
 
-The BGE-M3 model produces dense, sparse, and ColBERT embeddings simultaneously in a single forward pass.
+BGE-M3 gives dense, sparse and ColBERT embeddings from one forward pass.
 
 ```rust
 use fastembed::{Bgem3Embedding, Bgem3InitOptions, Bgem3Model};
@@ -671,12 +671,12 @@ println!("ColBERT token count: {}", output.colbert[0].len());
 
 ## Model cache
 
-Models download on first use and load from cache afterwards (no network needed at runtime once cached).
+Models download on first use, then load from the cache with no network.
 
-- `FASTEMBED_CACHE_DIR` — default cache location (default: `.fastembed_cache`). `TextInitOptions::with_cache_dir` overrides this for the model.
-- `HF_HOME` — if set, models are cached directly in this directory, and it takes precedence over the above.
-- `HF_ENDPOINT` — Hugging Face mirror base URL, for restricted networks.
-- `HF_TOKEN` — Hugging Face access token, for gated repositories and higher rate limits. Without it, the token saved by `huggingface-cli login` is used when present.
+- `FASTEMBED_CACHE_DIR`: the cache location (default: `.fastembed_cache`). `TextInitOptions::with_cache_dir` overrides this for the model.
+- `HF_HOME`: if set, models are cached directly in this directory, ahead of the settings above.
+- `HF_ENDPOINT`: the base URL of a Hugging Face mirror, for restricted networks.
+- `HF_TOKEN`: a Hugging Face access token, for gated repositories and higher rate limits. Without it, the token saved by `huggingface-cli login` is used when present.
 
 ### Using the ONNX Runtime from Microsoft
 
@@ -735,7 +735,7 @@ let model = TextEmbedding::try_new(
 
 ## Error handling
 
-The ONNX models return a typed [`fastembed::Error`](https://docs.rs/fastembed/latest/fastembed/enum.Error.html). The type is re-exported from the crate root. The enum is `#[non_exhaustive]`. New variants can be added in minor releases without breaking `match` arms. The candle models return `candle_core::Error`, which converts into `fastembed::Error` with `?`.
+The ONNX models return [`fastembed::Error`](https://docs.rs/fastembed/latest/fastembed/enum.Error.html), re-exported from the crate root. It is `#[non_exhaustive]`, so a minor release can add variants without breaking your `match` arms. The candle models return `candle_core::Error`, which converts into `fastembed::Error` with `?`.
 
 ```rust
 use fastembed::{Error, Result, TextEmbedding};

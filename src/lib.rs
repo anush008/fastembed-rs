@@ -1,5 +1,5 @@
 #![cfg_attr(docsrs, feature(doc_cfg))]
-//! Embeddings and reranking that run locally, with no server and no Python.
+//! Text and image embeddings and reranking, run locally inside your Rust process.
 //!
 //! A model downloads from the Hugging Face Hub on first use, is cached, and runs in-process on
 //! ONNX Runtime, or on candle for a few models.
