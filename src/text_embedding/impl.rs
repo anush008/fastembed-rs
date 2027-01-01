@@ -149,40 +149,7 @@ impl TextEmbedding {
                 .map_err(|e| Error::Other(format!("{file} of {repo_id}: {e}")))
         };
 
-        let mut model_file = None;
-        for file in ["onnx/model.onnx", "model.onnx"] {
-            if let Some(path) = optional(file)? {
-                model_file = Some((file, path));
-                break;
-            }
-        }
-        let (model_name, model_path) = model_file.ok_or_else(|| {
-            Error::InvalidArgument(format!(
-                "{repo_id} has no onnx/model.onnx or model.onnx. Export it to ONNX and load it \
-                with try_new_from_user_defined"
-            ))
-        })?;
-        let graph = std::fs::File::open(&model_path)
-            .and_then(crate::common::external_data_locations)
-            .map_err(|e| crate::common::read_error(&model_path, e))?;
-        let dir = model_name.rsplit_once('/').map_or("", |(dir, _)| dir);
-        let mut data = Vec::new();
-        for location in graph {
-            let inside = std::path::Path::new(&location)
-                .components()
-                .all(|part| matches!(part, std::path::Component::Normal(_)));
-            // Not a file of the repo, such as a `location` in the model's metadata.
-            if !inside || location.contains('\\') {
-                continue;
-            }
-            let file = if dir.is_empty() {
-                location
-            } else {
-                format!("{dir}/{location}")
-            };
-            data.extend(optional(&file)?);
-        }
-        let model_path = crate::common::colocate(model_path, &data)?;
+        let model_path = crate::common::hf_onnx_model(&repo, &tokenizer_path)?;
 
         let (mut session_builder, max_length, sessions) = options.into_session_builder()?;
         let session = SessionPool::build(sessions, || {

@@ -483,6 +483,41 @@ fn test_rerank() {
         .for_each(test_one_model);
 }
 
+/// A cross-encoder loaded by its Hub id gives the logits of sentence-transformers 6.3.0's
+/// `CrossEncoder`.
+#[test]
+fn a_reranker_loaded_by_its_hub_id_scores_as_sentence_transformers() {
+    let model = TextRerank::from_hf(
+        HfModel::new("cross-encoder/ms-marco-MiniLM-L6-v2")
+            .with_revision("233902d25c440f23af6f7d6e94d2946bac0bee0a"),
+        RerankInitOptionsUserDefined::new().with_environment(environment()),
+    )
+    .unwrap();
+    let documents = [
+        "hi",
+        "The giant panda, sometimes called a panda bear or simply panda, is a bear species endemic to China.",
+        "panda is an animal",
+        "i dont know",
+    ];
+    let expected = [-9.859949, 8.255178, 8.619917, -9.680031];
+    for result in model
+        .rerank("what is panda?", documents, false, None)
+        .unwrap()
+    {
+        let expected = expected[result.index];
+        assert!(
+            (result.score - expected).abs() < 1e-3,
+            "{} != {expected}",
+            result.score
+        );
+    }
+    assert!(TextRerank::from_hf(
+        HfModel::new("cross-encoder/ms-marco-MiniLM-L6-v2").with_pooling(Pooling::Cls),
+        RerankInitOptionsUserDefined::new(),
+    )
+    .is_err());
+}
+
 #[ignore]
 #[test]
 fn test_user_defined_reranking_large_model() {
