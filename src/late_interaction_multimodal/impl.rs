@@ -300,6 +300,11 @@ fn split_into_tiles(image: &DynamicImage) -> Result<(Grid, Vec<Tile>)> {
     let image = DynamicImage::ImageRgb8(image.to_rgb8());
 
     let (width, height) = image.dimensions();
+    if width == 0 || height == 0 {
+        return Err(Error::ImageTransform(format!(
+            "A {width}x{height} image has no pixels"
+        )));
+    }
     let aspect = f64::from(width) / f64::from(height);
     let (width, height) = if width >= height {
         (LONGEST_EDGE, (f64::from(LONGEST_EDGE) / aspect) as u32)
@@ -383,5 +388,6 @@ mod tests {
             assert!(tiles.iter().all(|tile| tile.len() == 3 * 512 * 512));
             assert!(tiles[0].iter().all(|&value| value == -1.0));
         }
+        assert!(split_into_tiles(&DynamicImage::new_rgb8(0, 5)).is_err());
     }
 }

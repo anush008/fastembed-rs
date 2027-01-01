@@ -305,7 +305,7 @@ let scores: Vec<f32> = document_vectors
 
 ### Visual Document Retrieval
 
-ColModernVBERT embeds page images, such as scanned documents, slides or rendered PDF pages, and text queries into one multivector space, so pages are searched by what they show without OCR. A page gets 1149 vectors, and takes about 8 seconds on 4 CPU cores.
+ColModernVBERT embeds page images, such as scanned documents, slides or rendered PDF pages, and text queries into one multivector space, so pages are searched by what they show without OCR. A page gets up to 1149 vectors, depending on its shape, and takes about 8 seconds on 4 CPU cores.
 
 ```rust
 use fastembed::{similarity::max_sim, LateInteractionMultimodalEmbedding};
