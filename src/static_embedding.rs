@@ -791,15 +791,19 @@ mod tests {
         .to_vec();
         texts.push("ab ".repeat(MAX_LENGTH + 5));
         let mut seed = 7u32;
+        let mut next = || {
+            seed = seed.wrapping_mul(1_103_515_245).wrapping_add(12345);
+            (seed >> 16) as usize
+        };
         for _ in 0..3000 {
-            let text = (0..seed % 24)
-                .map(|_| {
-                    seed = seed.wrapping_mul(1_103_515_245).wrapping_add(12345);
-                    b"aAbBc! \t[]s\x01"[(seed >> 16) as usize % 12] as char
-                })
+            let len = next() % 24;
+            let text = (0..len)
+                .map(|_| b"aAbBc! \t[]s\x01"[next() % 12] as char)
                 .collect();
             texts.push(text);
         }
+        let distinct: std::collections::HashSet<&String> = texts.iter().collect();
+        assert!(distinct.len() > 2000);
         let (mut text_bytes, mut ids) = (Vec::new(), Vec::new());
         for text in &texts {
             let expected = model
