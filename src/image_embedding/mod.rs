@@ -1,6 +1,6 @@
 const DEFAULT_BATCH_SIZE: usize = 256;
 
-mod utils;
+pub(crate) mod utils;
 
 mod init;
 pub use init::*;

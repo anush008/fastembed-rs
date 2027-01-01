@@ -34,7 +34,7 @@ pub(crate) type ResizeFn =
 /// gigabytes.
 const MAX_RESIZE_BUFFER_BYTES: u64 = 512 * 1024 * 1024;
 
-fn default_resize(
+pub(crate) fn default_resize(
     image: DynamicImage,
     width: u32,
     height: u32,
