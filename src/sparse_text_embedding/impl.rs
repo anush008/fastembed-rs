@@ -57,21 +57,12 @@ impl SparseTextEmbedding {
 
         let model_info = SparseTextEmbedding::get_model_info(&model_name);
         let model_file_name = &model_info.model_file;
-        let model_file_reference =
-            model_repo
-                .get(model_file_name)
-                .map_err(|e| Error::ModelRetrieval {
-                    file: model_file_name.clone(),
-                    source: Box::new(e),
-                })?;
+        let model_file_reference = model_repo.file(model_file_name)?;
 
         // Download additional files if needed (e.g., model.onnx.data for large models)
         let mut additional_files: HashMap<&str, PathBuf> = HashMap::new();
         for file in &model_info.additional_files {
-            let reference = model_repo.get(file).map_err(|e| Error::ModelRetrieval {
-                file: file.clone(),
-                source: Box::new(e),
-            })?;
+            let reference = model_repo.file(file)?;
             additional_files.insert(file, reference);
         }
         let read = |file: &str| -> Result<Option<Vec<u8>>> {

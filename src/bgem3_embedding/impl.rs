@@ -49,20 +49,11 @@ impl Bgem3Embedding {
 
         let model_info = Bgem3Embedding::get_model_info(&model_name);
         let model_file_name = &model_info.model_file;
-        let model_file_reference =
-            model_repo
-                .get(model_file_name)
-                .map_err(|e| Error::ModelRetrieval {
-                    file: model_file_name.clone(),
-                    source: Box::new(e),
-                })?;
+        let model_file_reference = model_repo.file(model_file_name)?;
 
         // Download additional files if needed
         for file in &model_info.additional_files {
-            model_repo.get(file).map_err(|e| Error::ModelRetrieval {
-                file: file.clone(),
-                source: Box::new(e),
-            })?;
+            model_repo.file(file)?;
         }
 
         let mut session_builder = init_session_builder(

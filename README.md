@@ -779,8 +779,8 @@ use fastembed::{Error, TextEmbedding, TextInitOptions, EmbeddingModel};
 
 match TextEmbedding::try_new(TextInitOptions::new(EmbeddingModel::AllMiniLML6V2)) {
     Ok(model) => { /* ... */ }
-    Err(Error::ModelRetrieval { file, source }) => {
-        eprintln!("could not fetch {file}: {source}");
+    Err(Error::ModelRetrieval { repo, file, source, .. }) => {
+        eprintln!("could not fetch {file} from {repo}: {source}");
     }
     /*
     ...
