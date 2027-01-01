@@ -296,7 +296,8 @@ impl Bm25 {
             .find_iter(&text)
             .map(|word| word.as_str())
             .filter(|word| word.chars().count() <= self.token_max_length)
-            .filter(|word| !self.stopwords.contains(*word));
+            .filter(|word| !self.stopwords.contains(*word))
+            .filter(|word| !is_connector_punctuation(word));
         for word in words {
             let token = match &self.stemmer {
                 Some(stemmer) => stemmer.stem(word),
@@ -316,6 +317,19 @@ impl Bm25 {
         }
         (counts, total)
     }
+}
+
+/// A word that is one connector punctuation mark, such as `_`: the pattern takes it for a word,
+/// and the Python model drops it as punctuation.
+fn is_connector_punctuation(word: &str) -> bool {
+    let mut chars = word.chars();
+    matches!(
+        (chars.next(), chars.next()),
+        (
+            Some('_' | '‿' | '⁀' | '⁔' | '︳' | '︴' | '﹍' | '﹎' | '﹏' | '＿'),
+            None
+        )
+    )
 }
 
 /// A sparse vector from `(id, value)` pairs in order. A repeated id keeps its first place and
@@ -401,6 +415,13 @@ mod tests {
         let query = &bm25.query_embed(["a b a"])[0];
         assert_eq!(query.indices, [token_id("a"), token_id("b")]);
         assert_eq!(query.values, [1.0, 1.0]);
+    }
+
+    #[test]
+    fn a_lone_underscore_is_punctuation() {
+        let bm25 = Bm25::new(Bm25Options::default()).unwrap();
+        assert_eq!(bm25.embed(["foo _ bar ＿"]), bm25.embed(["foo bar"]));
+        assert_eq!(bm25.embed(["foo_bar __"])[0].indices.len(), 2);
     }
 
     #[test]
