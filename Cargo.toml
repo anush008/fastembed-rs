@@ -35,7 +35,10 @@ thiserror = "2"
 hf-hub = { version = "0.5.0", default-features = false, optional = true }
 # Only to tell a failed request that is worth retrying. hf-hub returns its errors.
 ureq = { version = "3", default-features = false, optional = true }
-image = { version = "0.25.10", optional = true }
+# The default formats without "avif", which only encodes and builds an AV1 encoder.
+image = { version = "0.25.10", optional = true, default-features = false, features = [
+    "rayon", "bmp", "dds", "exr", "ff", "gif", "hdr", "ico", "jpeg", "png", "pnm", "qoi", "tga", "tiff", "webp",
+] }
 # The ONNX Runtime stack, behind the `onnx` feature (on by default).
 ndarray = { version = "0.17.2", default-features = false, optional = true }
 ort = { version = "=2.0.0-rc.15", default-features = false, optional = true, features = [
