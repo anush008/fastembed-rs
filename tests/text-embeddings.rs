@@ -810,6 +810,18 @@ fn test_output_dim_matches_python_counterparts() {
                 [0.024176, -0.017404, 0.025719, 0.051391, 0.006918, 0.034425],
             ],
         ),
+        (
+            EmbeddingModel::GTEMultilingualBase,
+            128,
+            [
+                [
+                    -0.170577, 0.055031, -0.065785, 0.084393, 0.046649, -0.113119,
+                ],
+                [
+                    -0.133059, 0.036832, 0.002528, 0.073073, -0.082740, -0.028285,
+                ],
+            ],
+        ),
     ];
     for (model_name, dim, expected) in cases {
         let model = TextEmbedding::try_new(
