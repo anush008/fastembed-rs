@@ -425,6 +425,24 @@ let model = Arc::clone(&model);
 let embeddings = tokio::task::spawn_blocking(move || model.embed(texts, None)).await??;
 ```
 
+### OpenAI-compatible server
+
+[examples/openai-server](examples/openai-server) serves a model at `/v1/embeddings` in the format of OpenAI's embeddings API, so OpenAI clients and tools that take a base URL can get vectors from it. It takes a model name from this crate or a Hugging Face Hub id, and an address:
+
+```bash
+cd examples/openai-server
+cargo run --release -- BGESmallENV15 127.0.0.1:8080
+```
+
+```python
+from openai import OpenAI
+
+client = OpenAI(base_url="http://127.0.0.1:8080/v1", api_key="unused")
+vectors = client.embeddings.create(model="bge-small", input=["hello world"])
+```
+
+The server embeds text, not token ids. LangChain's `OpenAIEmbeddings` sends token ids unless you pass `check_embedding_ctx_length=False`.
+
 ### Any Sentence Transformers Model on the Hub
 
 `TextEmbedding::from_hf` loads a model that the lists above don't have, from its repo on the Hugging Face Hub, as long as the repo has an ONNX export at `onnx/model.onnx` or `model.onnx`. It takes the pooling, max length and prompts from the repo's sentence-transformers config, so `query_embed` adds the query prompt that the model expects:

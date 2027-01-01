@@ -1,5 +1,5 @@
 ## Build
-/target
+target
 
 ## Rust
 Cargo.lock
