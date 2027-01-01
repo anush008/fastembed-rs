@@ -9,6 +9,8 @@ pub enum RerankerModel {
     BGERerankerBase,
     /// rozgo/bge-reranker-v2-m3
     BGERerankerV2M3,
+    /// BAAI/bge-reranker-v2-m3 with int8 weights, from onnx-community/bge-reranker-v2-m3-ONNX
+    BGERerankerV2M3Q,
     /// jinaai/jina-reranker-v1-turbo-en
     JINARerankerV1TurboEn,
     /// jinaai/jina-reranker-v2-base-multilingual
@@ -42,6 +44,15 @@ pub fn reranker_model_list() -> Vec<RerankerModelInfo> {
             model_code: String::from("rozgo/bge-reranker-v2-m3"),
             model_file: String::from("model.onnx"),
             additional_files: vec![String::from("model.onnx.data")],
+        },
+        RerankerModelInfo {
+            model: RerankerModel::BGERerankerV2M3Q,
+            description: String::from(
+                "Multilingual reranker model with int8 weights, a quarter of the size",
+            ),
+            model_code: String::from("onnx-community/bge-reranker-v2-m3-ONNX"),
+            model_file: String::from("onnx/model_int8.onnx"),
+            additional_files: vec![],
         },
         RerankerModelInfo {
             model: RerankerModel::JINARerankerV1TurboEn,
@@ -122,6 +133,7 @@ pub(crate) fn all_variants() -> Vec<RerankerModel> {
         match m {
             RerankerModel::BGERerankerBase => (),
             RerankerModel::BGERerankerV2M3 => (),
+            RerankerModel::BGERerankerV2M3Q => (),
             RerankerModel::JINARerankerV1TurboEn => (),
             RerankerModel::JINARerankerV2BaseMultilingual => (),
             RerankerModel::MsMarcoMiniLML6V2 => (),
@@ -132,6 +144,7 @@ pub(crate) fn all_variants() -> Vec<RerankerModel> {
     vec![
         RerankerModel::BGERerankerBase,
         RerankerModel::BGERerankerV2M3,
+        RerankerModel::BGERerankerV2M3Q,
         RerankerModel::JINARerankerV1TurboEn,
         RerankerModel::JINARerankerV2BaseMultilingual,
         RerankerModel::MsMarcoMiniLML6V2,
