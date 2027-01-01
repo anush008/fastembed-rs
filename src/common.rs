@@ -717,24 +717,33 @@ pub(crate) fn onnx_model_file(
 
 #[cfg(all(feature = "hf-hub", feature = "onnx"))]
 pub(crate) fn colocate(model: PathBuf, files: &[PathBuf]) -> Result<PathBuf> {
+    static COPIES: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
     let real_dir = |path: &std::path::Path| -> Result<PathBuf> {
         let real = std::fs::canonicalize(path).map_err(|e| read_error(path, e))?;
         Ok(real.parent().unwrap_or(&real).to_path_buf())
     };
+    // External data is named like `model.onnx_data`, or has no extension at all.
+    let is_data = |file: &&PathBuf| {
+        let name = file.file_name().unwrap_or_default().to_string_lossy();
+        name.contains(".onnx") || !name.contains('.')
+    };
     let dir = model.parent().unwrap_or(std::path::Path::new(""));
+    let data: Vec<&PathBuf> = files
+        .iter()
+        .filter(|file| file.parent() == Some(dir))
+        .filter(is_data)
+        .collect();
     let model_dir = real_dir(&model)?;
-    let mut beside = vec![];
-    for file in files.iter().filter(|file| file.parent() == Some(dir)) {
-        if real_dir(file)? != model_dir {
-            beside.push(file);
-        }
+    let mut apart = false;
+    for file in &data {
+        apart |= real_dir(file)? != model_dir;
     }
-    if beside.is_empty() {
+    if !apart {
         return Ok(model);
     }
     let linked = dir.join(".fastembed-onnx");
     std::fs::create_dir_all(&linked)?;
-    for file in std::iter::once(&model).chain(beside) {
+    for file in std::iter::once(&model).chain(data) {
         let Some(name) = file.file_name() else {
             continue;
         };
@@ -745,8 +754,9 @@ pub(crate) fn colocate(model: PathBuf, files: &[PathBuf]) -> Result<PathBuf> {
         let real = std::fs::canonicalize(file).map_err(|e| read_error(file, e))?;
         if std::fs::hard_link(&real, &target).is_err() && !target.exists() {
             // Another file system, where a link can't go.
+            let copy = COPIES.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
             let partial = linked.join(format!(
-                ".{}.{}",
+                ".{}.{}.{copy}",
                 name.to_string_lossy(),
                 std::process::id()
             ));
@@ -1699,16 +1709,25 @@ pub(crate) mod tests {
             snapshot.join("model.onnx_data"),
         );
 
-        let linked = colocate(model.clone(), std::slice::from_ref(&data)).unwrap();
+        // Data in the model's own shard is linked too, and a config file beside it is not.
+        std::fs::write(blobs.join("aa/constant"), b"constant").unwrap();
+        symlink(blobs.join("aa/constant"), snapshot.join("Constant_7")).unwrap();
+        std::fs::write(blobs.join("bb/config"), b"{}").unwrap();
+        symlink(blobs.join("bb/config"), snapshot.join("config.json")).unwrap();
+        let config = snapshot.join("config.json");
+        let files = [data.clone(), snapshot.join("Constant_7"), config.clone()];
+
+        let linked = colocate(model.clone(), &files).unwrap();
         assert_eq!(linked, snapshot.join(".fastembed-onnx/model.onnx"));
-        let beside = linked.with_file_name("model.onnx_data");
         assert_eq!(std::fs::read(&linked).unwrap(), b"graph");
-        assert_eq!(std::fs::read(&beside).unwrap(), b"weights");
+        let beside = |name| std::fs::read(linked.with_file_name(name)).unwrap();
+        assert_eq!(beside("model.onnx_data"), b"weights");
+        assert_eq!(beside("Constant_7"), b"constant");
+        assert!(!linked.with_file_name("config.json").exists());
         // A second load finds the links in place.
-        assert_eq!(
-            colocate(model.clone(), std::slice::from_ref(&data)).unwrap(),
-            linked
-        );
+        assert_eq!(colocate(model.clone(), &files).unwrap(), linked);
+        // A config file apart from the model changes nothing.
+        assert_eq!(colocate(model.clone(), &[config]).unwrap(), model);
 
         // Files whose real paths share a directory load as they are.
         std::fs::remove_file(&data).unwrap();
