@@ -105,6 +105,149 @@ impl TextEmbedding {
         Ok(model)
     }
 
+    /// Downloads a sentence-transformers model from the Hugging Face Hub, if it is not in the
+    /// cache, and loads it: `onnx/model.onnx` or `model.onnx` with its external data, the
+    /// tokenizer, the pooling of `1_Pooling/config.json`, the `max_seq_length` of
+    /// `sentence_bert_config.json` and the query and document prompts of
+    /// `config_sentence_transformers.json`, which [`Self::query_embed`] and
+    /// [`Self::passage_embed`] add. Vectors are L2-normalized.
+    ///
+    /// Use it for a model that [`EmbeddingModel`] doesn't list. The cache is the one of
+    /// [`TextInitOptions`]. For a repo without `1_Pooling/config.json`, pass the pooling of the
+    /// model card to [`Self::from_hf_with_pooling`].
+    #[cfg(feature = "hf-hub")]
+    pub fn from_hf(repo_id: &str, options: InitOptionsUserDefined) -> Result<Self> {
+        Self::load_from_hf(repo_id, None, options)
+    }
+
+    /// [`Self::from_hf`] with the pooling given, in place of the repo's `1_Pooling/config.json`.
+    #[cfg(feature = "hf-hub")]
+    pub fn from_hf_with_pooling(
+        repo_id: &str,
+        pooling: Pooling,
+        options: InitOptionsUserDefined,
+    ) -> Result<Self> {
+        Self::load_from_hf(repo_id, Some(pooling), options)
+    }
+
+    #[cfg(feature = "hf-hub")]
+    fn load_from_hf(
+        repo_id: &str,
+        pooling: Option<Pooling>,
+        options: InitOptionsUserDefined,
+    ) -> Result<Self> {
+        let repo = crate::common::pull_from_hf(
+            repo_id.to_string(),
+            PathBuf::from(crate::common::get_cache_dir()),
+            true,
+        )?;
+        let tokenizer_path = repo.file("tokenizer.json")?;
+        let optional = |file: &str| -> Result<Option<PathBuf>> {
+            repo.get_optional(file, &tokenizer_path)
+                .map_err(|e| Error::ModelRetrieval {
+                    repo: repo_id.to_string(),
+                    file: file.to_string(),
+                    source: Box::new(e),
+                })
+        };
+        let json = |file: &str| -> Result<Option<serde_json::Value>> {
+            let Some(path) = optional(file)? else {
+                return Ok(None);
+            };
+            let bytes = std::fs::read(&path).map_err(|e| crate::common::read_error(&path, e))?;
+            serde_json::from_slice(&bytes)
+                .map(Some)
+                .map_err(|e| Error::Other(format!("{file} of {repo_id}: {e}")))
+        };
+
+        let mut model_file = None;
+        for file in ["onnx/model.onnx", "model.onnx"] {
+            if let Some(path) = optional(file)? {
+                model_file = Some((file, path));
+                break;
+            }
+        }
+        let (model_name, model_path) = model_file.ok_or_else(|| {
+            Error::InvalidArgument(format!(
+                "{repo_id} has no onnx/model.onnx or model.onnx. Export it to ONNX and load it \
+                with try_new_from_user_defined"
+            ))
+        })?;
+        let mut data = Vec::new();
+        for suffix in ["_data", ".data"] {
+            data.extend(optional(&format!("{model_name}{suffix}"))?);
+        }
+        let model_path = crate::common::colocate(model_path, &data)?;
+
+        let (mut session_builder, max_length, sessions) = options.into_session_builder()?;
+        let session = SessionPool::build(sessions, || {
+            Ok(session_builder.commit_from_file(&model_path)?)
+        })?;
+        let outputs: Vec<String> = session
+            .get()
+            .outputs()
+            .iter()
+            .map(|output| output.name().to_string())
+            .collect();
+
+        let modules = json("modules.json")?;
+        let has_module = |kind: &str| {
+            modules
+                .as_ref()
+                .and_then(|m| m.as_array())
+                .is_some_and(|modules| {
+                    modules
+                        .iter()
+                        .any(|m| m["type"].as_str().is_some_and(|t| t.ends_with(kind)))
+                })
+        };
+        // An export with the whole sentence-transformers pipeline outputs the pooled vector.
+        let pooled = outputs.iter().any(|name| name == "sentence_embedding");
+        let (pooling, output_key) = if pooled {
+            (None, Some(OutputKey::ByName("sentence_embedding")))
+        } else {
+            if has_module(".Dense") {
+                return Err(Error::InvalidArgument(format!(
+                    "{repo_id} applies a Dense layer after pooling, and its ONNX model has no \
+                    sentence_embedding output that includes it"
+                )));
+            }
+            let pooling = match pooling {
+                Some(pooling) => pooling,
+                None => json("1_Pooling/config.json")?
+                    .as_ref()
+                    .and_then(pooling_of_config)
+                    .ok_or_else(|| {
+                        Error::InvalidArgument(format!(
+                            "{repo_id} has no 1_Pooling/config.json with CLS, mean or last-token \
+                            pooling. Pass the pooling of its model card to from_hf_with_pooling"
+                        ))
+                    })?,
+            };
+            (Some(pooling), None)
+        };
+
+        let max_seq_length = json("sentence_bert_config.json")?
+            .and_then(|config| config["max_seq_length"].as_u64())
+            .map_or(max_length, |length| max_length.min(length as usize));
+        let prompts = json("config_sentence_transformers.json")?
+            .map(|config| config["prompts"].clone())
+            .unwrap_or_default();
+        let prompt = |names: &[&str]| {
+            names
+                .iter()
+                .find_map(|name| prompts[*name].as_str())
+                .filter(|prompt| !prompt.is_empty())
+                .map(String::from)
+        };
+
+        let tokenizer = load_tokenizer_hf_hub(repo, max_seq_length)?;
+        let mut model = Self::new(tokenizer, session, pooling, output_key);
+        model.query_prompt = prompt(&["query"]);
+        model.passage_prompt = prompt(&["document", "passage", "corpus"]);
+        Ok(model)
+    }
+
     /// Create a TextEmbedding instance from model files provided by the user.
     ///
     /// This can be used for 'bring your own' embedding models
@@ -675,9 +818,54 @@ fn matryoshka(model: &EmbeddingModel) -> Option<output::Matryoshka> {
     }
 }
 
+/// The pooling that a sentence-transformers `1_Pooling/config.json` turns on.
+#[cfg(feature = "hf-hub")]
+fn pooling_of_config(config: &serde_json::Value) -> Option<Pooling> {
+    let on = |key: &str| config[key].as_bool() == Some(true);
+    match (
+        on("pooling_mode_cls_token"),
+        on("pooling_mode_mean_tokens"),
+        on("pooling_mode_lasttoken"),
+    ) {
+        (true, false, false) => Some(Pooling::Cls),
+        (false, true, false) => Some(Pooling::Mean),
+        (false, false, true) => Some(Pooling::LastToken),
+        _ => None,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(feature = "hf-hub")]
+    #[test]
+    fn the_pooling_of_a_sentence_transformers_config_is_the_one_mode_it_turns_on() {
+        let config = |cls: bool, mean: bool, last: bool| {
+            serde_json::json!({
+                "word_embedding_dimension": 384,
+                "pooling_mode_cls_token": cls,
+                "pooling_mode_mean_tokens": mean,
+                "pooling_mode_max_tokens": false,
+                "pooling_mode_lasttoken": last,
+            })
+        };
+        assert_eq!(
+            pooling_of_config(&config(true, false, false)),
+            Some(Pooling::Cls)
+        );
+        assert_eq!(
+            pooling_of_config(&config(false, true, false)),
+            Some(Pooling::Mean)
+        );
+        assert_eq!(
+            pooling_of_config(&config(false, false, true)),
+            Some(Pooling::LastToken)
+        );
+        // Max pooling, or two modes at once, is not one fastembed runs.
+        assert_eq!(pooling_of_config(&config(false, false, false)), None);
+        assert_eq!(pooling_of_config(&config(true, true, false)), None);
+    }
 
     #[test]
     fn quantized_variants_have_explicit_pooling() {

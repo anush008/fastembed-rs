@@ -425,6 +425,19 @@ let model = Arc::clone(&model);
 let embeddings = tokio::task::spawn_blocking(move || model.embed(texts, None)).await??;
 ```
 
+### Any Sentence Transformers Model on the Hub
+
+`TextEmbedding::from_hf` loads a model that the lists above don't have, from its repo on the Hugging Face Hub, as long as the repo has an ONNX export at `onnx/model.onnx` or `model.onnx`. It takes the pooling, max length and prompts from the repo's sentence-transformers config, so `query_embed` adds the query prompt that the model expects:
+
+```rust
+use fastembed::TextEmbedding;
+
+let model = TextEmbedding::from_hf("Snowflake/snowflake-arctic-embed-xs", Default::default())?;
+let query = model.query_embed(["what is a vector database?"], None)?;
+```
+
+For a repo without `1_Pooling/config.json`, pass the pooling from the model card to `TextEmbedding::from_hf_with_pooling`. A model that runs a Dense layer after pooling loads only when its ONNX export includes it.
+
 ### Locally Available Models
 
 To run a model that is not in the lists above, such as your own fine-tune, export it to ONNX (for example with `optimum-cli export onnx --model <repo> <dir>`) and load it with `try_new_from_user_defined`. `TokenizerFiles::from_dir` reads the tokenizer files from that directory:

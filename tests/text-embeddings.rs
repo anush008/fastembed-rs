@@ -288,6 +288,41 @@ fn test_sparse_embeddings() {
         });
 }
 
+/// A repo loaded by id gets the pooling and query prompt of its sentence-transformers config,
+/// the same as the listed model of that repo.
+#[test]
+fn a_model_loaded_by_its_hub_id_embeds_as_the_listed_model() {
+    let listed = TextEmbedding::try_new(
+        TextInitOptions::new(EmbeddingModel::SnowflakeArcticEmbedXS)
+            .with_environment(environment()),
+    )
+    .unwrap();
+    let by_id = TextEmbedding::from_hf(
+        "snowflake/snowflake-arctic-embed-xs",
+        InitOptionsUserDefined::new().with_environment(environment()),
+    )
+    .unwrap();
+    let texts = [
+        "what is a vector database?",
+        "Vectors are stored in an index.",
+    ];
+    for (a, b) in [
+        (
+            listed.embed(texts, None).unwrap(),
+            by_id.embed(texts, None).unwrap(),
+        ),
+        (
+            listed.query_embed(texts, None).unwrap(),
+            by_id.query_embed(texts, None).unwrap(),
+        ),
+    ] {
+        for (a, b) in a.iter().zip(&b) {
+            let cosine: f32 = a.iter().zip(b).map(|(x, y)| x * y).sum();
+            assert!(cosine > 0.9999, "cosine {cosine}");
+        }
+    }
+}
+
 #[test]
 fn test_user_defined_embedding_model() {
     // Constitute the model in order to ensure it's downloaded and cached
