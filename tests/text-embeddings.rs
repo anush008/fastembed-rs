@@ -849,7 +849,9 @@ fn jina_embeddings_v3_tasks_match_python() {
     )
     .unwrap();
     let texts = ["How is the weather today?", "Wie ist das Wetter heute?"];
-    let check = |embeddings: Vec<Embedding>, expected: &[[f32; 4]]| {
+    let check = |embeddings: Vec<Embedding>, dim: usize, expected: &[[f32; 4]]| {
+        assert_eq!(embeddings.len(), texts.len());
+        assert!(embeddings.iter().all(|embedding| embedding.len() == dim));
         for (embedding, expected) in embeddings.iter().zip(expected) {
             for (actual, expected) in embedding.iter().zip(expected) {
                 assert!((actual - expected).abs() < 1e-4, "{actual} != {expected}");
@@ -862,10 +864,11 @@ fn jina_embeddings_v3_tasks_match_python() {
         [-0.059001, -0.025972, 0.072014, -0.023796],
         [-0.083487, 0.022155, 0.065466, -0.032617],
     ];
-    check(model.embed(texts, None).unwrap(), &passage);
-    check(model.passage_embed(texts, None).unwrap(), &passage);
+    check(model.embed(texts, None).unwrap(), 1024, &passage);
+    check(model.passage_embed(texts, None).unwrap(), 1024, &passage);
     check(
         model.query_embed(texts, None).unwrap(),
+        1024,
         &[
             [-0.027317, 0.006099, -0.003779, 0.001976],
             [-0.027077, 0.051056, 0.007531, -0.004978],
@@ -875,13 +878,14 @@ fn jina_embeddings_v3_tasks_match_python() {
     let model = model.with_task("text-matching").unwrap();
     check(
         model.embed(texts, None).unwrap(),
+        1024,
         &[
             [0.000729, -0.063374, -0.005191, -0.034119],
             [-0.006409, -0.035817, -0.002424, -0.034937],
         ],
     );
     // The retrieval tasks stay with their methods.
-    check(model.passage_embed(texts, None).unwrap(), &passage);
+    check(model.passage_embed(texts, None).unwrap(), 1024, &passage);
 
     let short = model
         .with_task("retrieval.passage")
@@ -889,6 +893,9 @@ fn jina_embeddings_v3_tasks_match_python() {
         .with_output_dim(64)
         .unwrap();
     let embeddings = short.embed(texts, None).unwrap();
-    assert_eq!(embeddings[0].len(), 64);
-    check(embeddings, &[[-0.142706, -0.062818, 0.174179, -0.057556]]);
+    check(
+        embeddings,
+        64,
+        &[[-0.142706, -0.062818, 0.174179, -0.057556]],
+    );
 }
