@@ -482,7 +482,7 @@ curl http://127.0.0.1:8080/v1/rerank -H "content-type: application/json" \
   -d '{"query": "what is a panda?", "documents": ["hi", "The giant panda is a bear."], "top_n": 1}'
 ```
 
-The server embeds text, not token ids, and refuses a text longer than the model's `max_length` instead of truncating it. Rerank scores each query and document pair up to the reranker's `max_length` (512 tokens by default) and ignores the rest. LangChain's `OpenAIEmbeddings` sends token ids unless you pass `check_embedding_ctx_length=False`.
+The server embeds text, not token ids, and refuses a text longer than the model's `max_length` instead of truncating it. Rerank scores each query and document pair up to the reranker's `max_length` (512 tokens by default) and ignores the rest. Past 64 requests in flight, it answers with a 503, and it drops a request whose body takes more than 10 seconds to arrive. LangChain's `OpenAIEmbeddings` sends token ids unless you pass `check_embedding_ctx_length=False`.
 
 ### Any Sentence Transformers Model on the Hub
 
@@ -509,6 +509,15 @@ let model = TextEmbedding::from_hf(
 ```
 
 A model that runs a Dense layer after pooling loads only when its ONNX export includes it.
+
+`TextRerank::from_hf` does the same for a cross-encoder, and also takes an `HfModel`:
+
+```rust
+use fastembed::TextRerank;
+
+let model = TextRerank::from_hf("cross-encoder/ms-marco-MiniLM-L6-v2", Default::default())?;
+let results = model.rerank("what is panda?", ["panda is an animal", "i dont know"], true, None)?;
+```
 
 ### Locally Available Models
 

@@ -2,8 +2,8 @@
 use crate::common::load_tokenizer_hf_hub;
 use crate::{
     common::{
-        check_pair_truncation, encode_unpadded, init_session_builder, load_tokenizer,
-        run_length_sorted, Error, Result, SessionPool,
+        check_pair_truncation, encode_unpadded, load_tokenizer, run_length_sorted, Error, Result,
+        SessionPool,
     },
     models::reranking::reranker_model_list,
     similarity::by_score_descending,
@@ -72,7 +72,7 @@ impl TextRerank {
             &model_info.additional_files,
         )?;
 
-        let mut session_builder = init_session_builder(
+        let mut session_builder = crate::common::init_session_builder(
             environment,
             execution_providers,
             intra_threads,
@@ -89,6 +89,45 @@ impl TextRerank {
         Ok(Self::new(tokenizer, session))
     }
 
+    /// Downloads a cross-encoder from the Hugging Face Hub, if it is not in the cache, and
+    /// loads it: `onnx/model.onnx` or `model.onnx` with its external data, and the tokenizer.
+    /// [`Self::rerank`] returns the model's logits, like the listed rerankers.
+    ///
+    /// Use it for a reranker that [`RerankerModel`] doesn't list. The cache is the one of
+    /// [`RerankInitOptions`]. Pass an [`HfModel`](crate::HfModel) to pin a commit.
+    #[cfg(feature = "hf-hub")]
+    pub fn from_hf(
+        model: impl Into<crate::HfModel>,
+        options: RerankInitOptionsUserDefined,
+    ) -> Result<Self> {
+        let crate::HfModel {
+            repo_id,
+            revision,
+            pooling,
+        } = model.into();
+        if pooling.is_some() {
+            return Err(Error::InvalidArgument(
+                "a reranker has no pooling: leave it out of the HfModel".into(),
+            ));
+        }
+        let repo = crate::common::pull_from_hf_revision(
+            repo_id,
+            revision,
+            std::path::PathBuf::from(crate::common::get_cache_dir()),
+            true,
+        )?;
+        let tokenizer_path = repo.file("tokenizer.json")?;
+        let model_path = crate::common::hf_onnx_model(&repo, &tokenizer_path)?;
+
+        let (mut session_builder, max_length, sessions) = options.into_session_builder()?;
+        let session = SessionPool::build(sessions, || {
+            Ok(session_builder.commit_from_file(&model_path)?)
+        })?;
+        let tokenizer = load_tokenizer_hf_hub(repo, max_length)?;
+        check_pair_truncation(&tokenizer)?;
+        Ok(Self::new(tokenizer, session))
+    }
+
     /// Create a TextRerank instance from model files provided by the user.
     ///
     /// This can be used for 'bring your own' reranking models
@@ -96,39 +135,7 @@ impl TextRerank {
         model: UserDefinedRerankingModel,
         options: RerankInitOptionsUserDefined,
     ) -> Result<Self> {
-        let RerankInitOptionsUserDefined {
-            environment,
-            execution_providers,
-            max_length,
-            intra_threads,
-            disable_cpu_fallback,
-            dimension_overrides,
-            session_config,
-            auto_device,
-            sessions,
-        } = options;
-
-        let mut session_builder = init_session_builder(
-            environment,
-            execution_providers,
-            intra_threads,
-            session_config,
-            auto_device,
-            sessions,
-        )?;
-        let builder_error = |err: ort::Error<ort::session::builder::SessionBuilder>| {
-            Error::OrtBuilder(err.to_string())
-        };
-        if disable_cpu_fallback {
-            session_builder = session_builder
-                .with_disable_cpu_fallback()
-                .map_err(builder_error)?;
-        }
-        for (name, size) in dimension_overrides {
-            session_builder = session_builder
-                .with_dimension_override(name, size)
-                .map_err(builder_error)?;
-        }
+        let (mut session_builder, max_length, sessions) = options.into_session_builder()?;
         let session = SessionPool::build(sessions, || {
             Ok(match &model.onnx_source {
                 OnnxSource::Memory(bytes) => session_builder.commit_from_memory(bytes)?,
