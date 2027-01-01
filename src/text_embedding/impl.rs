@@ -292,6 +292,8 @@ impl TextEmbedding {
             EmbeddingModel::JinaEmbeddingsV3 => Some(Pooling::Mean),
             EmbeddingModel::Qwen3Embedding06B => Some(Pooling::LastToken),
             EmbeddingModel::Qwen3Embedding06BQ => Some(Pooling::LastToken),
+            EmbeddingModel::PaprEmbedCode06B => Some(Pooling::LastToken),
+            EmbeddingModel::PaprEmbedCode06BQ => Some(Pooling::LastToken),
             EmbeddingModel::GTEBase => Some(Pooling::Mean),
             EmbeddingModel::GTELarge => Some(Pooling::Mean),
             EmbeddingModel::PolarisEmbedBaseENV1 => Some(Pooling::Cls),
@@ -383,6 +385,8 @@ impl TextEmbedding {
             | EmbeddingModel::JinaEmbeddingsV3
             | EmbeddingModel::Qwen3Embedding06B
             | EmbeddingModel::Qwen3Embedding06BQ
+            | EmbeddingModel::PaprEmbedCode06B
+            | EmbeddingModel::PaprEmbedCode06BQ
             | EmbeddingModel::GTEBase
             | EmbeddingModel::GTELarge
             | EmbeddingModel::PolarisEmbedBaseENV1
@@ -701,16 +705,24 @@ mod tests {
 
     #[cfg(feature = "hf-hub")]
     #[test]
-    fn qwen3_embeds_queries_with_its_instruction_and_shortens_to_32() {
+    fn qwen3_models_embed_queries_with_an_instruction() {
         for model in [
             EmbeddingModel::Qwen3Embedding06B,
             EmbeddingModel::Qwen3Embedding06BQ,
+            EmbeddingModel::PaprEmbedCode06B,
+            EmbeddingModel::PaprEmbedCode06BQ,
         ] {
             let info = TextEmbedding::get_model_info(&model).unwrap();
             assert!(info.query_prompt.as_deref().is_some_and(|prompt| prompt
                 .starts_with("Instruct: ")
                 && prompt.ends_with("\nQuery:")));
-            assert_eq!(matryoshka(&model).map(|m| m.min_dim), Some(32));
+            // The code model card doesn't say that its vectors can be shortened.
+            let min_dim = matches!(
+                model,
+                EmbeddingModel::Qwen3Embedding06B | EmbeddingModel::Qwen3Embedding06BQ
+            )
+            .then_some(32);
+            assert_eq!(matryoshka(&model).map(|m| m.min_dim), min_dim);
             assert_eq!(
                 TextEmbedding::get_default_pooling_method(&model),
                 Some(Pooling::LastToken)

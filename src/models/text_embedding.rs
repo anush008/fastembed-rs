@@ -6,6 +6,8 @@ const BGE_QUERY: &str = "Represent this sentence for searching relevant passages
 /// The web search instruction of the Qwen3-Embedding model card.
 const QWEN3_QUERY: &str =
     "Instruct: Given a web search query, retrieve relevant passages that answer the query\nQuery:";
+/// The repository code search instruction of the papr-embed-code model card.
+const PAPR_CODE_QUERY: &str = "Instruct: Given a code search query about a repository, retrieve the source code file that must be read or edited\nQuery:";
 const BGE_ZH_QUERY: &str = "为这个句子生成表示以用于检索相关文章：";
 
 /// Lazy static list of all available models.
@@ -106,6 +108,10 @@ pub enum EmbeddingModel {
     Qwen3Embedding06B,
     /// Qwen/Qwen3-Embedding-0.6B with int8 weights
     Qwen3Embedding06BQ,
+    /// papr-ai/papr-embed-code-1-0.6b
+    PaprEmbedCode06B,
+    /// papr-ai/papr-embed-code-1-0.6b with int8 weights
+    PaprEmbedCode06BQ,
     /// thenlper/gte-base
     GTEBase,
     /// thenlper/gte-large
@@ -633,6 +639,32 @@ pub fn models_list() -> Vec<ModelInfo<EmbeddingModel>> {
             passage_prompt: None,
         },
         ModelInfo {
+            model: EmbeddingModel::PaprEmbedCode06B,
+            dim: 1024,
+            description: String::from(
+                "Code search embeddings, Qwen3-Embedding-0.6B tuned on code retrieval, 8192 tokens",
+            ),
+            model_code: String::from("papr-ai/papr-embed-code-1-0.6b"),
+            model_file: String::from("onnx/model.onnx"),
+            additional_files: vec!["onnx/model.onnx_data".to_string()],
+            output_key: None,
+            query_prompt: Some(String::from(PAPR_CODE_QUERY)),
+            passage_prompt: None,
+        },
+        ModelInfo {
+            model: EmbeddingModel::PaprEmbedCode06BQ,
+            dim: 1024,
+            description: String::from(
+                "papr-embed-code-1-0.6b with int8 weights, half the size of the full model",
+            ),
+            model_code: String::from("papr-ai/papr-embed-code-1-0.6b"),
+            model_file: String::from("onnx/model_quantized.onnx"),
+            additional_files: Vec::new(),
+            output_key: None,
+            query_prompt: Some(String::from(PAPR_CODE_QUERY)),
+            passage_prompt: None,
+        },
+        ModelInfo {
             model: EmbeddingModel::GTEBase,
             dim: 768,
             description: String::from("General text embeddings base, English"),
@@ -932,6 +964,8 @@ pub(crate) fn all_variants() -> Vec<EmbeddingModel> {
             EmbeddingModel::JinaEmbeddingsV3 => (),
             EmbeddingModel::Qwen3Embedding06B => (),
             EmbeddingModel::Qwen3Embedding06BQ => (),
+            EmbeddingModel::PaprEmbedCode06B => (),
+            EmbeddingModel::PaprEmbedCode06BQ => (),
             EmbeddingModel::GTEBase => (),
             EmbeddingModel::GTELarge => (),
             EmbeddingModel::PolarisEmbedBaseENV1 => (),
@@ -995,6 +1029,8 @@ pub(crate) fn all_variants() -> Vec<EmbeddingModel> {
         EmbeddingModel::JinaEmbeddingsV3,
         EmbeddingModel::Qwen3Embedding06B,
         EmbeddingModel::Qwen3Embedding06BQ,
+        EmbeddingModel::PaprEmbedCode06B,
+        EmbeddingModel::PaprEmbedCode06BQ,
         EmbeddingModel::GTEBase,
         EmbeddingModel::GTELarge,
         EmbeddingModel::PolarisEmbedBaseENV1,
