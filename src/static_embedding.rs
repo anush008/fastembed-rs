@@ -1,5 +1,6 @@
 //! Static (Model2Vec) embeddings: the normalized sum of a vector per token, with no model to run.
 
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
 use safetensors::{Dtype, SafeTensors};
@@ -138,6 +139,8 @@ impl StaticInitOptions {
 /// ```
 pub struct StaticEmbedding {
     tokenizer: Tokenizer,
+    /// Tokenizes most English text several times faster than `tokenizer`, with the same ids.
+    wordpiece: Option<AsciiWordPiece>,
     /// `rows x dim`, row-major.
     embeddings: Vec<f32>,
     dim: usize,
@@ -296,6 +299,7 @@ impl StaticEmbedding {
             serde_json::from_slice(tokenizer).map_err(|e| invalid("tokenizer.json", &e))?;
         let tokenizer =
             tokenizers::from_bytes(tokenizer).map_err(|e| invalid("tokenizer.json", &e))?;
+        let wordpiece = AsciiWordPiece::new(&tokenizer_json, &tokenizer);
         let unk_id = match tokenizer_json.model.kind.as_deref() {
             Some("Unigram") => tokenizer_json.model.unk_id,
             _ => tokenizer_json
@@ -323,6 +327,7 @@ impl StaticEmbedding {
 
         Ok(Self {
             tokenizer,
+            wordpiece,
             embeddings,
             dim,
             weights,
@@ -341,20 +346,71 @@ impl StaticEmbedding {
     /// one, gets a vector of zeros.
     pub fn embed<S: AsRef<str>>(&self, texts: impl AsRef<[S]>) -> crate::Result<Vec<Embedding>> {
         let texts: Vec<&str> = texts.as_ref().iter().map(AsRef::as_ref).collect();
+        let bytes: usize = texts.iter().map(|text| text.len()).sum();
+        let threads = match bytes {
+            0..0x10000 => 1,
+            _ => std::thread::available_parallelism().map_or(1, |n| n.get().min(texts.len())),
+        };
+        if threads == 1 {
+            return self.embed_on_this_thread(&texts);
+        }
+        let chunk = texts.len().div_ceil(threads);
+        std::thread::scope(|scope| {
+            let handles: Vec<_> = texts
+                .chunks(chunk)
+                .map(|texts| scope.spawn(move || self.embed_on_this_thread(texts)))
+                .collect();
+            let mut embeddings = Vec::with_capacity(texts.len());
+            for handle in handles {
+                let chunk = handle
+                    .join()
+                    .unwrap_or_else(|panic| std::panic::resume_unwind(panic));
+                embeddings.extend(chunk?);
+            }
+            Ok(embeddings)
+        })
+    }
+
+    fn embed_on_this_thread(&self, texts: &[&str]) -> crate::Result<Vec<Embedding>> {
+        let mut embeddings = vec![Vec::new(); texts.len()];
+        let mut rest = Vec::new();
+        match self
+            .wordpiece
+            .as_ref()
+            .filter(|_| !self.sqrt_term_frequency)
+        {
+            Some(wordpiece) => {
+                let (mut text_bytes, mut ids) = (Vec::new(), Vec::new());
+                for (i, text) in texts.iter().enumerate() {
+                    if wordpiece.ids(text, &mut text_bytes, &mut ids) {
+                        embeddings[i] = self.pool(&ids);
+                    } else {
+                        rest.push(i);
+                    }
+                }
+            }
+            None => rest.extend(0..texts.len()),
+        }
+        if rest.is_empty() {
+            return Ok(embeddings);
+        }
+
         let mut options = EncodeOptions::default();
         options.add_special_tokens = self.sqrt_term_frequency;
         options.padding = Override::Off;
         let mut truncation = TruncationParams::default();
         truncation.max_length = MAX_LENGTH;
         options.truncation = Override::With(truncation);
-        let encodings =
-            self.tokenizer.encode(texts, &options).wait().map_err(|e| {
-                crate::Error::Tokenization(format!("Failed to encode the texts: {e}"))
-            })?;
-        Ok(encodings
-            .iter()
-            .map(|encoding| self.pool(encoding.ids()))
-            .collect())
+        let inputs: Vec<&str> = rest.iter().map(|&i| texts[i]).collect();
+        let encodings = self
+            .tokenizer
+            .encode(inputs, &options)
+            .wait()
+            .map_err(|e| crate::Error::Tokenization(format!("Failed to encode the texts: {e}")))?;
+        for (i, encoding) in rest.into_iter().zip(&encodings) {
+            embeddings[i] = self.pool(encoding.ids());
+        }
+        Ok(embeddings)
     }
 
     fn pool(&self, ids: &[u32]) -> Embedding {
@@ -410,6 +466,10 @@ impl crate::Embed for StaticEmbedding {
 #[derive(serde::Deserialize)]
 struct TokenizerJson {
     model: TokenizerModel,
+    normalizer: Option<serde_json::Value>,
+    pre_tokenizer: Option<serde_json::Value>,
+    #[serde(default)]
+    added_tokens: Vec<AddedToken>,
 }
 
 #[derive(serde::Deserialize)]
@@ -418,6 +478,168 @@ struct TokenizerModel {
     kind: Option<String>,
     unk_id: Option<u32>,
     unk_token: Option<String>,
+    continuing_subword_prefix: Option<String>,
+    max_input_chars_per_word: Option<usize>,
+}
+
+#[derive(serde::Deserialize)]
+struct AddedToken {
+    content: String,
+}
+
+/// The BERT normalizer, pre-tokenizer and WordPiece model for ASCII text, which is all that most
+/// English text needs of them. Text with other characters, or with an added token such as
+/// `[CLS]` written in it, is left to `tokenizers`.
+struct AsciiWordPiece {
+    /// Pieces that start a word, and the length of the longest.
+    starts: (HashMap<Box<str>, u32>, usize),
+    /// Pieces that continue a word, without their `##`, and the length of the longest.
+    continuations: (HashMap<Box<str>, u32>, usize),
+    unk: u32,
+    /// Longer words are unknown. `None` is no limit.
+    max_word_chars: Option<usize>,
+    lowercase: bool,
+    added: Vec<Vec<u8>>,
+}
+
+impl AsciiWordPiece {
+    fn new(json: &TokenizerJson, tokenizer: &Tokenizer) -> Option<Self> {
+        let normalizer = json.normalizer.as_ref()?;
+        let model = &json.model;
+        let bert = normalizer["type"] == "BertNormalizer"
+            && normalizer["clean_text"] == true
+            && json.pre_tokenizer.as_ref()?["type"] == "BertPreTokenizer"
+            && model.kind.as_deref() == Some("WordPiece")
+            && model.continuing_subword_prefix.as_deref() == Some("##")
+            && tokenizer.get_piece_normalizer().is_none();
+        if !bert {
+            return None;
+        }
+        let lowercase = normalizer["lowercase"].as_bool()?;
+        let (mut starts, mut continuations) = ((HashMap::new(), 0), (HashMap::new(), 0));
+        for (piece, id) in tokenizer.get_vocab(false) {
+            let (pieces, longest) = match piece.strip_prefix("##") {
+                Some(rest) => (&mut continuations, rest.len()),
+                None => (&mut starts, piece.len()),
+            };
+            pieces.1 = pieces.1.max(longest);
+            pieces.0.insert(piece[piece.len() - longest..].into(), id);
+        }
+        // `get_vocab` gives one piece per id, so pieces that share an id would be missed.
+        if starts.0.len() + continuations.0.len() != tokenizer.get_vocab_size(false) {
+            return None;
+        }
+        let unk = *starts.0.get(model.unk_token.as_deref()?)?;
+        let added: Vec<Vec<u8>> = json
+            .added_tokens
+            .iter()
+            .map(|token| token.content.clone().into_bytes())
+            .filter(|token| !token.is_empty())
+            .collect();
+        // Text cleaning could turn the text around such a token into it, and normalizing could
+        // turn a non-ASCII token into ASCII, such as `café` into `cafe`.
+        if added
+            .iter()
+            .flatten()
+            .any(|&byte| !byte.is_ascii() || byte.is_ascii_whitespace() || byte.is_ascii_control())
+        {
+            return None;
+        }
+        Some(Self {
+            starts,
+            continuations,
+            unk,
+            max_word_chars: model.max_input_chars_per_word,
+            lowercase,
+            added,
+        })
+    }
+
+    /// Whether `text` may hold an added token, in any case.
+    fn has_added_token(&self, text: &[u8]) -> bool {
+        self.added.iter().any(|token| {
+            let first = token[0];
+            (text.contains(&first.to_ascii_lowercase())
+                || text.contains(&first.to_ascii_uppercase()))
+                && text
+                    .windows(token.len())
+                    .any(|window| window.eq_ignore_ascii_case(token))
+        })
+    }
+
+    /// Puts the ids of `text`, cut to [`MAX_LENGTH`], in `ids`, or returns false for a text that
+    /// `tokenizers` has to tokenize. `text_bytes` is a buffer.
+    fn ids(&self, text: &str, text_bytes: &mut Vec<u8>, ids: &mut Vec<u32>) -> bool {
+        if !text.is_ascii() || self.has_added_token(text.as_bytes()) {
+            return false;
+        }
+        text_bytes.clear();
+        for &byte in text.as_bytes() {
+            match byte {
+                b'\t' | b'\n' | b'\r' => text_bytes.push(b' '),
+                // Control characters, which BERT's text cleaning removes.
+                0..=0x1f | 0x7f => {}
+                _ if self.lowercase => text_bytes.push(byte.to_ascii_lowercase()),
+                _ => text_bytes.push(byte),
+            }
+        }
+        // `tokenizers` also looks for added tokens in the cleaned text.
+        if self.has_added_token(text_bytes) {
+            return false;
+        }
+        let Ok(text) = std::str::from_utf8(text_bytes) else {
+            return false;
+        };
+
+        ids.clear();
+        let bytes = text.as_bytes();
+        let mut start = 0;
+        while start < bytes.len() && ids.len() < MAX_LENGTH {
+            let byte = bytes[start];
+            if byte == b' ' {
+                start += 1;
+                continue;
+            }
+            let end = if byte.is_ascii_punctuation() {
+                start + 1
+            } else {
+                bytes[start..]
+                    .iter()
+                    .position(|&b| b == b' ' || b.is_ascii_punctuation())
+                    .map_or(bytes.len(), |len| start + len)
+            };
+            self.word(&text[start..end], ids);
+            start = end;
+        }
+        ids.truncate(MAX_LENGTH);
+        true
+    }
+
+    /// The greedy longest-match WordPiece split of one word.
+    fn word(&self, word: &str, ids: &mut Vec<u32>) {
+        if self.max_word_chars.is_some_and(|max| word.len() > max) {
+            ids.push(self.unk);
+            return;
+        }
+        let first = ids.len();
+        let mut start = 0;
+        while start < word.len() {
+            let (pieces, longest) = match start {
+                0 => &self.starts,
+                _ => &self.continuations,
+            };
+            let Some((end, id)) = (start + 1..=word.len().min(start + longest))
+                .rev()
+                .find_map(|end| pieces.get(&word[start..end]).map(|&id| (end, id)))
+            else {
+                ids.truncate(first);
+                ids.push(self.unk);
+                return;
+            };
+            ids.push(id);
+            start = end;
+        }
+    }
 }
 
 #[cfg(test)]
@@ -519,6 +741,137 @@ mod tests {
         let gap = TOKENIZER.replace(r#""b": 2"#, r#""b": 99"#);
         let file = safetensors(&[("embeddings", "F32", vec![3, 2], f32s(&[0.0; 6]))]);
         assert!(StaticEmbedding::from_bytes(&file, gap.as_bytes()).is_err());
+    }
+
+    const BERT_TOKENIZER: &str = r###"{
+        "version": "1.0", "truncation": null, "padding": null,
+        "added_tokens": [
+            {"id": 0, "content": "[UNK]", "single_word": false, "lstrip": false, "rstrip": false,
+             "normalized": false, "special": true},
+            {"id": 1, "content": "[CLS]", "single_word": false, "lstrip": false, "rstrip": false,
+             "normalized": false, "special": true}
+        ],
+        "normalizer": {"type": "BertNormalizer", "clean_text": true, "handle_chinese_chars": true,
+                       "strip_accents": null, "lowercase": true},
+        "pre_tokenizer": {"type": "BertPreTokenizer"},
+        "post_processor": null, "decoder": null,
+        "model": {"type": "WordPiece", "unk_token": "[UNK]", "continuing_subword_prefix": "##",
+                  "max_input_chars_per_word": 8,
+                  "vocab": {"[UNK]": 0, "[CLS]": 1, "a": 2, "b": 3, "ab": 4, "##a": 5, "##b": 6,
+                            "!": 7, "[": 8, "]": 9, "cl": 10, "##s": 11, "c": 12}}
+    }"###;
+
+    #[test]
+    fn ascii_text_gets_the_ids_of_the_tokenizer() {
+        let file = safetensors(&[("embeddings", "F32", vec![13, 1], f32s(&[0.0; 13]))]);
+        let model = StaticEmbedding::from_bytes(&file, BERT_TOKENIZER.as_bytes()).unwrap();
+        let wordpiece = model.wordpiece.as_ref().unwrap();
+        let mut options = EncodeOptions::default();
+        options.add_special_tokens = false;
+        let mut truncation = TruncationParams::default();
+        truncation.max_length = MAX_LENGTH;
+        options.truncation = Override::With(truncation);
+
+        let mut texts: Vec<String> = [
+            "ab",
+            "aba",
+            "AbBa!",
+            "a  b\tb\nab\r!",
+            "a\x00b\x0bc\x7fa",
+            "abc",
+            "[cls]",
+            "[ab]",
+            "aaaaaaaa",
+            "aaaaaaaaa",
+            "",
+            " ",
+            "!!a!",
+        ]
+        .map(String::from)
+        .to_vec();
+        texts.push("ab ".repeat(MAX_LENGTH + 5));
+        let mut seed = 7u32;
+        let mut next = || {
+            seed = seed.wrapping_mul(1_103_515_245).wrapping_add(12345);
+            (seed >> 16) as usize
+        };
+        for _ in 0..3000 {
+            let len = next() % 24;
+            let text = (0..len)
+                .map(|_| b"aAbBc! \t[]s\x01"[next() % 12] as char)
+                .collect();
+            texts.push(text);
+        }
+        let distinct: std::collections::HashSet<&String> = texts.iter().collect();
+        assert!(distinct.len() > 2000);
+        let (mut text_bytes, mut ids) = (Vec::new(), Vec::new());
+        for text in &texts {
+            let expected = model
+                .tokenizer
+                .encode(text.as_str(), &options)
+                .wait()
+                .unwrap();
+            if wordpiece.ids(text, &mut text_bytes, &mut ids) {
+                assert_eq!(ids, expected[0].ids(), "{text:?}");
+            } else {
+                let cleaned: String = text
+                    .to_ascii_lowercase()
+                    .chars()
+                    .filter(|c| !c.is_ascii_control())
+                    .collect();
+                assert!(cleaned.contains("[cls]"), "{text:?}");
+            }
+        }
+        assert!(!wordpiece.ids("ab ä", &mut text_bytes, &mut ids));
+    }
+
+    #[test]
+    fn the_fast_path_is_off_where_it_could_differ_from_the_tokenizer() {
+        let file = safetensors(&[("embeddings", "F32", vec![16, 1], f32s(&[0.0; 16]))]);
+        let with = |change: &dyn Fn(&mut serde_json::Value)| {
+            let mut tokenizer: serde_json::Value = serde_json::from_str(BERT_TOKENIZER).unwrap();
+            change(&mut tokenizer);
+            let tokenizer = serde_json::to_vec(&tokenizer).unwrap();
+            StaticEmbedding::from_bytes(&file, &tokenizer).unwrap()
+        };
+        // Pieces that share an id.
+        let model = with(&|t| t["model"]["vocab"]["ba"] = 4.into());
+        assert!(model.wordpiece.is_none());
+        // An added token that text cleaning could form.
+        let model = with(&|t| t["added_tokens"][1]["content"] = "a\nb".into());
+        assert!(model.wordpiece.is_none());
+        let model = with(&|t| t["added_tokens"][1]["content"] = "café".into());
+        assert!(model.wordpiece.is_none());
+
+        // No limit on the length of a word.
+        let model = with(&|t| t["model"]["max_input_chars_per_word"] = serde_json::Value::Null);
+        let (mut text_bytes, mut ids) = (Vec::new(), Vec::new());
+        let word = "ab".repeat(100);
+        assert!(model
+            .wordpiece
+            .as_ref()
+            .unwrap()
+            .ids(&word, &mut text_bytes, &mut ids));
+        assert_eq!(ids, [[4].as_slice(), &[5, 6].repeat(99)].concat());
+    }
+
+    #[test]
+    fn a_large_batch_embeds_as_its_texts_do_one_by_one() {
+        let embeddings = f32s(&[0.0, 0.0, 1.0, 0.0, 0.0, 1.0, 1.0, 1.0]);
+        let mut tokenizer: serde_json::Value = serde_json::from_str(BERT_TOKENIZER).unwrap();
+        tokenizer["model"]["vocab"] = serde_json::json!({"[UNK]": 0, "a": 1, "b": 2, "##b": 3});
+        tokenizer["added_tokens"] = serde_json::json!([]);
+        let tokenizer = serde_json::to_vec(&tokenizer).unwrap();
+        let file = safetensors(&[("embeddings", "F32", vec![4, 2], embeddings)]);
+        let model = StaticEmbedding::from_bytes(&file, &tokenizer).unwrap();
+        let texts: Vec<String> = (0..20_000)
+            .map(|i| ["a b", "ab bb", "b", "ä a"][i % 4].repeat(i % 7))
+            .collect();
+        let one_by_one: Vec<Embedding> = texts
+            .iter()
+            .map(|text| model.embed([text]).unwrap().remove(0))
+            .collect();
+        assert_eq!(model.embed(&texts).unwrap(), one_by_one);
     }
 
     #[test]
