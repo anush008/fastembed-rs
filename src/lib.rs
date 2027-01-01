@@ -40,6 +40,7 @@ for (index, score) in top_k(query_vector, &document_vectors, 1) {
 //! | One vector per token, scored with [`similarity::max_sim`] | [`LateInteractionTextEmbedding`] |
 //! | Dense, sparse and per-token vectors from one pass | [`Bgem3Embedding`] |
 //! | Image vectors, some in the same space as a text model | [`ImageEmbedding`] |
+//! | Page images searched by text queries, one vector per token | [`LateInteractionMultimodalEmbedding`] |
 //! | Dense vectors looked up per token, with no network to run | [`StaticEmbedding`] |
 //! | Candidates reordered by a cross-encoder | [`TextRerank`] |
 //!
@@ -60,7 +61,7 @@ for (index, score) in top_k(query_vector, &document_vectors, 1) {
 //! | `ort-download-binaries-native-tls`, `ort-download-binaries-rustls-tls` | A prebuilt ONNX Runtime, linked statically |
 //! | `ort-load-dynamic` | ONNX Runtime loaded at run time from `ORT_DYLIB_PATH` |
 //! | `hf-hub-native-tls`, `hf-hub-rustls-tls` | `try_new`, which downloads models from the Hub |
-//! | `image-models` | [`ImageEmbedding`] |
+//! | `image-models` | [`ImageEmbedding`] and, with `hf-hub`, [`LateInteractionMultimodalEmbedding`] |
 //! | `onig` | The tokenizers' regex engine, needed by most tokenizers |
 //! | `directml`, `webgpu` | ONNX Runtime execution providers |
 //! | `qwen3`, `nomic-v2-moe`, `bert-text`, `embeddinggemma-2` | Qwen3, Nomic Embed Text v2 MoE, BERT-family and EmbeddingGemma 2 models on candle |
@@ -104,6 +105,12 @@ for (index, score) in top_k(query_vector, &document_vectors, 1) {
     not(feature = "image-models"),
     doc = r#"
 [`ImageEmbedding`]: https://docs.rs/fastembed/latest/fastembed/?search=ImageEmbedding
+"#
+)]
+#![cfg_attr(
+    not(all(feature = "image-models", feature = "hf-hub")),
+    doc = r#"
+[`LateInteractionMultimodalEmbedding`]: https://docs.rs/fastembed/latest/fastembed/?search=LateInteractionMultimodalEmbedding
 "#
 )]
 
