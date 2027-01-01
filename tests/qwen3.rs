@@ -346,6 +346,7 @@ fn jina_reranker_v3_matches_python() {
         .expect("score")
         .is_empty());
 
+    drop(model);
     let model = load(4000);
     let long = ["The giant panda eats bamboo in the mountains of Sichuan."; 300].join(" ");
     let documents = [
