@@ -38,13 +38,20 @@ impl LateInteractionTextEmbedding {
         } = options;
 
         let model_repo = pull_from_hf(model_name.to_string(), cache_dir, show_download_progress)?;
-        let model_file = Self::get_model_info(&model_name).model_file;
-        let model_path = model_repo
-            .get(&model_file)
-            .map_err(|e| Error::ModelRetrieval {
-                file: model_file.clone(),
+        let model_info = Self::get_model_info(&model_name);
+        let model_path =
+            model_repo
+                .get(&model_info.model_file)
+                .map_err(|e| Error::ModelRetrieval {
+                    file: model_info.model_file.clone(),
+                    source: Box::new(e),
+                })?;
+        for file in &model_info.additional_files {
+            model_repo.get(file).map_err(|e| Error::ModelRetrieval {
+                file: file.clone(),
                 source: Box::new(e),
             })?;
+        }
 
         let mut session_builder = init_session_builder(
             environment,
@@ -69,12 +76,24 @@ impl LateInteractionTextEmbedding {
         let pad_token_id = tokenizer
             .get_padding()
             .map_or(0, |padding| padding.pad_id as i64);
+        // As ColBERT does: the first token of each punctuation mark encoded on its own.
         let skip_ids = match model_name.style().skip_punctuation {
-            true => "!\"#$%&'()*+,-./:;<=>?@[\\]^_`{|}~"
-                .chars()
-                .filter_map(|c| tokenizer.token_to_id(&c.to_string()))
-                .map(i64::from)
-                .collect(),
+            true => {
+                let mut options = tokenizers::EncodeOptions::default();
+                options.add_special_tokens = false;
+                options.padding = tokenizers::Override::Off;
+                let marks: Vec<String> = "!\"#$%&'()*+,-./:;<=>?@[\\]^_`{|}~"
+                    .chars()
+                    .map(String::from)
+                    .collect();
+                tokenizer
+                    .encode(marks, &options)
+                    .wait()
+                    .map_err(|e| Error::Tokenization(e.to_string()))?
+                    .iter()
+                    .filter_map(|encoding| encoding.ids().first().map(|&id| i64::from(id)))
+                    .collect()
+            }
             false => Vec::new(),
         };
         let input_shape = session.input_shape();
@@ -151,10 +170,10 @@ impl LateInteractionTextEmbedding {
         Ok(output)
     }
 
-    /// One vector per token of each query. For [`LateInteractionModel::AnswerAIColbertSmallV1`]
-    /// and [`LateInteractionModel::ColbertV2`], a query shorter than 32 tokens is padded with
-    /// `[MASK]` tokens up to 32, and each of them gets a vector too. The vectors of the other
-    /// models are normalized.
+    /// One vector per token of each query. For [`LateInteractionModel::AnswerAIColbertSmallV1`],
+    /// [`LateInteractionModel::ColbertV2`] and [`LateInteractionModel::JinaColbertV2`], a query
+    /// shorter than 32 tokens is padded with `[MASK]` tokens up to 32, and each of them gets a
+    /// vector too. The vectors of the other models are normalized.
     ///
     /// `batch_size` defaults to 32.
     pub fn query_embed<S: AsRef<str> + Send + Sync>(
@@ -185,7 +204,10 @@ impl LateInteractionTextEmbedding {
         for (length, rows) in by_length {
             for rows in rows.chunks(batch_size) {
                 let mut input_ids = Array2::from_elem((rows.len(), length), self.mask_token_id);
-                let mut attention_mask = Array2::zeros((rows.len(), length));
+                let mut attention_mask = Array2::from_elem(
+                    (rows.len(), length),
+                    i64::from(style.attend_query_expansion),
+                );
                 for (i, &row) in rows.iter().enumerate() {
                     for (j, &id) in encodings[row].ids().iter().enumerate() {
                         input_ids[[i, j]] = i64::from(id);

@@ -95,6 +95,7 @@ Quantized versions are also available for several models above (append `Q` to th
 - [**mixedbread-ai/mxbai-edge-colbert-v0-17m**](https://huggingface.co/mixedbread-ai/mxbai-edge-colbert-v0-17m) `LateInteractionModel::MxbaiEdgeColbert17M`
 - [**lightonai/LateOn**](https://huggingface.co/lightonai/LateOn) `LateInteractionModel::LateOn`
 - [**lightonai/mLateOn**](https://huggingface.co/lightonai/mLateOn) `LateInteractionModel::MLateOn`
+- [**jinaai/jina-colbert-v2**](https://huggingface.co/jinaai/jina-colbert-v2) `LateInteractionModel::JinaColbertV2`
 
 </details>
 

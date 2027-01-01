@@ -16,6 +16,8 @@ pub enum LateInteractionModel {
     LateOn,
     /// lightonai/mLateOn
     MLateOn,
+    /// jinaai/jina-colbert-v2
+    JinaColbertV2,
 }
 
 /// How a model family marks and pads its inputs.
@@ -24,6 +26,8 @@ pub(crate) struct Style {
     pub(crate) document_marker: i64,
     /// Short queries are padded with `[MASK]` to 32 tokens, and those get vectors too.
     pub(crate) query_expansion: bool,
+    /// The `[MASK]` padding of queries is attended to.
+    pub(crate) attend_query_expansion: bool,
     /// The model was trained on lowercased text.
     pub(crate) lowercase: bool,
     /// Punctuation in documents gets no vectors.
@@ -38,6 +42,15 @@ impl LateInteractionModel {
                 query_marker: 1,
                 document_marker: 2,
                 query_expansion: true,
+                attend_query_expansion: false,
+                lowercase: false,
+                skip_punctuation: true,
+            },
+            Self::JinaColbertV2 => Style {
+                query_marker: 250002,
+                document_marker: 250003,
+                query_expansion: true,
+                attend_query_expansion: true,
                 lowercase: false,
                 skip_punctuation: true,
             },
@@ -46,6 +59,7 @@ impl LateInteractionModel {
                 query_marker: 50368,
                 document_marker: 50369,
                 query_expansion: false,
+                attend_query_expansion: false,
                 lowercase: matches!(self, Self::MxbaiEdgeColbert17M),
                 skip_punctuation: true,
             },
@@ -53,6 +67,7 @@ impl LateInteractionModel {
                 query_marker: 256000,
                 document_marker: 256001,
                 query_expansion: false,
+                attend_query_expansion: false,
                 lowercase: false,
                 skip_punctuation: false,
             },
@@ -117,6 +132,19 @@ pub fn models_list() -> Vec<ModelInfo<LateInteractionModel>> {
             model_code: String::from("lightonai/mLateOn"),
             model_file: String::from("model.onnx"),
             additional_files: Vec::new(),
+            output_key: None,
+            query_prompt: None,
+            passage_prompt: None,
+        },
+        ModelInfo {
+            model: LateInteractionModel::JinaColbertV2,
+            dim: 128,
+            description: String::from(
+                "Multilingual ColBERT model, 128 dimensions per token, 8192 token context",
+            ),
+            model_code: String::from("jinaai/jina-colbert-v2"),
+            model_file: String::from("onnx/model.onnx"),
+            additional_files: vec!["onnx/model.onnx_data".to_string()],
             output_key: None,
             query_prompt: None,
             passage_prompt: None,
