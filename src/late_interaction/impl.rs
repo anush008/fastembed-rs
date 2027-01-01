@@ -5,7 +5,7 @@ use ndarray::{Array2, ArrayView3};
 #[cfg(feature = "hf-hub")]
 use crate::common::SessionPool;
 #[cfg(feature = "hf-hub")]
-use crate::common::{init_session_builder, load_tokenizer_hf_hub, pull_from_hf};
+use crate::common::{init_session_builder, load_tokenizer_hf_hub, model_max_length, pull_from_hf};
 use crate::{
     common::{encode_unpadded, normalize, run_length_sorted, EncodedBatch, Error, Result},
     models::late_interaction::{models_list, LateInteractionModel},
@@ -56,7 +56,12 @@ impl LateInteractionTextEmbedding {
             Ok(session_builder.commit_from_file(&model_path)?)
         })?;
         // Leaves room for the query or document marker. PyLate's `model_max_length` already does,
-        // and the tokenizer applies the lower of the two.
+        // and the tokenizer applies the lower of the two. ColBERT's is the model's own limit, so
+        // the marker's room comes off the lower of the two.
+        let max_length = match model_name.style().query_expansion {
+            true => max_length.min(model_max_length(&model_repo)?),
+            false => max_length,
+        };
         let tokenizer = load_tokenizer_hf_hub(model_repo, max_length.saturating_sub(1))?;
 
         let mask_token_id = tokenizer

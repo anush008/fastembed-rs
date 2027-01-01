@@ -857,7 +857,7 @@ mod tests {
         for texts in [[fits, too_long], [too_long, fits]] {
             assert!(matches!(
                 model.embed(texts, Some(1)),
-                Err(Error::OrtSession(_))
+                Err(Error::InvalidShape(_))
             ));
         }
 

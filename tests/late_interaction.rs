@@ -264,3 +264,15 @@ fn late_interaction_inputs_fit_the_max_length() {
     let long = "a long text ".repeat(20);
     assert_eq!(model.query_embed([&long], None).unwrap()[0].len(), 8);
 }
+
+#[test]
+fn colbert_inputs_fit_the_model_above_its_max_length() {
+    let model = LateInteractionTextEmbedding::try_new(
+        LateInteractionInitOptions::new(LateInteractionModel::AnswerAIColbertSmallV1)
+            .with_max_length(1024),
+    )
+    .unwrap();
+    let long = "word ".repeat(700);
+    assert_eq!(model.embed([&long], None).unwrap()[0].len(), 512);
+    assert_eq!(model.query_embed([&long], None).unwrap()[0].len(), 512);
+}

@@ -135,7 +135,7 @@ Quantized versions are also available for several models above (append `Q` to th
 <details><summary>Click to list models</summary>
   
 - [**BAAI/bge-reranker-base**](https://huggingface.co/BAAI/bge-reranker-base) `RerankerModel::BGERerankerBase` - Default
-- [**BAAI/bge-reranker-v2-m3**](https://huggingface.co/BAAI/bge-reranker-v2-m3) `RerankerModel::BGERerankerV2M3`, int8 `BGERerankerV2M3Q`
+- [**BAAI/bge-reranker-v2-m3**](https://huggingface.co/BAAI/bge-reranker-v2-m3) `RerankerModel::BGERerankerV2M3`, int8 `BGERerankerV2M3Q` - the int8 model is dynamically quantized, so a document's score varies slightly with the other documents in its batch
 - [**jinaai/jina-reranker-v1-turbo-en**](https://huggingface.co/jinaai/jina-reranker-v1-turbo-en) `RerankerModel::JINARerankerV1TurboEn`
 - [**jinaai/jina-reranker-v2-base-multilingual**](https://huggingface.co/jinaai/jina-reranker-v2-base-multilingual) `RerankerModel::JINARerankerV2BaseMultilingual`
 - [**jinaai/jina-reranker-v1-tiny-en**](https://huggingface.co/jinaai/jina-reranker-v1-tiny-en) `RerankerModel::JINARerankerV1TinyEn`
