@@ -5,6 +5,8 @@ use ndarray::{s, Array2, ArrayView, Dim, Dimension, IxDynImpl};
 pub enum Pooling {
     Cls,
     Mean,
+    /// The last token the attention mask keeps, for decoder models such as Qwen3-Embedding.
+    LastToken,
 }
 
 impl Default for Pooling {
@@ -81,6 +83,45 @@ pub fn mean(
     Ok(&sum / &mask_sum)
 }
 
+/// The embedding of the last token the attention mask keeps in each row, whichever side the
+/// tokenizer pads on. A two-dimensional output is treated as already pooled.
+pub fn last_token(
+    token_embeddings: &ArrayView<f32, Dim<IxDynImpl>>,
+    attention_mask: &Array2<i64>,
+) -> Result<Array2<f32>> {
+    match token_embeddings.ndim() {
+        2 => return Ok(token_embeddings.slice(s![.., ..]).to_owned()),
+        3 => {}
+        _ => {
+            return Err(Error::InvalidShape(format!(
+                "Invalid output shape: {shape:?}. Expected 2D or 3D tensor.",
+                shape = token_embeddings.shape()
+            )))
+        }
+    }
+    let shape = token_embeddings.shape();
+    if shape[1] == 0 {
+        return Err(Error::InvalidShape(
+            "The output has no token to take the last embedding from".into(),
+        ));
+    }
+    if attention_mask.dim() != (shape[0], shape[1]) {
+        return Err(Error::InvalidShape(format!(
+            "Attention mask of shape {:?} doesn't fit the output of shape {shape:?}",
+            attention_mask.dim()
+        )));
+    }
+    let mut pooled = Array2::zeros((shape[0], shape[2]));
+    for (i, mask) in attention_mask.rows().into_iter().enumerate() {
+        // A row with no kept token takes the last position, as Python's argmax does.
+        let last = mask.iter().rposition(|&m| m != 0).unwrap_or(shape[1] - 1);
+        pooled
+            .row_mut(i)
+            .assign(&token_embeddings.slice(s![i, last, ..]));
+    }
+    Ok(pooled)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -96,6 +137,17 @@ mod tests {
             cls(&no_tokens.view()),
             Err(Error::InvalidShape(_))
         ));
+    }
+
+    #[test]
+    fn last_token_takes_the_last_kept_token_on_either_padding_side() {
+        let output =
+            ArrayD::from_shape_vec(vec![2, 3, 1], vec![1.0, 2.0, 3.0, 4.0, 5.0, 6.0]).unwrap();
+        let mask = ndarray::arr2(&[[1, 1, 0], [0, 1, 1]]);
+        assert_eq!(
+            last_token(&output.view(), &mask).unwrap(),
+            ndarray::arr2(&[[2.0], [6.0]])
+        );
     }
 
     #[test]

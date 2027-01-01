@@ -202,9 +202,10 @@ impl TextEmbedding {
 
     /// Shortens the vectors returned by [`TextEmbedding::embed`] to their first `dim` values,
     /// re-normalized (Matryoshka). Supported models and sizes, from their model cards:
-    /// nomic-embed-text-v1.5 `64..=768`, mxbai-embed-large-v1 `128..=1024` and
-    /// embeddinggemma-300m `128..=768`, polaris-embed-base-en-v1 `256..=768` and
-    /// jina-embeddings-v3 `32..=1024`, including their quantized variants.
+    /// nomic-embed-text-v1.5 `64..=768`, mxbai-embed-large-v1 `128..=1024`,
+    /// embeddinggemma-300m `128..=768`, polaris-embed-base-en-v1 `256..=768`, and
+    /// jina-embeddings-v3 and Qwen3-Embedding-0.6B `32..=1024`, including their quantized
+    /// variants.
     pub fn with_output_dim(mut self, dim: usize) -> Result<Self> {
         let (Some(full), Some(matryoshka)) = (self.dim, self.matryoshka) else {
             return Err(Error::InvalidArgument(
@@ -289,6 +290,8 @@ impl TextEmbedding {
             EmbeddingModel::JinaEmbeddingsV2BaseZH => Some(Pooling::Mean),
             EmbeddingModel::JinaEmbeddingsV2BaseES => Some(Pooling::Mean),
             EmbeddingModel::JinaEmbeddingsV3 => Some(Pooling::Mean),
+            EmbeddingModel::Qwen3Embedding06B => Some(Pooling::LastToken),
+            EmbeddingModel::Qwen3Embedding06BQ => Some(Pooling::LastToken),
             EmbeddingModel::GTEBase => Some(Pooling::Mean),
             EmbeddingModel::GTELarge => Some(Pooling::Mean),
             EmbeddingModel::PolarisEmbedBaseENV1 => Some(Pooling::Cls),
@@ -378,6 +381,8 @@ impl TextEmbedding {
             | EmbeddingModel::JinaEmbeddingsV2BaseZH
             | EmbeddingModel::JinaEmbeddingsV2BaseES
             | EmbeddingModel::JinaEmbeddingsV3
+            | EmbeddingModel::Qwen3Embedding06B
+            | EmbeddingModel::Qwen3Embedding06BQ
             | EmbeddingModel::GTEBase
             | EmbeddingModel::GTELarge
             | EmbeddingModel::PolarisEmbedBaseENV1
@@ -647,7 +652,9 @@ fn matryoshka(model: &EmbeddingModel) -> Option<output::Matryoshka> {
                 layer_norm: true,
             })
         }
-        EmbeddingModel::JinaEmbeddingsV3 => Some(Matryoshka {
+        EmbeddingModel::JinaEmbeddingsV3
+        | EmbeddingModel::Qwen3Embedding06B
+        | EmbeddingModel::Qwen3Embedding06BQ => Some(Matryoshka {
             min_dim: 32,
             layer_norm: false,
         }),
@@ -690,6 +697,25 @@ mod tests {
         let model = UserDefinedEmbeddingModel::new(relu_model_bytes(), bert_tokenizer_files())
             .with_quantization(quantization);
         TextEmbedding::try_new_from_user_defined(model, Default::default()).unwrap()
+    }
+
+    #[cfg(feature = "hf-hub")]
+    #[test]
+    fn qwen3_embeds_queries_with_its_instruction_and_shortens_to_32() {
+        for model in [
+            EmbeddingModel::Qwen3Embedding06B,
+            EmbeddingModel::Qwen3Embedding06BQ,
+        ] {
+            let info = TextEmbedding::get_model_info(&model).unwrap();
+            assert!(info.query_prompt.as_deref().is_some_and(|prompt| prompt
+                .starts_with("Instruct: ")
+                && prompt.ends_with("\nQuery:")));
+            assert_eq!(matryoshka(&model).map(|m| m.min_dim), Some(32));
+            assert_eq!(
+                TextEmbedding::get_default_pooling_method(&model),
+                Some(Pooling::LastToken)
+            );
+        }
     }
 
     #[test]
