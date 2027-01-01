@@ -158,6 +158,9 @@ Quantized versions are also available for several models above (append `Q` to th
 - [**Xenova/ms-marco-MiniLM-L-6-v2**](https://huggingface.co/Xenova/ms-marco-MiniLM-L-6-v2) `RerankerModel::MsMarcoMiniLML6V2`
 - [**Xenova/ms-marco-MiniLM-L-12-v2**](https://huggingface.co/Xenova/ms-marco-MiniLM-L-12-v2) `RerankerModel::MsMarcoMiniLML12V2`
 - [**Xenova/ms-marco-MiniLM-L-4-v2**](https://huggingface.co/Xenova/ms-marco-MiniLM-L-4-v2) `RerankerModel::MsMarcoMiniLML4V2`
+- [**cross-encoder/ms-marco-MiniLM-L2-v2**](https://huggingface.co/cross-encoder/ms-marco-MiniLM-L2-v2) `RerankerModel::MsMarcoMiniLML2V2`
+- [**mixedbread-ai/mxbai-rerank-base-v1**](https://huggingface.co/mixedbread-ai/mxbai-rerank-base-v1) `RerankerModel::MxbaiRerankBaseV1`
+- [**mixedbread-ai/mxbai-rerank-large-v1**](https://huggingface.co/mixedbread-ai/mxbai-rerank-large-v1) `RerankerModel::MxbaiRerankLargeV1`
 - [**onnx-community/gte-multilingual-reranker-base**](https://huggingface.co/onnx-community/gte-multilingual-reranker-base) `RerankerModel::GTEMultilingualRerankerBase`
 - [**Alibaba-NLP/gte-reranker-modernbert-base**](https://huggingface.co/Alibaba-NLP/gte-reranker-modernbert-base) `RerankerModel::GTERerankerModernBertBase`
 - [**cross-encoder/mmarco-mMiniLMv2-L12-H384-v1**](https://huggingface.co/cross-encoder/mmarco-mMiniLMv2-L12-H384-v1) `RerankerModel::MMarcoMiniLMv2L12`

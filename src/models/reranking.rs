@@ -35,6 +35,12 @@ pub enum RerankerModel {
     BGERerankerLarge,
     /// Xenova/ms-marco-MiniLM-L-4-v2
     MsMarcoMiniLML4V2,
+    /// cross-encoder/ms-marco-MiniLM-L2-v2
+    MsMarcoMiniLML2V2,
+    /// mixedbread-ai/mxbai-rerank-base-v1
+    MxbaiRerankBaseV1,
+    /// mixedbread-ai/mxbai-rerank-large-v1
+    MxbaiRerankLargeV1,
 }
 
 impl RerankerModel {
@@ -138,6 +144,27 @@ pub fn reranker_model_list() -> Vec<RerankerModelInfo> {
             model_file: String::from("onnx/model.onnx"),
             additional_files: vec![],
         },
+        RerankerModelInfo {
+            model: RerankerModel::MsMarcoMiniLML2V2,
+            description: String::from("2-layer MiniLM reranker for English"),
+            model_code: String::from("cross-encoder/ms-marco-MiniLM-L2-v2"),
+            model_file: String::from("onnx/model.onnx"),
+            additional_files: vec![],
+        },
+        RerankerModelInfo {
+            model: RerankerModel::MxbaiRerankBaseV1,
+            description: String::from("DeBERTa reranker for English from Mixedbread, base"),
+            model_code: String::from("mixedbread-ai/mxbai-rerank-base-v1"),
+            model_file: String::from("onnx/model.onnx"),
+            additional_files: vec![],
+        },
+        RerankerModelInfo {
+            model: RerankerModel::MxbaiRerankLargeV1,
+            description: String::from("DeBERTa reranker for English from Mixedbread, large"),
+            model_code: String::from("mixedbread-ai/mxbai-rerank-large-v1"),
+            model_file: String::from("onnx/model.onnx"),
+            additional_files: vec![],
+        },
     ];
     reranker_model_list
 }
@@ -203,6 +230,9 @@ pub(crate) fn all_variants() -> Vec<RerankerModel> {
             RerankerModel::MMarcoMiniLMv2L12 => (),
             RerankerModel::BGERerankerLarge => (),
             RerankerModel::MsMarcoMiniLML4V2 => (),
+            RerankerModel::MsMarcoMiniLML2V2 => (),
+            RerankerModel::MxbaiRerankBaseV1 => (),
+            RerankerModel::MxbaiRerankLargeV1 => (),
         }
     }
     vec![
@@ -219,6 +249,9 @@ pub(crate) fn all_variants() -> Vec<RerankerModel> {
         RerankerModel::MMarcoMiniLMv2L12,
         RerankerModel::BGERerankerLarge,
         RerankerModel::MsMarcoMiniLML4V2,
+        RerankerModel::MsMarcoMiniLML2V2,
+        RerankerModel::MxbaiRerankBaseV1,
+        RerankerModel::MxbaiRerankLargeV1,
     ]
 }
 
