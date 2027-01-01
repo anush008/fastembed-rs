@@ -349,7 +349,7 @@ impl StaticEmbedding {
         let bytes: usize = texts.iter().map(|text| text.len()).sum();
         let threads = match bytes {
             0..0x10000 => 1,
-            _ => std::thread::available_parallelism().map_or(1, |n| n.get()),
+            _ => std::thread::available_parallelism().map_or(1, |n| n.get().min(texts.len())),
         };
         if threads == 1 {
             return self.embed_on_this_thread(&texts);
