@@ -555,6 +555,7 @@ fn a_reranker_loaded_by_its_hub_id_scores_as_sentence_transformers() {
     }
     // `Rerank` gives the same scores in the order of the documents.
     let scores = fastembed::Rerank::rerank_scores(&model, "what is panda?", &documents).unwrap();
+    assert_eq!(scores.len(), documents.len());
     for (score, expected) in scores.iter().zip(expected) {
         assert!((score - expected).abs() < 1e-3, "{score} != {expected}");
     }
