@@ -395,6 +395,7 @@ impl TextEmbedding {
             EmbeddingModel::MxbaiEmbedLargeV1Q => Some(Pooling::Cls),
 
             EmbeddingModel::GTEBaseENV15 => Some(Pooling::Cls),
+            EmbeddingModel::GTEMultilingualBase => Some(Pooling::Cls),
             EmbeddingModel::GTEBaseENV15Q => Some(Pooling::Cls),
             EmbeddingModel::GTELargeENV15 => Some(Pooling::Cls),
             EmbeddingModel::GTELargeENV15Q => Some(Pooling::Cls),
@@ -495,6 +496,7 @@ impl TextEmbedding {
             | EmbeddingModel::MultilingualE5Large
             | EmbeddingModel::MxbaiEmbedLargeV1
             | EmbeddingModel::GTEBaseENV15
+            | EmbeddingModel::GTEMultilingualBase
             | EmbeddingModel::GTELargeENV15
             | EmbeddingModel::ClipVitB32
             | EmbeddingModel::SigLIP2Base

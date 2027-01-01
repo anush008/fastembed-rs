@@ -39,6 +39,7 @@
 - [**intfloat/multilingual-e5-base**](https://huggingface.co/intfloat/multilingual-e5-base) `EmbeddingModel::MultilingualE5Base`
 - [**intfloat/multilingual-e5-large**](https://huggingface.co/intfloat/multilingual-e5-large) `EmbeddingModel::MultilingualE5Large`
 - [**mixedbread-ai/mxbai-embed-large-v1**](https://huggingface.co/mixedbread-ai/mxbai-embed-large-v1) `EmbeddingModel::MxbaiEmbedLargeV1` - also available on the candle backend with the `bert-text` feature
+- [**Alibaba-NLP/gte-multilingual-base**](https://huggingface.co/Alibaba-NLP/gte-multilingual-base) `EmbeddingModel::GTEMultilingualBase`
 - [**Alibaba-NLP/gte-base-en-v1.5**](https://huggingface.co/Alibaba-NLP/gte-base-en-v1.5) `EmbeddingModel::GTEBaseENV15`
 - [**Alibaba-NLP/gte-large-en-v1.5**](https://huggingface.co/Alibaba-NLP/gte-large-en-v1.5) `EmbeddingModel::GTELargeENV15`
 - [**lightonai/ModernBERT-embed-large**](https://huggingface.co/lightonai/modernbert-embed-large) `EmbeddingModel::ModernBertEmbedLarge`
@@ -141,6 +142,9 @@ Quantized versions are also available for several models above (append `Q` to th
 - [**jinaai/jina-reranker-v1-tiny-en**](https://huggingface.co/jinaai/jina-reranker-v1-tiny-en) `RerankerModel::JINARerankerV1TinyEn`
 - [**Xenova/ms-marco-MiniLM-L-6-v2**](https://huggingface.co/Xenova/ms-marco-MiniLM-L-6-v2) `RerankerModel::MsMarcoMiniLML6V2`
 - [**Xenova/ms-marco-MiniLM-L-12-v2**](https://huggingface.co/Xenova/ms-marco-MiniLM-L-12-v2) `RerankerModel::MsMarcoMiniLML12V2`
+- [**Alibaba-NLP/gte-multilingual-reranker-base**](https://huggingface.co/Alibaba-NLP/gte-multilingual-reranker-base) `RerankerModel::GTEMultilingualRerankerBase`
+- [**Alibaba-NLP/gte-reranker-modernbert-base**](https://huggingface.co/Alibaba-NLP/gte-reranker-modernbert-base) `RerankerModel::GTERerankerModernBertBase`
+- [**cross-encoder/mmarco-mMiniLMv2-L12-H384-v1**](https://huggingface.co/cross-encoder/mmarco-mMiniLMv2-L12-H384-v1) `RerankerModel::MMarcoMiniLMv2L12`
 
 </details>
 

@@ -87,6 +87,8 @@ pub enum EmbeddingModel {
     GTELargeENV15,
     /// Quantized Alibaba-NLP/gte-large-en-v1.5
     GTELargeENV15Q,
+    /// Alibaba-NLP/gte-multilingual-base
+    GTEMultilingualBase,
     /// Qdrant/clip-ViT-B-32-text
     ClipVitB32,
     /// google/siglip2-base-patch16-224, pairs with `ImageEmbeddingModel::SigLIP2Base`
@@ -459,6 +461,17 @@ pub fn models_list() -> Vec<ModelInfo<EmbeddingModel>> {
             additional_files: Vec::new(),
             output_key: None,
             query_prompt: Some(String::from(BGE_QUERY)),
+            passage_prompt: None,
+        },
+        ModelInfo {
+            model: EmbeddingModel::GTEMultilingualBase,
+            dim: 768,
+            description: String::from("Multilingual embedding model from Alibaba, 70+ languages"),
+            model_code: String::from("onnx-community/gte-multilingual-base"),
+            model_file: String::from("onnx/model.onnx"),
+            additional_files: Vec::new(),
+            output_key: None,
+            query_prompt: None,
             passage_prompt: None,
         },
         ModelInfo {
@@ -1006,6 +1019,7 @@ pub(crate) fn all_variants() -> Vec<EmbeddingModel> {
             EmbeddingModel::MxbaiEmbedLargeV1 => (),
             EmbeddingModel::MxbaiEmbedLargeV1Q => (),
             EmbeddingModel::GTEBaseENV15 => (),
+            EmbeddingModel::GTEMultilingualBase => (),
             EmbeddingModel::GTEBaseENV15Q => (),
             EmbeddingModel::GTELargeENV15 => (),
             EmbeddingModel::GTELargeENV15Q => (),
@@ -1074,6 +1088,7 @@ pub(crate) fn all_variants() -> Vec<EmbeddingModel> {
         EmbeddingModel::MxbaiEmbedLargeV1Q,
         EmbeddingModel::GTEBaseENV15,
         EmbeddingModel::GTEBaseENV15Q,
+        EmbeddingModel::GTEMultilingualBase,
         EmbeddingModel::GTELargeENV15,
         EmbeddingModel::GTELargeENV15Q,
         EmbeddingModel::ClipVitB32,
