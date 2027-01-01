@@ -802,16 +802,17 @@ fn retry_transient<T>(
     };
     let transient = |error: &ApiError| match error {
         ApiError::RequestError(error) => request(error),
-        // Reading the body. A write to a full disk is not worth another try.
+        // Reading the body, which TLS libraries report with many kinds. The kinds of a failed
+        // write to the cache are not worth another try.
         ApiError::IoError(error) => match error.get_ref().and_then(|e| e.downcast_ref()) {
             Some(error) => request(error),
-            None => matches!(
+            None => !matches!(
                 error.kind(),
-                ErrorKind::ConnectionReset
-                    | ErrorKind::ConnectionAborted
-                    | ErrorKind::UnexpectedEof
-                    | ErrorKind::TimedOut
-                    | ErrorKind::BrokenPipe
+                ErrorKind::StorageFull
+                    | ErrorKind::QuotaExceeded
+                    | ErrorKind::ReadOnlyFilesystem
+                    | ErrorKind::PermissionDenied
+                    | ErrorKind::FileTooLarge
             ),
         },
         _ => false,
@@ -1739,12 +1740,13 @@ pub(crate) mod tests {
         assert_eq!((tries, pauses), (4, vec![1, 2, 4]));
 
         // A transfer cut off midway is tried again, and a full disk is not.
-        let cases: [(fn() -> std::io::Error, usize); 3] = [
+        let cases: [(fn() -> std::io::Error, usize); 4] = [
             (|| std::io::ErrorKind::UnexpectedEof.into(), 4),
             (
                 || std::io::Error::other(ureq::Error::Timeout(ureq::Timeout::RecvBody)),
                 4,
             ),
+            (|| std::io::Error::other("unexpected eof while reading"), 4),
             (|| std::io::ErrorKind::StorageFull.into(), 1),
         ];
         for (error, expected) in cases {
