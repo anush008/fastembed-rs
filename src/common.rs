@@ -679,6 +679,17 @@ pub fn pull_from_hf(
     default_cache_dir: PathBuf,
     show_download_progress: bool,
 ) -> Result<HubRepo> {
+    pull_from_hf_revision(model_name, None, default_cache_dir, show_download_progress)
+}
+
+/// [`pull_from_hf`] at a branch, tag or commit of the repo, instead of `main`.
+#[cfg(feature = "hf-hub")]
+pub(crate) fn pull_from_hf_revision(
+    model_name: String,
+    revision: Option<String>,
+    default_cache_dir: PathBuf,
+    show_download_progress: bool,
+) -> Result<HubRepo> {
     use std::env;
 
     let cache_dir = env::var("HF_HOME")
@@ -705,11 +716,72 @@ pub fn pull_from_hf(
         .build()
         .map_err(|e| Error::Other(format!("Failed to initialize HuggingFace API: {e}")))?;
 
+    let repo = match revision {
+        // hf-hub keeps the commit of a revision at refs/<revision> in the cache.
+        Some(revision)
+            if revision.is_empty()
+                || revision.starts_with('/')
+                || revision.contains('\\')
+                || revision.split('/').any(|part| part == "..") =>
+        {
+            return Err(Error::InvalidArgument(format!(
+                "{revision:?} is not a revision of {model_name}"
+            )));
+        }
+        Some(revision) => {
+            hf_hub::Repo::with_revision(model_name.clone(), hf_hub::RepoType::Model, revision)
+        }
+        None => hf_hub::Repo::model(model_name.clone()),
+    };
     Ok(HubRepo {
-        cache: cache.model(model_name.clone()),
-        repo: api.model(model_name.clone()),
+        cache: cache.repo(repo.clone()),
+        repo: api.repo(repo),
         id: model_name,
     })
+}
+
+/// The files that an ONNX model keeps tensors in, by the `location` that the model gives them.
+#[cfg(all(feature = "hf-hub", feature = "onnx"))]
+pub(crate) fn external_data_locations(model: impl std::io::Read) -> std::io::Result<Vec<String>> {
+    locations_in_chunks(model, 1 << 22)
+}
+
+#[cfg(all(feature = "hf-hub", feature = "onnx"))]
+fn locations_in_chunks(mut model: impl std::io::Read, chunk: u64) -> std::io::Result<Vec<String>> {
+    use std::io::Read;
+    // A `StringStringEntryProto` with key "location", then the tag and length of its value.
+    const KEY: &[u8] = b"\x0a\x08location\x12";
+    // Kept from one chunk for the next, to find an entry that the chunks split.
+    const OVERLAP: usize = 4096;
+    let mut locations: Vec<String> = Vec::new();
+    let mut window = Vec::new();
+    loop {
+        let read = model.by_ref().take(chunk).read_to_end(&mut window)?;
+        for at in memchr::memmem::find_iter(&window, KEY) {
+            let mut rest = &window[at + KEY.len()..];
+            let mut len = 0usize;
+            for shift in (0..35).step_by(7) {
+                let Some((&byte, tail)) = rest.split_first() else {
+                    break;
+                };
+                rest = tail;
+                len |= usize::from(byte & 0x7f) << shift;
+                if byte & 0x80 == 0 {
+                    break;
+                }
+            }
+            let Some(Ok(location)) = rest.get(..len).map(std::str::from_utf8) else {
+                continue;
+            };
+            if !location.is_empty() && !locations.iter().any(|known| known == location) {
+                locations.push(location.to_string());
+            }
+        }
+        if read == 0 {
+            return Ok(locations);
+        }
+        window.drain(..window.len().saturating_sub(OVERLAP));
+    }
 }
 
 /// `model`, downloaded with `additional_files`, at a path that ONNX Runtime can load.
@@ -730,7 +802,16 @@ pub(crate) fn onnx_model_file(
         .iter()
         .map(|file| repo.file(file))
         .collect::<Result<Vec<_>>>()?;
-    colocate(model, &files)
+    let data: Vec<PathBuf> = files.into_iter().filter(|f| is_external_data(f)).collect();
+    colocate(model, &data)
+}
+
+/// Whether a file of a listed model's `additional_files` is named like external data: like
+/// `model.onnx_data`, or with no extension at all.
+#[cfg(all(feature = "hf-hub", feature = "onnx"))]
+pub(crate) fn is_external_data(file: &std::path::Path) -> bool {
+    let name = file.file_name().unwrap_or_default().to_string_lossy();
+    name.contains(".onnx") || !name.contains('.')
 }
 
 #[cfg(all(feature = "hf-hub", feature = "onnx"))]
@@ -740,16 +821,10 @@ pub(crate) fn colocate(model: PathBuf, files: &[PathBuf]) -> Result<PathBuf> {
         let real = std::fs::canonicalize(path).map_err(|e| read_error(path, e))?;
         Ok(real.parent().unwrap_or(&real).to_path_buf())
     };
-    // External data is named like `model.onnx_data`, or has no extension at all.
-    let is_data = |file: &&PathBuf| {
-        let name = file.file_name().unwrap_or_default().to_string_lossy();
-        name.contains(".onnx") || !name.contains('.')
-    };
     let dir = model.parent().unwrap_or(std::path::Path::new(""));
     let data: Vec<&PathBuf> = files
         .iter()
         .filter(|file| file.parent() == Some(dir))
-        .filter(is_data)
         .collect();
     let model_dir = real_dir(&model)?;
     let mut apart = false;
@@ -1754,6 +1829,51 @@ pub(crate) mod tests {
     use super::*;
     use std::sync::Arc;
 
+    #[cfg(all(feature = "hf-hub", feature = "onnx"))]
+    #[test]
+    fn listed_files_named_like_external_data_are_linked_beside_the_model() {
+        for (name, data) in [
+            ("model.onnx_data", true),
+            ("Constant_7_attr__value", true),
+            ("config.json", false),
+            ("tokenizer.json", false),
+        ] {
+            assert_eq!(is_external_data(std::path::Path::new(name)), data, "{name}");
+        }
+    }
+
+    #[cfg(all(feature = "hf-hub", feature = "onnx"))]
+    #[test]
+    fn the_external_data_of_a_model_is_every_location_it_names() {
+        let entry = |key: &str, value: &str| {
+            let mut bytes = vec![0x0a, key.len() as u8];
+            bytes.extend(key.as_bytes());
+            bytes.extend([0x12, value.len() as u8]);
+            bytes.extend(value.as_bytes());
+            bytes
+        };
+        let long = "w".repeat(200);
+        let mut model = b"graph".to_vec();
+        for (key, value) in [
+            ("location", "model.onnx_data"),
+            ("offset", "0"),
+            ("location", "Constant_7_attr__value"),
+            ("location", "model.onnx_data"),
+        ] {
+            model.extend(entry(key, value));
+        }
+        // A length of 200 takes two bytes.
+        model.extend(b"\x0a\x08location\x12\xc8\x01");
+        model.extend(long.as_bytes());
+        let expected = ["model.onnx_data", "Constant_7_attr__value", long.as_str()];
+        assert_eq!(external_data_locations(&model[..]).unwrap(), expected);
+        // Chunks that split every entry.
+        assert_eq!(locations_in_chunks(&model[..], 5).unwrap(), expected);
+        assert!(external_data_locations(&b"graph"[..]).unwrap().is_empty());
+        let cut = b"\x0a\x08location\x12\x09cut";
+        assert!(external_data_locations(&cut[..]).unwrap().is_empty());
+    }
+
     #[cfg(all(feature = "hf-hub", unix))]
     #[test]
     fn a_model_is_linked_beside_its_data_when_the_cache_keeps_them_apart() {
@@ -1773,13 +1893,10 @@ pub(crate) mod tests {
             snapshot.join("model.onnx_data"),
         );
 
-        // Data in the model's own shard is linked too, and a config file beside it is not.
+        // Data in the model's own shard is linked too.
         std::fs::write(blobs.join("aa/constant"), b"constant").unwrap();
         symlink(blobs.join("aa/constant"), snapshot.join("Constant_7")).unwrap();
-        std::fs::write(blobs.join("bb/config"), b"{}").unwrap();
-        symlink(blobs.join("bb/config"), snapshot.join("config.json")).unwrap();
-        let config = snapshot.join("config.json");
-        let files = [data.clone(), snapshot.join("Constant_7"), config.clone()];
+        let files = [data.clone(), snapshot.join("Constant_7")];
 
         let linked = colocate(model.clone(), &files).unwrap();
         assert_eq!(linked, snapshot.join(".fastembed-onnx/model.onnx"));
@@ -1787,11 +1904,8 @@ pub(crate) mod tests {
         let beside = |name| std::fs::read(linked.with_file_name(name)).unwrap();
         assert_eq!(beside("model.onnx_data"), b"weights");
         assert_eq!(beside("Constant_7"), b"constant");
-        assert!(!linked.with_file_name("config.json").exists());
         // A second load finds the links in place.
         assert_eq!(colocate(model.clone(), &files).unwrap(), linked);
-        // A config file apart from the model changes nothing.
-        assert_eq!(colocate(model.clone(), &[config]).unwrap(), model);
 
         // Files whose real paths share a directory load as they are.
         std::fs::remove_file(&data).unwrap();

@@ -47,6 +47,8 @@ ort = { version = "=2.0.0-rc.15", default-features = false, optional = true, fea
 safetensors = "0.8.0"
 half = "2"
 serde_json = { version = "1" }
+# Finds the external data files that an ONNX model names.
+memchr = { version = "2", optional = true }
 serde = { version = "1", features = ["derive"] }
 tokenizers = "1.0.0"
 # BM25
@@ -74,7 +76,7 @@ fancy-regex = ["tokenizers/regex"]
 # TextRerank) and the ONNX Runtime they run on. Every `ort-*` feature turns it on.
 onnx = ["dep:ort", "dep:ndarray"]
 
-hf-hub = ["dep:hf-hub", "hf-hub?/ureq", "dep:ureq"]
+hf-hub = ["dep:hf-hub", "hf-hub?/ureq", "dep:ureq", "dep:memchr"]
 # TLS for model downloads, which can carry HF_TOKEN. `hf-hub-rustls-tls` (the default) uses rustls
 # with aws-lc-rs, which offers the hybrid post-quantum X25519MLKEM768 key exchange on every
 # platform, unless the application installs another rustls CryptoProvider as the process default.

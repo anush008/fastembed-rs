@@ -18,11 +18,11 @@ use crate::{
 use std::path::PathBuf;
 use tokenizers::Tokenizer;
 
-#[cfg(feature = "hf-hub")]
-use super::TextInitOptions;
 use super::{
     output, InitOptionsUserDefined, TextEmbedding, UserDefinedEmbeddingModel, DEFAULT_BATCH_SIZE,
 };
+#[cfg(feature = "hf-hub")]
+use super::{HfModel, TextInitOptions};
 
 impl TextEmbedding {
     /// Try to create a new TextEmbedding instance
@@ -105,6 +105,135 @@ impl TextEmbedding {
         Ok(model)
     }
 
+    /// Downloads a sentence-transformers model from the Hugging Face Hub, if it is not in the
+    /// cache, and loads it: `onnx/model.onnx` or `model.onnx` with its external data, the
+    /// tokenizer, the pooling of `1_Pooling/config.json`, the `max_seq_length` of
+    /// `sentence_bert_config.json` and the query and document prompts of
+    /// `config_sentence_transformers.json`, which [`Self::query_embed`] and
+    /// [`Self::passage_embed`] add. [`Self::embed`] adds the prompt that `default_prompt_name`
+    /// names, if any. Vectors are L2-normalized.
+    ///
+    /// Use it for a model that [`EmbeddingModel`] doesn't list. The cache is the one of
+    /// [`TextInitOptions`]. Pass an [`HfModel`] to pin a commit, or to give the pooling of the
+    /// model card for a repo without `1_Pooling/config.json`.
+    #[cfg(feature = "hf-hub")]
+    pub fn from_hf(model: impl Into<HfModel>, options: InitOptionsUserDefined) -> Result<Self> {
+        let HfModel {
+            repo_id,
+            revision,
+            pooling,
+        } = model.into();
+        let repo_id = repo_id.as_str();
+        let repo = crate::common::pull_from_hf_revision(
+            repo_id.to_string(),
+            revision,
+            PathBuf::from(crate::common::get_cache_dir()),
+            true,
+        )?;
+        let tokenizer_path = repo.file("tokenizer.json")?;
+        let optional = |file: &str| -> Result<Option<PathBuf>> {
+            repo.get_optional(file, &tokenizer_path)
+                .map_err(|e| Error::ModelRetrieval {
+                    repo: repo_id.to_string(),
+                    file: file.to_string(),
+                    source: Box::new(e),
+                })
+        };
+        let json = |file: &str| -> Result<Option<serde_json::Value>> {
+            let Some(path) = optional(file)? else {
+                return Ok(None);
+            };
+            let bytes = std::fs::read(&path).map_err(|e| crate::common::read_error(&path, e))?;
+            serde_json::from_slice(&bytes)
+                .map(Some)
+                .map_err(|e| Error::Other(format!("{file} of {repo_id}: {e}")))
+        };
+
+        let mut model_file = None;
+        for file in ["onnx/model.onnx", "model.onnx"] {
+            if let Some(path) = optional(file)? {
+                model_file = Some((file, path));
+                break;
+            }
+        }
+        let (model_name, model_path) = model_file.ok_or_else(|| {
+            Error::InvalidArgument(format!(
+                "{repo_id} has no onnx/model.onnx or model.onnx. Export it to ONNX and load it \
+                with try_new_from_user_defined"
+            ))
+        })?;
+        let graph = std::fs::File::open(&model_path)
+            .and_then(crate::common::external_data_locations)
+            .map_err(|e| crate::common::read_error(&model_path, e))?;
+        let dir = model_name.rsplit_once('/').map_or("", |(dir, _)| dir);
+        let mut data = Vec::new();
+        for location in graph {
+            let inside = std::path::Path::new(&location)
+                .components()
+                .all(|part| matches!(part, std::path::Component::Normal(_)));
+            // Not a file of the repo, such as a `location` in the model's metadata.
+            if !inside || location.contains('\\') {
+                continue;
+            }
+            let file = if dir.is_empty() {
+                location
+            } else {
+                format!("{dir}/{location}")
+            };
+            data.extend(optional(&file)?);
+        }
+        let model_path = crate::common::colocate(model_path, &data)?;
+
+        let (mut session_builder, max_length, sessions) = options.into_session_builder()?;
+        let session = SessionPool::build(sessions, || {
+            Ok(session_builder.commit_from_file(&model_path)?)
+        })?;
+        let outputs: Vec<String> = session
+            .get()
+            .outputs()
+            .iter()
+            .map(|output| output.name().to_string())
+            .collect();
+
+        let modules = json("modules.json")?;
+        let pooling_config = json("1_Pooling/config.json")?;
+        let max_seq_length = json("sentence_bert_config.json")?
+            .and_then(|config| config["max_seq_length"].as_u64())
+            .map_or(max_length, |length| max_length.min(length as usize));
+        let config = json("config_sentence_transformers.json")?.unwrap_or_default();
+        let prompts = &config["prompts"];
+        let prompt = |names: &[&str]| names.iter().find_map(|name| prompts[*name].as_str());
+        let default_prompt = config["default_prompt_name"]
+            .as_str()
+            .and_then(|name| prompt(&[name]));
+        // A role without a prompt of its own gets the default one, and an empty prompt is none.
+        let or_default = |role: Option<&str>| {
+            role.or(default_prompt)
+                .filter(|prompt| !prompt.is_empty())
+                .map(String::from)
+        };
+        let query_prompt = or_default(prompt(&["query"]));
+        let passage_prompt = or_default(prompt(&["document", "passage", "corpus"]));
+        let default_prompt = or_default(None);
+        let prompted =
+            query_prompt.is_some() || passage_prompt.is_some() || default_prompt.is_some();
+        let (pooling, output_key) = pipeline(
+            repo_id,
+            &outputs,
+            modules.as_ref(),
+            pooling_config.as_ref(),
+            pooling,
+            prompted,
+        )?;
+
+        let tokenizer = load_tokenizer_hf_hub(repo, max_seq_length)?;
+        let mut model = Self::new(tokenizer, session, pooling, output_key);
+        model.query_prompt = query_prompt;
+        model.passage_prompt = passage_prompt;
+        model.default_prompt = default_prompt;
+        Ok(model)
+    }
+
     /// Create a TextEmbedding instance from model files provided by the user.
     ///
     /// This can be used for 'bring your own' embedding models
@@ -156,6 +285,7 @@ impl TextEmbedding {
             output_key,
             query_prompt: None,
             passage_prompt: None,
+            default_prompt: None,
             dim: None,
             matryoshka: None,
             output_dim: None,
@@ -417,10 +547,21 @@ impl TextEmbedding {
             .map(|truncation| truncation.max_length)
     }
 
-    /// Token count of each text before truncation, special tokens included. Counts above
-    /// [`Self::max_length`] mean the text gets truncated when embedded.
+    /// Token count of each text before truncation, special tokens included, with the prompt that
+    /// [`Self::embed`] adds. Counts above [`Self::max_length`] mean the text gets truncated when
+    /// embedded.
     pub fn token_counts<S: AsRef<str>>(&self, texts: impl AsRef<[S]>) -> Result<Vec<usize>> {
-        token_counts(&self.tokenizer, texts.as_ref())
+        match &self.default_prompt {
+            Some(prompt) => {
+                let texts: Vec<String> = texts
+                    .as_ref()
+                    .iter()
+                    .map(|text| format!("{prompt}{}", text.as_ref()))
+                    .collect();
+                token_counts(&self.tokenizer, &texts)
+            }
+            None => token_counts(&self.tokenizer, texts.as_ref()),
+        }
     }
 
     /// Method to generate the raw session outputs wrapped in an [`EmbeddingOutput`]
@@ -453,7 +594,7 @@ impl TextEmbedding {
 
         let batches = texts
             .chunks(batch_size)
-            .map(|batch| self.run_batch(batch, None, self.task))
+            .map(|batch| self.run_batch(batch, self.default_prompt.as_deref(), self.task))
             .collect::<Result<Vec<_>>>()?;
 
         Ok(EmbeddingOutput::new(batches))
@@ -543,7 +684,8 @@ impl TextEmbedding {
         texts: impl AsRef<[S]>,
         batch_size: Option<usize>,
     ) -> Result<Vec<Embedding>> {
-        self.embed_with_prompt(None, self.task, texts.as_ref(), batch_size)
+        let prompt = self.default_prompt.as_deref();
+        self.embed_with_prompt(prompt, self.task, texts.as_ref(), batch_size)
     }
 
     /// Like [`TextEmbedding::embed`], with [`ModelInfo::query_prompt`] put before each text.
@@ -675,9 +817,194 @@ fn matryoshka(model: &EmbeddingModel) -> Option<output::Matryoshka> {
     }
 }
 
+/// The pooling that a sentence-transformers `1_Pooling/config.json` turns on.
+/// The pooling and output of a sentence-transformers model whose ONNX export has `outputs`, or
+/// an error when fastembed can't compute what sentence-transformers does.
+#[cfg(feature = "hf-hub")]
+fn pipeline(
+    repo_id: &str,
+    outputs: &[String],
+    modules: Option<&serde_json::Value>,
+    pooling_config: Option<&serde_json::Value>,
+    pooling: Option<Pooling>,
+    prompted: bool,
+) -> Result<(Option<Pooling>, Option<OutputKey>)> {
+    // An export with the whole sentence-transformers pipeline outputs the pooled vector.
+    if outputs.iter().any(|name| name == "sentence_embedding") {
+        return Ok((None, Some(OutputKey::ByName("sentence_embedding"))));
+    }
+    let unsupported: Vec<&str> = modules
+        .and_then(|m| m.as_array())
+        .into_iter()
+        .flatten()
+        .filter_map(|m| m["type"].as_str())
+        // By class name, which older and newer sentence-transformers put after different paths.
+        .filter(|kind| {
+            !matches!(
+                kind.rsplit('.').next(),
+                Some("Transformer" | "Pooling" | "Normalize")
+            )
+        })
+        .collect();
+    if !unsupported.is_empty() {
+        return Err(Error::InvalidArgument(format!(
+            "{repo_id} runs {} after the transformer, and its ONNX model has no \
+            sentence_embedding output that includes it",
+            unsupported.join(", ")
+        )));
+    }
+    let pooling = match pooling {
+        Some(pooling) => pooling,
+        None => pooling_config.and_then(pooling_of_config).ok_or_else(|| {
+            Error::InvalidArgument(format!(
+                "{repo_id} has no 1_Pooling/config.json with CLS, mean or last-token pooling. \
+                Pass the pooling of its model card with HfModel::with_pooling"
+            ))
+        })?,
+    };
+    // sentence-transformers then leaves the prompt's tokens out of the mean.
+    let include_prompt = pooling_config
+        .and_then(|config| config["include_prompt"].as_bool())
+        .unwrap_or(true);
+    if !include_prompt && prompted && pooling == Pooling::Mean {
+        return Err(Error::InvalidArgument(format!(
+            "{repo_id} leaves its prompts out of mean pooling, which fastembed doesn't do"
+        )));
+    }
+    Ok((Some(pooling), None))
+}
+
+/// The pooling that a sentence-transformers `1_Pooling/config.json` turns on, when it is one
+/// that fastembed has.
+#[cfg(feature = "hf-hub")]
+fn pooling_of_config(config: &serde_json::Value) -> Option<Pooling> {
+    // Newer sentence-transformers write `pooling_mode`, older ones a flag per mode.
+    let modes: Vec<&str> = match &config["pooling_mode"] {
+        serde_json::Value::String(mode) => vec![mode.as_str()],
+        serde_json::Value::Array(modes) => modes.iter().filter_map(|m| m.as_str()).collect(),
+        serde_json::Value::Null => config
+            .as_object()?
+            .iter()
+            .filter(|(_, on)| on.as_bool() == Some(true))
+            .filter_map(|(key, _)| key.strip_prefix("pooling_mode_"))
+            .collect(),
+        _ => return None,
+    };
+    match modes.as_slice() {
+        ["cls" | "cls_token"] => Some(Pooling::Cls),
+        ["mean" | "mean_tokens"] => Some(Pooling::Mean),
+        ["lasttoken"] => Some(Pooling::LastToken),
+        _ => None,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(feature = "hf-hub")]
+    #[test]
+    fn the_pooling_of_a_sentence_transformers_config_is_the_one_mode_it_turns_on() {
+        let config = |cls: bool, mean: bool, last: bool| {
+            serde_json::json!({
+                "word_embedding_dimension": 384,
+                "pooling_mode_cls_token": cls,
+                "pooling_mode_mean_tokens": mean,
+                "pooling_mode_max_tokens": false,
+                "pooling_mode_lasttoken": last,
+            })
+        };
+        assert_eq!(
+            pooling_of_config(&config(true, false, false)),
+            Some(Pooling::Cls)
+        );
+        assert_eq!(
+            pooling_of_config(&config(false, true, false)),
+            Some(Pooling::Mean)
+        );
+        assert_eq!(
+            pooling_of_config(&config(false, false, true)),
+            Some(Pooling::LastToken)
+        );
+        // Max pooling, or two modes at once, is not one fastembed runs.
+        assert_eq!(pooling_of_config(&config(false, false, false)), None);
+        assert_eq!(pooling_of_config(&config(true, true, false)), None);
+        let mut mean_and_max = config(false, true, false);
+        mean_and_max["pooling_mode_max_tokens"] = true.into();
+        assert_eq!(pooling_of_config(&mean_and_max), None);
+    }
+
+    #[cfg(feature = "hf-hub")]
+    #[test]
+    fn the_pooling_of_a_newer_sentence_transformers_config_is_its_pooling_mode() {
+        let config = |mode: serde_json::Value| serde_json::json!({ "pooling_mode": mode });
+        assert_eq!(pooling_of_config(&config("cls".into())), Some(Pooling::Cls));
+        assert_eq!(
+            pooling_of_config(&config(serde_json::json!(["lasttoken"]))),
+            Some(Pooling::LastToken)
+        );
+        assert_eq!(pooling_of_config(&config("max".into())), None);
+        assert_eq!(
+            pooling_of_config(&config(serde_json::json!(["mean", "max"]))),
+            None
+        );
+    }
+
+    #[cfg(feature = "hf-hub")]
+    #[test]
+    fn from_hf_refuses_a_pipeline_whose_vectors_it_cant_reproduce() {
+        let hidden = ["last_hidden_state".to_string()];
+        let mean = serde_json::json!({ "pooling_mode": "mean", "include_prompt": false });
+        let modules = serde_json::json!([
+            { "type": "sentence_transformers.models.Transformer" },
+            { "type": "sentence_transformers.models.Pooling" },
+            { "type": "sentence_transformers.models.Dense" },
+        ]);
+        let plan = |outputs: &[String], modules, prompted| {
+            pipeline("repo", outputs, modules, Some(&mean), None, prompted)
+        };
+
+        let dense = plan(&hidden, Some(&modules), false)
+            .unwrap_err()
+            .to_string();
+        assert!(
+            dense.contains("sentence_transformers.models.Dense"),
+            "{dense}"
+        );
+        let prompts = plan(&hidden, None, true).unwrap_err().to_string();
+        assert!(prompts.contains("leaves its prompts out"), "{prompts}");
+        assert_eq!(
+            plan(&hidden, None, false).unwrap(),
+            (Some(Pooling::Mean), None)
+        );
+        let newer = serde_json::json!([
+            { "type": "sentence_transformers.sentence_transformer.modules.transformer.Transformer" },
+            { "type": "sentence_transformers.sentence_transformer.modules.pooling.Pooling" },
+            { "type": "sentence_transformers.sentence_transformer.modules.normalize.Normalize" },
+        ]);
+        assert!(plan(&hidden, Some(&newer), false).is_ok());
+
+        // An export that includes the whole pipeline outputs the vector to use.
+        let pooled = ["sentence_embedding".to_string()];
+        assert_eq!(
+            plan(&pooled, Some(&modules), true).unwrap(),
+            (None, Some(OutputKey::ByName("sentence_embedding")))
+        );
+        let none = pipeline("repo", &hidden, None, None, None, false).unwrap_err();
+        assert!(none.to_string().contains("HfModel::with_pooling"), "{none}");
+        assert_eq!(
+            pipeline("repo", &hidden, None, None, Some(Pooling::Cls), false).unwrap(),
+            (Some(Pooling::Cls), None)
+        );
+    }
+
+    #[test]
+    fn token_counts_include_the_default_prompt() {
+        let mut model = token_ids_model(None, None);
+        let plain = model.token_counts(["hello"]).unwrap();
+        model.default_prompt = Some("hello hello ".to_string());
+        assert_eq!(model.token_counts(["hello"]).unwrap(), [plain[0] + 2]);
+    }
 
     #[test]
     fn quantized_variants_have_explicit_pooling() {
@@ -782,9 +1109,14 @@ mod tests {
 
     #[test]
     fn embed_gives_the_vectors_of_transform_in_one_batch() {
-        let model = token_ids_model(None, None);
+        let mut model = token_ids_model(None, None);
         let texts = ["hello", "hello hello hello", "hello hello"];
-        for batch_size in [None, Some(usize::MAX)] {
+        for (default_prompt, batch_size) in [
+            (None, None),
+            (None, Some(usize::MAX)),
+            (Some("hello "), None),
+        ] {
+            model.default_prompt = default_prompt.map(String::from);
             let embedded = model.embed(texts, batch_size).unwrap();
             let transformed = model
                 .transform(texts, batch_size)
@@ -795,8 +1127,9 @@ mod tests {
                     None,
                 ))
                 .unwrap();
-            assert_eq!(embedded, transformed, "batch size {batch_size:?}");
+            assert_eq!(embedded, transformed, "{default_prompt:?}, {batch_size:?}");
         }
+        model.default_prompt = None;
         // One text alone: its ids 0, 2 and 1, normalized.
         let alone = &model.embed(["hello"], None).unwrap()[0];
         let norm = 5f32.sqrt();

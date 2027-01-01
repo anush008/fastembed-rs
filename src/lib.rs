@@ -180,6 +180,8 @@ pub use crate::models::ModelTrait;
 // For Text Embedding
 #[cfg(feature = "onnx")]
 pub use crate::models::text_embedding::EmbeddingModel;
+#[cfg(all(feature = "onnx", feature = "hf-hub"))]
+pub use crate::text_embedding::HfModel;
 #[cfg(feature = "onnx")]
 pub use crate::text_embedding::{
     ExternalInitializerFile, InitOptionsUserDefined, TextEmbedding, TextInitOptions,
