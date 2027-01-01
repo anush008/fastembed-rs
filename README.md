@@ -465,7 +465,7 @@ curl http://127.0.0.1:8080/v1/rerank -H "content-type: application/json" \
   -d '{"query": "what is a panda?", "documents": ["hi", "The giant panda is a bear."], "top_n": 1}'
 ```
 
-The server embeds text, not token ids, and refuses a text longer than the model's `max_length` instead of truncating it. Rerank scores each query and document pair up to the reranker's `max_length` (512 tokens by default) and ignores the rest. LangChain's `OpenAIEmbeddings` sends token ids unless you pass `check_embedding_ctx_length=False`.
+The server embeds text, not token ids, and refuses a text longer than the model's `max_length` instead of truncating it. Rerank scores each query and document pair up to the reranker's `max_length` (512 tokens by default) and ignores the rest. Past 64 requests in flight, it answers with a 503, and it drops a request whose body stalls for 10 seconds. LangChain's `OpenAIEmbeddings` sends token ids unless you pass `check_embedding_ctx_length=False`.
 
 ### Any Sentence Transformers Model on the Hub
 
