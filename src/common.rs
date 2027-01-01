@@ -589,28 +589,35 @@ fn add_special_token(
     }
 }
 
-/// [`decode_upright`], which goes by the file extension. When that fails, the file's content
-/// names the format instead. The first error is the one returned.
+/// Decodes an image and turns it upright as its EXIF orientation says.
 #[cfg(any(feature = "image-models", feature = "qwen3-vl"))]
 pub(crate) fn decode_upright<R: std::io::BufRead + std::io::Seek>(
     reader: image::ImageReader<R>,
 ) -> image::ImageResult<image::DynamicImage> {
     use image::ImageDecoder;
     let mut decoder = reader.into_decoder()?;
-    // Phone cameras store photos sideways, with an EXIF tag that says how to turn them.
-    let orientation = decoder.orientation()?;
+    // Phone cameras store photos sideways, with an EXIF tag that says how to turn them. Broken
+    // metadata leaves the image as stored.
+    let orientation = decoder
+        .orientation()
+        .unwrap_or(image::metadata::Orientation::NoTransforms);
     // A quarter turn can't be done in place, so it makes a second copy of the image.
     use image::metadata::Orientation::*;
     let copies = match orientation {
         Rotate90 | Rotate270 | Rotate90FlipH | Rotate270FlipH => 2,
         _ => 1,
     };
-    image::Limits::default().reserve(copies * decoder.total_bytes())?;
+    // As in `ImageReader::decode`, the decoder gets what is left of the limits.
+    let mut limits = image::Limits::default();
+    limits.reserve(decoder.total_bytes().saturating_mul(copies))?;
+    decoder.set_limits(limits)?;
     let mut image = image::DynamicImage::from_decoder(decoder)?;
     image.apply_orientation(orientation);
     Ok(image)
 }
 
+/// [`decode_upright`], which goes by the file extension. When that fails, the file's content
+/// names the format instead. The first error is the one returned.
 #[cfg(any(feature = "image-models", feature = "qwen3-vl"))]
 pub(crate) fn decode_image(
     path: &std::path::Path,
