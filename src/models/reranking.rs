@@ -109,14 +109,24 @@ impl FromStr for RerankerModel {
     type Err = crate::Error;
 
     fn from_str(s: &str) -> Result<Self, Self::Err> {
-        reranker_model_list()
-            .into_iter()
-            .find(|m| m.model_code.eq_ignore_ascii_case(s))
-            .map(|m| m.model)
+        let mut models = reranker_model_list();
+        let by_code = models
+            .iter()
+            .position(|m| m.model_code.eq_ignore_ascii_case(s));
+        by_code
+            .or_else(|| {
+                models
+                    .iter()
+                    .position(|m| format!("{:?}", m.model).eq_ignore_ascii_case(s))
+            })
+            .map(|i| models.swap_remove(i).model)
             .ok_or_else(|| crate::Error::UnknownModel {
                 kind: "reranker model",
                 name: s.to_string(),
-                expected: format!("a model code such as {}", Self::default()),
+                expected: format!(
+                    "a model code such as {0} or a name such as {0:?}",
+                    Self::default()
+                ),
             })
     }
 }

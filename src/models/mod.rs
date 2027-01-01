@@ -74,3 +74,40 @@ impl ModelTrait for bgem3::Bgem3Model {
         map.get(model)
     }
 }
+
+#[cfg(all(test, feature = "onnx"))]
+mod tests {
+    use super::*;
+    use std::{fmt::Debug, str::FromStr};
+
+    fn parses_from_name_and_display<M: FromStr + Debug + std::fmt::Display + PartialEq>(
+        models: impl IntoIterator<Item = M>,
+    ) where
+        M::Err: Debug,
+    {
+        for model in models {
+            assert_eq!(format!("{model:?}").parse::<M>().unwrap(), model);
+            assert_eq!(model.to_string().parse::<M>().unwrap(), model);
+        }
+    }
+
+    fn models<M>(list: Vec<ModelInfo<M>>) -> impl Iterator<Item = M> {
+        list.into_iter().map(|m| m.model)
+    }
+
+    #[test]
+    fn models_parse_from_their_name_and_their_display() {
+        parses_from_name_and_display(crate::models::text_embedding::all_variants());
+        parses_from_name_and_display(models(bgem3::models_list()));
+        parses_from_name_and_display(models(image_embedding::models_list()));
+        parses_from_name_and_display(models(late_interaction::models_list()));
+        parses_from_name_and_display(models(sparse::models_list()));
+        parses_from_name_and_display(
+            reranking::reranker_model_list()
+                .into_iter()
+                .map(|m| m.model),
+        );
+        #[cfg(feature = "image-models")]
+        parses_from_name_and_display(models(late_interaction_multimodal::models_list()));
+    }
+}
