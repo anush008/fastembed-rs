@@ -189,7 +189,14 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let mut name = "BGESmallENV15".to_string();
     let mut reranker_name = None;
     let mut address = "127.0.0.1:8080".to_string();
-    let mut args = std::env::args().skip(1);
+    let mut args = std::env::args().skip(1).peekable();
+    // The model and address can also come first, without flags.
+    if let Some(model) = args.next_if(|arg| !arg.starts_with("--")) {
+        name = model;
+    }
+    if let Some(value) = args.next_if(|arg| !arg.starts_with("--")) {
+        address = value;
+    }
     while let Some(flag) = args.next() {
         let value = args.next().ok_or(format!("{flag} needs a value"))?;
         match flag.as_str() {
