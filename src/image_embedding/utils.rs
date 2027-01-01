@@ -511,22 +511,24 @@ mod tests {
     #[test]
     fn pad_to_square_crops_long_edges_and_pads_short_ones() {
         let pad = PadToSquare { size: 4, fill: 7 };
-        let mut wide = RgbImage::new(9, 2);
-        for (x, _, pixel) in wide.enumerate_pixels_mut() {
-            *pixel = image::Rgb([x as u8; 3]);
+        // Crop offsets of 2.5 and 3.5 round half to even, as torchvision's CenterCrop does.
+        for (width, offset) in [(9, 2), (11, 4)] {
+            let mut wide = RgbImage::new(width, 2);
+            for (x, _, pixel) in wide.enumerate_pixels_mut() {
+                *pixel = image::Rgb([x as u8; 3]);
+            }
+            let out = pad
+                .transform(TransformData::Image(wide.into()))
+                .unwrap()
+                .image()
+                .unwrap()
+                .into_rgb8();
+            assert_eq!(out.dimensions(), (4, 4));
+            assert_eq!(out.get_pixel(0, 0).0, [offset; 3]);
+            assert_eq!(out.get_pixel(3, 1).0, [offset + 3; 3]);
+            // The image sits at the top left, and the rest is filled.
+            assert_eq!(out.get_pixel(0, 2).0, [7; 3]);
         }
-        let out = pad
-            .transform(TransformData::Image(wide.into()))
-            .unwrap()
-            .image()
-            .unwrap()
-            .into_rgb8();
-        assert_eq!(out.dimensions(), (4, 4));
-        // (9 - 4) / 2 = 2.5 rounds to 2, as torchvision's CenterCrop does.
-        assert_eq!(out.get_pixel(0, 0).0, [2; 3]);
-        assert_eq!(out.get_pixel(3, 1).0, [5; 3]);
-        // The image sits at the top left, and the rest is filled.
-        assert_eq!(out.get_pixel(0, 2).0, [7; 3]);
     }
 
     #[test]
