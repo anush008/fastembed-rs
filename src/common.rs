@@ -1390,6 +1390,11 @@ pub(crate) fn init_session_builder(
     if let Some(threads) = threads {
         builder = builder.with_intra_threads(threads).map_err(builder_error)?;
     }
+    // Idle threads spin briefly before they sleep, so one short text doesn't wait for them to
+    // wake between operators. A `session_config` entry can turn it off.
+    builder = builder
+        .with_intra_op_spinning(true)
+        .map_err(builder_error)?;
 
     for (key, value) in session_config {
         builder = builder
