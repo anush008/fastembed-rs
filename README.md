@@ -446,11 +446,11 @@ let embeddings = tokio::task::spawn_blocking(move || model.embed(texts, None)).a
 
 ### OpenAI-compatible server
 
-[examples/openai-server](examples/openai-server) serves a model at `/v1/embeddings` in the format of OpenAI's embeddings API, so OpenAI clients and tools that take a base URL can get vectors from it. It takes a model name from this crate or a Hugging Face Hub id, and an address:
+[examples/openai-server](examples/openai-server) serves a model at `/v1/embeddings` in the format of OpenAI's embeddings API, so OpenAI clients and tools that take a base URL can get vectors from it. `--model` takes a model name from this crate or a Hugging Face Hub id. `--reranker` adds a `/v1/rerank` endpoint in the format Cohere and Jina use:
 
 ```bash
 cd examples/openai-server
-cargo run --release -- BGESmallENV15 127.0.0.1:8080
+cargo run --release -- --model BGESmallENV15 --reranker BAAI/bge-reranker-base --address 127.0.0.1:8080
 ```
 
 ```python
@@ -460,7 +460,12 @@ client = OpenAI(base_url="http://127.0.0.1:8080/v1", api_key="unused")
 vectors = client.embeddings.create(model="bge-small", input=["hello world"])
 ```
 
-The server embeds text, not token ids, and refuses a text longer than the model's `max_length` instead of truncating it. LangChain's `OpenAIEmbeddings` sends token ids unless you pass `check_embedding_ctx_length=False`.
+```bash
+curl http://127.0.0.1:8080/v1/rerank -H "content-type: application/json" \
+  -d '{"query": "what is a panda?", "documents": ["hi", "The giant panda is a bear."], "top_n": 1}'
+```
+
+The server embeds text, not token ids, and refuses a text longer than the model's `max_length` instead of truncating it. Rerank scores each query and document pair up to the reranker's `max_length` (512 tokens by default) and ignores the rest. LangChain's `OpenAIEmbeddings` sends token ids unless you pass `check_embedding_ctx_length=False`.
 
 ### Any Sentence Transformers Model on the Hub
 
