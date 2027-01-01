@@ -61,6 +61,7 @@ pub type Embedding = Vec<f32>;
 #[non_exhaustive]
 pub enum Error {
     #[error("Failed to retrieve '{file}' from {repo}")]
+    #[non_exhaustive]
     ModelRetrieval {
         /// The Hugging Face repo, such as `Qdrant/all-MiniLM-L6-v2-onnx`.
         repo: String,
