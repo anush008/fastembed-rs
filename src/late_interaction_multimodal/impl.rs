@@ -169,10 +169,10 @@ impl LateInteractionMultimodalEmbedding {
         batch_size: Option<usize>,
     ) -> Result<Vec<Vec<Embedding>>> {
         self.embed_with(images, batch_size, |bytes| {
-            image::ImageReader::new(Cursor::new(bytes))
-                .with_guessed_format()?
-                .decode()
-                .map_err(|err| Error::ImageDecode(err.to_string()))
+            crate::common::decode_upright(
+                image::ImageReader::new(Cursor::new(bytes)).with_guessed_format()?,
+            )
+            .map_err(|err| Error::ImageDecode(err.to_string()))
         })
     }
 

@@ -182,10 +182,10 @@ impl ImageEmbedding {
             .chunks(batch_size)
             .map(|batch| {
                 let inputs = self.preprocess_batch(batch.to_vec(), |img| {
-                    image::ImageReader::new(Cursor::new(img))
-                        .with_guessed_format()?
-                        .decode()
-                        .map_err(|err| Error::ImageDecode(err.to_string()))
+                    crate::common::decode_upright(
+                        image::ImageReader::new(Cursor::new(img)).with_guessed_format()?,
+                    )
+                    .map_err(|err| Error::ImageDecode(err.to_string()))
                 })?;
 
                 self.embed_preprocessed(inputs)

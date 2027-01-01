@@ -2606,11 +2606,12 @@ impl Qwen3VLEmbedding {
     pub fn embed_image_bytes(&self, images: &[&[u8]]) -> Result<Vec<Vec<f32>>> {
         let mut image_inputs = Vec::with_capacity(images.len());
         for bytes in images {
-            let image = image::ImageReader::new(Cursor::new(bytes))
-                .with_guessed_format()
-                .map_err(map_err)?
-                .decode()
-                .map_err(map_err)?;
+            let image = crate::common::decode_upright(
+                image::ImageReader::new(Cursor::new(bytes))
+                    .with_guessed_format()
+                    .map_err(map_err)?,
+            )
+            .map_err(map_err)?;
             image_inputs.push(Some(image));
         }
         let text_inputs: Vec<Option<String>> = (0..images.len()).map(|_| None).collect();

@@ -589,14 +589,28 @@ fn add_special_token(
     }
 }
 
-/// `reader.decode()`, which goes by the file extension. When that fails, the file's content
+/// [`decode_upright`], which goes by the file extension. When that fails, the file's content
 /// names the format instead. The first error is the one returned.
+#[cfg(any(feature = "image-models", feature = "qwen3-vl"))]
+pub(crate) fn decode_upright<R: std::io::BufRead + std::io::Seek>(
+    reader: image::ImageReader<R>,
+) -> image::ImageResult<image::DynamicImage> {
+    use image::ImageDecoder;
+    let mut decoder = reader.into_decoder()?;
+    image::Limits::default().reserve(decoder.total_bytes())?;
+    // Phone cameras store photos sideways, with an EXIF tag that says how to turn them.
+    let orientation = decoder.orientation()?;
+    let mut image = image::DynamicImage::from_decoder(decoder)?;
+    image.apply_orientation(orientation);
+    Ok(image)
+}
+
 #[cfg(any(feature = "image-models", feature = "qwen3-vl"))]
 pub(crate) fn decode_image(
     path: &std::path::Path,
     reader: image::ImageReader<std::io::BufReader<std::fs::File>>,
 ) -> image::ImageResult<image::DynamicImage> {
-    let by_extension = match reader.decode() {
+    let by_extension = match decode_upright(reader) {
         Ok(image) => return Ok(image),
         Err(err) => err,
     };
@@ -607,7 +621,7 @@ pub(crate) fn decode_image(
     image::ImageReader::open(path)
         .and_then(|reader| reader.with_guessed_format())
         .ok()
-        .and_then(|reader| reader.decode().ok())
+        .and_then(|reader| decode_upright(reader).ok())
         .filter(|image| image.width() > 0 && image.height() > 0)
         .ok_or(by_extension)
 }
@@ -1463,6 +1477,35 @@ pub(crate) mod image_tests {
     fn extension_error(path: &Path) -> String {
         let reader = image::ImageReader::open(path).unwrap();
         reader.decode().unwrap_err().to_string()
+    }
+
+    fn jpeg_with_orientation(orientation: u8) -> Vec<u8> {
+        use image::ImageEncoder;
+        let exif = [
+            b"MM\0*\0\0\0\x08\0\x01\x01\x12\0\x03\0\0\0\x01\0".as_slice(),
+            &[orientation, 0, 0, 0, 0, 0, 0],
+        ]
+        .concat();
+        let mut bytes = Vec::new();
+        let mut encoder = image::codecs::jpeg::JpegEncoder::new(&mut bytes);
+        encoder.set_exif_metadata(exif).unwrap();
+        encoder
+            .write_image(&[0; 3 * 2 * 3], 3, 2, image::ExtendedColorType::Rgb8)
+            .unwrap();
+        bytes
+    }
+
+    #[test]
+    fn photos_are_turned_upright_by_their_exif_orientation() {
+        let files = Files::new("decode-exif");
+        for (orientation, size) in [(1, (3, 2)), (3, (3, 2)), (6, (2, 3)), (8, (2, 3))] {
+            let bytes = jpeg_with_orientation(orientation);
+            let image = decode(&files.write("photo.jpg", &bytes)).unwrap();
+            assert_eq!((image.width(), image.height()), size, "{orientation}");
+            let reader = image::ImageReader::new(std::io::Cursor::new(&bytes));
+            let image = super::decode_upright(reader.with_guessed_format().unwrap()).unwrap();
+            assert_eq!((image.width(), image.height()), size, "{orientation}");
+        }
     }
 
     #[test]
