@@ -202,19 +202,19 @@ impl TextEmbedding {
             .map_or(max_length, |length| max_length.min(length as usize));
         let config = json("config_sentence_transformers.json")?.unwrap_or_default();
         let prompts = &config["prompts"];
-        let prompt = |names: &[&str]| {
-            names
-                .iter()
-                .find_map(|name| prompts[*name].as_str())
-                .filter(|prompt| !prompt.is_empty())
-                .map(String::from)
-        };
-
-        let query_prompt = prompt(&["query"]);
-        let passage_prompt = prompt(&["document", "passage", "corpus"]);
+        let prompt = |names: &[&str]| names.iter().find_map(|name| prompts[*name].as_str());
         let default_prompt = config["default_prompt_name"]
             .as_str()
             .and_then(|name| prompt(&[name]));
+        // A role without a prompt of its own gets the default one, and an empty prompt is none.
+        let or_default = |role: Option<&str>| {
+            role.or(default_prompt)
+                .filter(|prompt| !prompt.is_empty())
+                .map(String::from)
+        };
+        let query_prompt = or_default(prompt(&["query"]));
+        let passage_prompt = or_default(prompt(&["document", "passage", "corpus"]));
+        let default_prompt = or_default(None);
         let prompted =
             query_prompt.is_some() || passage_prompt.is_some() || default_prompt.is_some();
         let (pooling, output_key) = pipeline(
