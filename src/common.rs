@@ -1492,6 +1492,7 @@ pub(crate) mod image_tests {
         reader.decode().unwrap_err().to_string()
     }
 
+    /// A 32x16 JPEG, white on its left half and black on its right.
     fn jpeg_with_orientation(orientation: u8) -> Vec<u8> {
         use image::ImageEncoder;
         let exif = [
@@ -1499,25 +1500,48 @@ pub(crate) mod image_tests {
             &[orientation, 0, 0, 0, 0, 0, 0],
         ]
         .concat();
+        let pixels =
+            image::GrayImage::from_fn(32, 16, |x, _| image::Luma([if x < 16 { 255 } else { 0 }]));
         let mut bytes = Vec::new();
         let mut encoder = image::codecs::jpeg::JpegEncoder::new(&mut bytes);
         encoder.set_exif_metadata(exif).unwrap();
         encoder
-            .write_image(&[0; 3 * 2 * 3], 3, 2, image::ExtendedColorType::Rgb8)
+            .write_image(&pixels, 32, 16, image::ExtendedColorType::L8)
             .unwrap();
         bytes
     }
 
     #[test]
     fn photos_are_turned_upright_by_their_exif_orientation() {
+        // Where the white half ends up, as (column, row) in 16 px cells, and the size.
+        let upright = [
+            (1, (0, 0), (32, 16)),
+            (2, (1, 0), (32, 16)),
+            (3, (1, 0), (32, 16)),
+            (4, (0, 0), (32, 16)),
+            (5, (0, 0), (16, 32)),
+            (6, (0, 0), (16, 32)),
+            (7, (0, 1), (16, 32)),
+            (8, (0, 1), (16, 32)),
+        ];
         let files = Files::new("decode-exif");
-        for (orientation, size) in [(1, (3, 2)), (3, (3, 2)), (6, (2, 3)), (8, (2, 3))] {
+        for (orientation, (column, row), size) in upright {
             let bytes = jpeg_with_orientation(orientation);
-            let image = decode(&files.write("photo.jpg", &bytes)).unwrap();
-            assert_eq!((image.width(), image.height()), size, "{orientation}");
+            let from_file = decode(&files.write("photo.jpg", &bytes)).unwrap();
             let reader = image::ImageReader::new(std::io::Cursor::new(&bytes));
-            let image = super::decode_upright(reader.with_guessed_format().unwrap()).unwrap();
-            assert_eq!((image.width(), image.height()), size, "{orientation}");
+            let from_bytes = super::decode_upright(reader.with_guessed_format().unwrap()).unwrap();
+            for image in [from_file, from_bytes] {
+                assert_eq!((image.width(), image.height()), size, "{orientation}");
+                let image = image.into_luma8();
+                let white = image.get_pixel(column * 16 + 8, row * 16 + 8)[0];
+                let (x, y) = if size.0 > size.1 {
+                    (1 - column, 0)
+                } else {
+                    (0, 1 - row)
+                };
+                let black = image.get_pixel(x * 16 + 8, y * 16 + 8)[0];
+                assert!(white > 200 && black < 50, "{orientation}");
+            }
         }
     }
 
