@@ -699,6 +699,25 @@ mod tests {
         TextEmbedding::try_new_from_user_defined(model, Default::default()).unwrap()
     }
 
+    #[cfg(feature = "hf-hub")]
+    #[test]
+    fn qwen3_embeds_queries_with_its_instruction_and_shortens_to_32() {
+        for model in [
+            EmbeddingModel::Qwen3Embedding06B,
+            EmbeddingModel::Qwen3Embedding06BQ,
+        ] {
+            let info = TextEmbedding::get_model_info(&model).unwrap();
+            assert!(info.query_prompt.as_deref().is_some_and(|prompt| prompt
+                .starts_with("Instruct: ")
+                && prompt.ends_with("\nQuery:")));
+            assert_eq!(matryoshka(&model).map(|m| m.min_dim), Some(32));
+            assert_eq!(
+                TextEmbedding::get_default_pooling_method(&model),
+                Some(Pooling::LastToken)
+            );
+        }
+    }
+
     #[test]
     fn with_task_needs_a_model_with_that_task() {
         assert!(model(QuantizationMode::None)
