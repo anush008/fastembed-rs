@@ -116,6 +116,10 @@ pub enum EmbeddingModel {
     AllDistilrobertaV1,
     /// sentence-transformers/all-roberta-large-v1
     AllRobertaLargeV1,
+    /// sentence-transformers/msmarco-distilbert-base-tas-b
+    MsMarcoDistilbertBaseTasB,
+    /// Snowflake/snowflake-arctic-embed-m-v2.0
+    SnowflakeArcticEmbedMV2,
     /// Qdrant/clip-ViT-B-32-text
     ClipVitB32,
     /// google/siglip2-base-patch16-224, pairs with `ImageEmbeddingModel::SigLIP2Base`
@@ -510,6 +514,28 @@ pub fn models_list() -> Vec<ModelInfo<EmbeddingModel>> {
             additional_files: vec![String::from("onnx/model.onnx_data")],
             output_key: None,
             query_prompt: Some(String::from("query: ")),
+            passage_prompt: None,
+        },
+        ModelInfo {
+            model: EmbeddingModel::SnowflakeArcticEmbedMV2,
+            dim: 768,
+            description: String::from("Multilingual retrieval model from Snowflake, 74 languages"),
+            model_code: String::from("Snowflake/snowflake-arctic-embed-m-v2.0"),
+            model_file: String::from("onnx/model.onnx"),
+            additional_files: Vec::new(),
+            output_key: None,
+            query_prompt: Some(String::from("query: ")),
+            passage_prompt: None,
+        },
+        ModelInfo {
+            model: EmbeddingModel::MsMarcoDistilbertBaseTasB,
+            dim: 768,
+            description: String::from("DistilBERT model trained on MS MARCO for passage retrieval"),
+            model_code: String::from("sentence-transformers/msmarco-distilbert-base-tas-b"),
+            model_file: String::from("onnx/model.onnx"),
+            additional_files: Vec::new(),
+            output_key: None,
+            query_prompt: None,
             passage_prompt: None,
         },
         ModelInfo {
@@ -1203,6 +1229,8 @@ pub(crate) fn all_variants() -> Vec<EmbeddingModel> {
             EmbeddingModel::MultiQAMiniLML6CosV1 => (),
             EmbeddingModel::AllDistilrobertaV1 => (),
             EmbeddingModel::AllRobertaLargeV1 => (),
+            EmbeddingModel::MsMarcoDistilbertBaseTasB => (),
+            EmbeddingModel::SnowflakeArcticEmbedMV2 => (),
             EmbeddingModel::GTEBaseENV15Q => (),
             EmbeddingModel::GTELargeENV15 => (),
             EmbeddingModel::GTELargeENV15Q => (),
@@ -1285,6 +1313,8 @@ pub(crate) fn all_variants() -> Vec<EmbeddingModel> {
         EmbeddingModel::MultiQAMiniLML6CosV1,
         EmbeddingModel::AllDistilrobertaV1,
         EmbeddingModel::AllRobertaLargeV1,
+        EmbeddingModel::MsMarcoDistilbertBaseTasB,
+        EmbeddingModel::SnowflakeArcticEmbedMV2,
         EmbeddingModel::GTELargeENV15,
         EmbeddingModel::GTELargeENV15Q,
         EmbeddingModel::ClipVitB32,

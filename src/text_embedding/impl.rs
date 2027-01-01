@@ -398,6 +398,8 @@ impl TextEmbedding {
             EmbeddingModel::MultiQAMiniLML6CosV1 => Some(Pooling::Mean),
             EmbeddingModel::AllDistilrobertaV1 => Some(Pooling::Mean),
             EmbeddingModel::AllRobertaLargeV1 => Some(Pooling::Mean),
+            EmbeddingModel::MsMarcoDistilbertBaseTasB => Some(Pooling::Cls),
+            EmbeddingModel::SnowflakeArcticEmbedMV2 => Some(Pooling::Cls),
             EmbeddingModel::GTEBaseENV15Q => Some(Pooling::Cls),
             EmbeddingModel::GTELargeENV15 => Some(Pooling::Cls),
             EmbeddingModel::GTELargeENV15Q => Some(Pooling::Cls),
@@ -512,6 +514,8 @@ impl TextEmbedding {
             | EmbeddingModel::MultiQAMiniLML6CosV1
             | EmbeddingModel::AllDistilrobertaV1
             | EmbeddingModel::AllRobertaLargeV1
+            | EmbeddingModel::MsMarcoDistilbertBaseTasB
+            | EmbeddingModel::SnowflakeArcticEmbedMV2
             | EmbeddingModel::GTELargeENV15
             | EmbeddingModel::ClipVitB32
             | EmbeddingModel::SigLIP2Base
@@ -853,6 +857,12 @@ fn matryoshka(model: &EmbeddingModel) -> Option<output::Matryoshka> {
             min_dim: 128,
             layer_norm: false,
         }),
+        EmbeddingModel::SnowflakeArcticEmbedLV2 | EmbeddingModel::SnowflakeArcticEmbedMV2 => {
+            Some(Matryoshka {
+                min_dim: 256,
+                layer_norm: false,
+            })
+        }
         _ => None,
     }
 }

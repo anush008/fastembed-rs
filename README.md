@@ -41,6 +41,7 @@
 - [**mixedbread-ai/mxbai-embed-large-v1**](https://huggingface.co/mixedbread-ai/mxbai-embed-large-v1) `EmbeddingModel::MxbaiEmbedLargeV1` - also available on the candle backend with the `bert-text` feature
 - [**onnx-community/gte-multilingual-base**](https://huggingface.co/onnx-community/gte-multilingual-base) `EmbeddingModel::GTEMultilingualBase`
 - [**Snowflake/snowflake-arctic-embed-l-v2.0**](https://huggingface.co/Snowflake/snowflake-arctic-embed-l-v2.0) `EmbeddingModel::SnowflakeArcticEmbedLV2`
+- [**Snowflake/snowflake-arctic-embed-m-v2.0**](https://huggingface.co/Snowflake/snowflake-arctic-embed-m-v2.0) `EmbeddingModel::SnowflakeArcticEmbedMV2`
 - [**intfloat/e5-small-v2**](https://huggingface.co/intfloat/e5-small-v2) `EmbeddingModel::E5SmallV2`
 - [**intfloat/e5-base-v2**](https://huggingface.co/intfloat/e5-base-v2) `EmbeddingModel::E5BaseV2`
 - [**intfloat/e5-large-v2**](https://huggingface.co/intfloat/e5-large-v2) `EmbeddingModel::E5LargeV2`
@@ -51,6 +52,7 @@
 - [**sentence-transformers/paraphrase-MiniLM-L6-v2**](https://huggingface.co/sentence-transformers/paraphrase-MiniLM-L6-v2) `EmbeddingModel::ParaphraseMiniLML6V2`
 - [**sentence-transformers/paraphrase-mpnet-base-v2**](https://huggingface.co/sentence-transformers/paraphrase-mpnet-base-v2) `EmbeddingModel::ParaphraseMpnetBaseV2`
 - [**sentence-transformers/multi-qa-MiniLM-L6-cos-v1**](https://huggingface.co/sentence-transformers/multi-qa-MiniLM-L6-cos-v1) `EmbeddingModel::MultiQAMiniLML6CosV1`
+- [**sentence-transformers/msmarco-distilbert-base-tas-b**](https://huggingface.co/sentence-transformers/msmarco-distilbert-base-tas-b) `EmbeddingModel::MsMarcoDistilbertBaseTasB`
 - [**sentence-transformers/all-distilroberta-v1**](https://huggingface.co/sentence-transformers/all-distilroberta-v1) `EmbeddingModel::AllDistilrobertaV1`
 - [**sentence-transformers/all-roberta-large-v1**](https://huggingface.co/sentence-transformers/all-roberta-large-v1) `EmbeddingModel::AllRobertaLargeV1`
 - [**Alibaba-NLP/gte-base-en-v1.5**](https://huggingface.co/Alibaba-NLP/gte-base-en-v1.5) `EmbeddingModel::GTEBaseENV15`
@@ -238,7 +240,7 @@ let chunks: Vec<&str> = splitter.chunks(&long_text).collect();
 let embeddings = model.embed(&chunks, None)?;
 ```
 
-nomic-embed-text-v1.5, mxbai-embed-large-v1, EmbeddingGemma-300m, gte-multilingual-base, polaris-embed-base-en-v1, jina-embeddings-v3 and Qwen3-Embedding-0.6B can return shorter vectors (Matryoshka), which take less space in a vector database:
+nomic-embed-text-v1.5, mxbai-embed-large-v1, EmbeddingGemma-300m, gte-multilingual-base, polaris-embed-base-en-v1, snowflake-arctic-embed-m-v2.0, snowflake-arctic-embed-l-v2.0, jina-embeddings-v3 and Qwen3-Embedding-0.6B can return shorter vectors (Matryoshka), which take less space in a vector database:
 
 ```rust
 let mut model = TextEmbedding::try_new(TextInitOptions::new(EmbeddingModel::NomicEmbedTextV15))?
