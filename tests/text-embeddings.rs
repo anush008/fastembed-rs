@@ -92,6 +92,8 @@ fn verify_embeddings(model: &EmbeddingModel, embeddings: &[Embedding]) -> Result
         EmbeddingModel::GTELargeENV15Q => [-1.6044945, -1.6469251, -1.6828246, -1.6265479],
         EmbeddingModel::GTEMultilingualBase => [1.1716756, 0.837934, 0.8642375, 0.9018419],
         EmbeddingModel::SnowflakeArcticEmbedLV2 => [0.23277554, 0.1640096, 0.13080326, 0.3065315],
+        EmbeddingModel::SnowflakeArcticEmbedMV2 => [0.112171635, 0.018210467, 0.119533464, -0.048702244],
+        EmbeddingModel::MsMarcoDistilbertBaseTasB => [-0.8183936, -0.80221057, -0.8231117, -0.84859914],
         EmbeddingModel::E5SmallV2 => [-0.17514533, -0.2037789, -0.12336739, -0.1240416],
         EmbeddingModel::E5BaseV2 => [-0.0350565, 0.02082229, 0.04337064, 0.0038485415],
         EmbeddingModel::E5LargeV2 => [0.6174441, 0.6052128, 0.59395826, 0.6083524],
@@ -882,6 +884,26 @@ fn test_output_dim_matches_python_counterparts() {
                     -0.042749, -0.030103, -0.113204, -0.026865, -0.016668, 0.086207,
                 ],
                 [0.024176, -0.017404, 0.025719, 0.051391, 0.006918, 0.034425],
+            ],
+        ),
+        (
+            EmbeddingModel::SnowflakeArcticEmbedMV2,
+            256,
+            [
+                [
+                    -0.00044, -0.072196, -0.118806, -0.063606, 0.071905, -0.138195,
+                ],
+                [0.00016, 0.052964, -0.115492, -0.03152, -0.015712, -0.034097],
+            ],
+        ),
+        (
+            EmbeddingModel::SnowflakeArcticEmbedLV2,
+            256,
+            [
+                [0.01946, 0.120273, -0.107285, -0.07082, -0.083138, -0.013997],
+                [
+                    0.026022, 0.043554, -0.075756, -0.061434, -0.031835, 0.022971,
+                ],
             ],
         ),
         (
