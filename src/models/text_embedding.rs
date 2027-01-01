@@ -6,6 +6,9 @@ const BGE_QUERY: &str = "Represent this sentence for searching relevant passages
 /// The web search instruction of the Qwen3-Embedding model card.
 const QWEN3_QUERY: &str =
     "Instruct: Given a web search query, retrieve relevant passages that answer the query\nQuery:";
+/// The `s2p_query` prompt of stella_en_400M_v5.
+const STELLA_QUERY: &str =
+    "Instruct: Given a web search query, retrieve relevant passages that answer the query.\nQuery: ";
 const BGE_ZH_QUERY: &str = "为这个句子生成表示以用于检索相关文章：";
 
 /// Lazy static list of all available models.
@@ -106,6 +109,10 @@ pub enum EmbeddingModel {
     Qwen3Embedding06B,
     /// Qwen/Qwen3-Embedding-0.6B with int8 weights
     Qwen3Embedding06BQ,
+    /// NovaSearch/stella_en_400M_v5, the document side, from Qdrant/stella-en-400M-v5-doc-onnx
+    StellaEN400MV5,
+    /// Qdrant/constella-nano, a small query encoder for documents embedded with `StellaEN400MV5`
+    ConstellaNano,
     /// thenlper/gte-base
     GTEBase,
     /// thenlper/gte-large
@@ -633,6 +640,33 @@ pub fn models_list() -> Vec<ModelInfo<EmbeddingModel>> {
             passage_prompt: None,
         },
         ModelInfo {
+            model: EmbeddingModel::StellaEN400MV5,
+            dim: 1024,
+            description: String::from(
+                "English retrieval embeddings, 512 tokens. Queries can also use the much faster \
+                 ConstellaNano or StaticModel::ConstellaZero",
+            ),
+            model_code: String::from("Qdrant/stella-en-400M-v5-doc-onnx"),
+            model_file: String::from("model.onnx"),
+            additional_files: Vec::new(),
+            output_key: Some(crate::OutputKey::ByName("embedding")),
+            query_prompt: Some(String::from(STELLA_QUERY)),
+            passage_prompt: None,
+        },
+        ModelInfo {
+            model: EmbeddingModel::ConstellaNano,
+            dim: 1024,
+            description: String::from(
+                "34.5M-parameter English query encoder for documents embedded with StellaEN400MV5",
+            ),
+            model_code: String::from("Qdrant/constella-nano"),
+            model_file: String::from("model.onnx"),
+            additional_files: Vec::new(),
+            output_key: Some(crate::OutputKey::ByName("token_embeddings")),
+            query_prompt: None,
+            passage_prompt: None,
+        },
+        ModelInfo {
             model: EmbeddingModel::GTEBase,
             dim: 768,
             description: String::from("General text embeddings base, English"),
@@ -932,6 +966,8 @@ pub(crate) fn all_variants() -> Vec<EmbeddingModel> {
             EmbeddingModel::JinaEmbeddingsV3 => (),
             EmbeddingModel::Qwen3Embedding06B => (),
             EmbeddingModel::Qwen3Embedding06BQ => (),
+            EmbeddingModel::StellaEN400MV5 => (),
+            EmbeddingModel::ConstellaNano => (),
             EmbeddingModel::GTEBase => (),
             EmbeddingModel::GTELarge => (),
             EmbeddingModel::PolarisEmbedBaseENV1 => (),
@@ -995,6 +1031,8 @@ pub(crate) fn all_variants() -> Vec<EmbeddingModel> {
         EmbeddingModel::JinaEmbeddingsV3,
         EmbeddingModel::Qwen3Embedding06B,
         EmbeddingModel::Qwen3Embedding06BQ,
+        EmbeddingModel::StellaEN400MV5,
+        EmbeddingModel::ConstellaNano,
         EmbeddingModel::GTEBase,
         EmbeddingModel::GTELarge,
         EmbeddingModel::PolarisEmbedBaseENV1,

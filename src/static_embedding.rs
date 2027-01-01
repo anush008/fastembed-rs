@@ -21,13 +21,17 @@ pub enum StaticModel {
     PotionRetrieval32M,
     /// minishlab/potion-multilingual-128M, 101 languages, 256 dimensions.
     PotionMultilingual128M,
+    /// Qdrant/constella-zero, English queries for documents embedded with
+    /// `EmbeddingModel::StellaEN400MV5`, 1024 dimensions.
+    ConstellaZero,
 }
 
 impl StaticModel {
-    const ALL: [Self; 3] = [
+    const ALL: [Self; 4] = [
         Self::PotionBase8M,
         Self::PotionRetrieval32M,
         Self::PotionMultilingual128M,
+        Self::ConstellaZero,
     ];
 
     /// The Hugging Face repo of the model.
@@ -36,6 +40,7 @@ impl StaticModel {
             Self::PotionBase8M => "minishlab/potion-base-8M",
             Self::PotionRetrieval32M => "minishlab/potion-retrieval-32M",
             Self::PotionMultilingual128M => "minishlab/potion-multilingual-128M",
+            Self::ConstellaZero => "Qdrant/constella-zero",
         }
     }
 
@@ -43,6 +48,7 @@ impl StaticModel {
         match self {
             Self::PotionRetrieval32M => 512,
             Self::PotionBase8M | Self::PotionMultilingual128M => 256,
+            Self::ConstellaZero => 1024,
         }
     }
 
@@ -141,6 +147,9 @@ pub struct StaticEmbedding {
     mapping: Option<Vec<usize>>,
     /// Unknown tokens carry no meaning here, so they are left out, as in Model2Vec.
     unk_id: Option<u32>,
+    /// Constella Zero keeps special and unknown tokens, and weighs a token seen `c` times by
+    /// `sqrt(c)` instead of `c`.
+    sqrt_term_frequency: bool,
 }
 
 impl std::fmt::Debug for StaticEmbedding {
@@ -166,7 +175,12 @@ impl StaticEmbedding {
                 source: Box::new(e),
             })
         };
-        Self::from_files(get("model.safetensors")?, get("tokenizer.json")?)
+        let mut model = Self::from_files(get("model.safetensors")?, get("tokenizer.json")?)?;
+        if options.model == StaticModel::ConstellaZero {
+            model.unk_id = None;
+            model.sqrt_term_frequency = true;
+        }
+        Ok(model)
     }
 
     /// Loads `model.safetensors` and `tokenizer.json` from a directory, such as a model saved by
@@ -226,10 +240,12 @@ impl StaticEmbedding {
                     .iter()
                     .map(|b| half::bf16::from_le_bytes(*b).to_f32())
                     .collect(),
+                // An int8 table, which `weights` scales per token.
+                Dtype::I8 => data.iter().map(|&b| f32::from(b.cast_signed())).collect(),
                 dtype => {
                     return Err(invalid(
                         "model.safetensors",
-                        &format!("`{name}` is {dtype}, expected F32, F16 or BF16"),
+                        &format!("`{name}` is {dtype}, expected F32, F16, BF16 or I8"),
                     ))
                 }
             };
@@ -308,6 +324,7 @@ impl StaticEmbedding {
             weights,
             mapping,
             unk_id,
+            sqrt_term_frequency: false,
         })
     }
 
@@ -321,7 +338,7 @@ impl StaticEmbedding {
     pub fn embed<S: AsRef<str>>(&self, texts: impl AsRef<[S]>) -> crate::Result<Vec<Embedding>> {
         let texts: Vec<&str> = texts.as_ref().iter().map(AsRef::as_ref).collect();
         let mut options = EncodeOptions::default();
-        options.add_special_tokens = false;
+        options.add_special_tokens = self.sqrt_term_frequency;
         options.padding = Override::Off;
         let mut truncation = TruncationParams::default();
         truncation.max_length = MAX_LENGTH;
@@ -337,12 +354,29 @@ impl StaticEmbedding {
     }
 
     fn pool(&self, ids: &[u32]) -> Embedding {
+        let mut counts: Vec<(u32, f32)> = Vec::new();
+        if self.sqrt_term_frequency {
+            let mut ids = ids.to_vec();
+            ids.sort_unstable();
+            for id in ids {
+                match counts.last_mut() {
+                    Some((last, count)) if *last == id => *count += 1.0,
+                    _ => counts.push((id, 1.0)),
+                }
+            }
+            counts
+                .iter_mut()
+                .for_each(|(_, count)| *count = count.sqrt());
+        } else {
+            counts.extend(ids.iter().map(|&id| (id, 1.0)));
+        }
+
         let mut sum = vec![0.0f32; self.dim];
-        for &id in ids.iter().filter(|&&id| Some(id) != self.unk_id) {
+        for &(id, count) in counts.iter().filter(|(id, _)| Some(*id) != self.unk_id) {
             let id = id as usize;
             let row = self.mapping.as_ref().map_or(id, |mapping| mapping[id]);
             let vector = &self.embeddings[row * self.dim..(row + 1) * self.dim];
-            let scale = self.weights.as_ref().map_or(1.0, |weights| weights[id]);
+            let scale = count * self.weights.as_ref().map_or(1.0, |weights| weights[id]);
             for (total, value) in sum.iter_mut().zip(vector) {
                 *total += scale * value;
             }
@@ -450,6 +484,25 @@ mod tests {
         ]);
         let model = StaticEmbedding::from_bytes(&file, TOKENIZER.as_bytes()).unwrap();
         assert_eq!(model.embed(["a b"]).unwrap()[0], vec![0.6, 0.8]);
+    }
+
+    #[test]
+    fn sqrt_term_frequency_scales_an_int8_table() {
+        let embeddings: Vec<u8> = [0i8, 0, 1, 0, 0, 1]
+            .iter()
+            .map(|v| v.cast_unsigned())
+            .collect();
+        let weights = f32s(&[1.0, 3.0, 2.0]);
+        let file = safetensors(&[
+            ("embeddings", "I8", vec![3, 2], embeddings),
+            ("weights", "F32", vec![3], weights),
+        ]);
+        let mut model = StaticEmbedding::from_bytes(&file, TOKENIZER.as_bytes()).unwrap();
+        model.sqrt_term_frequency = true;
+        // "a" four times weighs sqrt(4) * 3 = 6, "b" once weighs 2, so the sum is (6, 2).
+        let out = model.embed(["a a b a a"]).unwrap();
+        let norm = 40f32.sqrt();
+        assert_eq!(out[0], vec![6.0 / norm, 2.0 / norm]);
     }
 
     #[test]

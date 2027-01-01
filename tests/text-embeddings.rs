@@ -113,6 +113,8 @@ fn verify_embeddings(model: &EmbeddingModel, embeddings: &[Embedding]) -> Result
         EmbeddingModel::JinaClipV1 => [-0.15245074, -0.080113083, 0.13717957, 0.13357925],
         EmbeddingModel::SigLIP2Base => [-0.30184928, -0.067394972, 0.070575, -0.044266582],
         EmbeddingModel::GTELarge => [-0.016410351, -0.029715568, -0.044965386, -0.01726681],
+        EmbeddingModel::StellaEN400MV5 => [0.18188396, 1.8607149, 0.27558333, 1.1469557],
+        EmbeddingModel::ConstellaNano => [0.29568774, 0.99908406, 0.38534522, 1.485545],
         EmbeddingModel::Qwen3Embedding06B => [-1.2187818, 0.6845927, 0.14049351, 1.0022812],
         EmbeddingModel::Qwen3Embedding06BQ => [-1.2751932, 0.66348624, 0.128407, 1.0159171],
         EmbeddingModel::JinaEmbeddingsV3 => [0.15385063, 0.061721846, -0.046996087, 0.38966995],
