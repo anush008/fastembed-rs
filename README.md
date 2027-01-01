@@ -436,7 +436,20 @@ let model = TextEmbedding::from_hf("Snowflake/snowflake-arctic-embed-xs", Defaul
 let query = model.query_embed(["what is a vector database?"], None)?;
 ```
 
-For a repo without `1_Pooling/config.json`, pass the pooling from the model card to `TextEmbedding::from_hf_with_pooling`. A model that runs a Dense layer after pooling loads only when its ONNX export includes it.
+`from_hf` loads the repo's `main` branch. To load a commit you checked, so that the files can't change under you, pass an `HfModel`. For a repo without `1_Pooling/config.json`, give it the pooling from the model card too:
+
+```rust
+use fastembed::{HfModel, Pooling, TextEmbedding};
+
+let model = TextEmbedding::from_hf(
+    HfModel::new("Snowflake/snowflake-arctic-embed-xs")
+        .with_revision("d8c86521100d3556476a063fc2342036d45c106f")
+        .with_pooling(Pooling::Cls),
+    Default::default(),
+)?;
+```
+
+A model that runs a Dense layer after pooling loads only when its ONNX export includes it.
 
 ### Locally Available Models
 

@@ -11,7 +11,7 @@ use hf_hub::Repo;
 use ort::environment::Environment;
 
 use fastembed::{
-    get_cache_dir, Embedding, EmbeddingModel, InitOptionsUserDefined, OnnxSource, Pooling,
+    get_cache_dir, Embedding, EmbeddingModel, HfModel, InitOptionsUserDefined, OnnxSource, Pooling,
     QuantizationMode, RerankInitOptions, RerankInitOptionsUserDefined, RerankerModel,
     RerankerModelInfo, SparseInitOptions, SparseModel, SparseTextEmbedding, TextEmbedding,
     TextInitOptions, TextRerank, TokenizerFiles, UserDefinedEmbeddingModel,
@@ -298,7 +298,8 @@ fn a_model_loaded_by_its_hub_id_embeds_as_the_listed_model() {
     )
     .unwrap();
     let by_id = TextEmbedding::from_hf(
-        "snowflake/snowflake-arctic-embed-xs",
+        HfModel::new("Snowflake/snowflake-arctic-embed-xs")
+            .with_revision("d8c86521100d3556476a063fc2342036d45c106f"),
         InitOptionsUserDefined::new().with_environment(environment()),
     )
     .unwrap();

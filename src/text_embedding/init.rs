@@ -272,6 +272,54 @@ impl UserDefinedEmbeddingModel {
     }
 }
 
+/// A sentence-transformers repo on the Hugging Face Hub, for [`TextEmbedding::from_hf`]. A `&str`
+/// or `String` with the repo id converts into one.
+#[cfg(feature = "hf-hub")]
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct HfModel {
+    pub(crate) repo_id: String,
+    pub(crate) revision: Option<String>,
+    pub(crate) pooling: Option<Pooling>,
+}
+
+#[cfg(feature = "hf-hub")]
+impl HfModel {
+    pub fn new(repo_id: impl Into<String>) -> Self {
+        Self {
+            repo_id: repo_id.into(),
+            revision: None,
+            pooling: None,
+        }
+    }
+
+    /// Loads this branch, tag or commit of the repo instead of `main`. With a commit hash, the
+    /// files can't change under you.
+    pub fn with_revision(mut self, revision: impl Into<String>) -> Self {
+        self.revision = Some(revision.into());
+        self
+    }
+
+    /// Pools this way instead of by the repo's `1_Pooling/config.json`, for a repo that has none.
+    pub fn with_pooling(mut self, pooling: Pooling) -> Self {
+        self.pooling = Some(pooling);
+        self
+    }
+}
+
+#[cfg(feature = "hf-hub")]
+impl From<&str> for HfModel {
+    fn from(repo_id: &str) -> Self {
+        Self::new(repo_id)
+    }
+}
+
+#[cfg(feature = "hf-hub")]
+impl From<String> for HfModel {
+    fn from(repo_id: String) -> Self {
+        Self::new(repo_id)
+    }
+}
+
 /// Rust representation of the TextEmbedding model
 pub struct TextEmbedding {
     pub tokenizer: Tokenizer,
