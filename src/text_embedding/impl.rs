@@ -712,16 +712,20 @@ mod tests {
             EmbeddingModel::PaprEmbedCode06B,
             EmbeddingModel::PaprEmbedCode06BQ,
         ] {
-            let info = TextEmbedding::get_model_info(&model).unwrap();
-            assert!(info.query_prompt.as_deref().is_some_and(|prompt| prompt
-                .starts_with("Instruct: ")
-                && prompt.ends_with("\nQuery:")));
-            // The code model card doesn't say that its vectors can be shortened.
-            let min_dim = matches!(
+            let qwen3 = matches!(
                 model,
                 EmbeddingModel::Qwen3Embedding06B | EmbeddingModel::Qwen3Embedding06BQ
-            )
-            .then_some(32);
+            );
+            let task = if qwen3 {
+                "Given a web search query, retrieve relevant passages that answer the query"
+            } else {
+                "Given a code search query about a repository, retrieve the source code file \
+                 that must be read or edited"
+            };
+            let info = TextEmbedding::get_model_info(&model).unwrap();
+            assert_eq!(info.query_prompt, Some(format!("Instruct: {task}\nQuery:")));
+            // The code model card doesn't say that its vectors can be shortened.
+            let min_dim = qwen3.then_some(32);
             assert_eq!(matryoshka(&model).map(|m| m.min_dim), min_dim);
             assert_eq!(
                 TextEmbedding::get_default_pooling_method(&model),
