@@ -2504,6 +2504,267 @@ impl Qwen3Reranker {
     }
 }
 
+/// jina-reranker-v3 (`jinaai/jina-reranker-v3`): the documents and the query go through the
+/// model in one prompt, and each document's score is the cosine between its projected state and
+/// the query's, as the model's `rerank` computes it.
+pub struct JinaRerankerV3 {
+    model: Qwen3Model,
+    tokenizer: tokenizers::Tokenizer,
+    /// The two layers of the projector, transposed to `[H, P]` and `[P, Q]`, in f32.
+    projector: (Tensor, Tensor),
+    doc_token: u32,
+    query_token: u32,
+    max_length: usize,
+}
+
+const JINA_V3_DOC_TOKEN: &str = "<|embed_token|>";
+const JINA_V3_QUERY_TOKEN: &str = "<|rerank_token|>";
+const JINA_V3_MAX_QUERY_TOKENS: usize = 512;
+const JINA_V3_MAX_DOC_TOKENS: usize = 2048;
+const JINA_V3_DOCS_PER_PASS: usize = 125;
+/// The bytes of a query or document that `truncate` reads at most for each token it keeps.
+const JINA_V3_MAX_BYTES_PER_TOKEN: usize = 1024;
+
+impl JinaRerankerV3 {
+    /// Build from a loaded model, its tokenizer and the projector's two weights, `[P, H]` and
+    /// `[Q, P]`. A pass through the model takes documents until about `max_length` tokens.
+    pub fn new(
+        model: Qwen3Model,
+        tokenizer: tokenizers::Tokenizer,
+        projector: (Tensor, Tensor),
+        max_length: usize,
+    ) -> Result<Self> {
+        let id = |token: &str| {
+            tokenizer.token_to_id(token).ok_or_else(|| {
+                candle_core::Error::Msg(format!("the tokenizer has no `{token}` token"))
+            })
+        };
+        let doc_token = id(JINA_V3_DOC_TOKEN)?;
+        let query_token = id(JINA_V3_QUERY_TOKEN)?;
+        let hidden = model.config().hidden_size;
+        let (first, second) = projector;
+        let p = first.dim(0)?;
+        if first.dims() != [p, hidden] || second.rank() != 2 || second.dim(1)? != p {
+            candle_core::bail!(
+                "the projector is {:?} and {:?}, expected [P, {hidden}] and [Q, P]",
+                first.dims(),
+                second.dims()
+            )
+        }
+        let projector = (
+            first.to_dtype(DType::F32)?.t()?,
+            second.to_dtype(DType::F32)?.t()?,
+        );
+        Ok(Self {
+            model,
+            tokenizer,
+            projector,
+            doc_token,
+            query_token,
+            max_length,
+        })
+    }
+
+    /// Load from a Hugging Face repo such as `jinaai/jina-reranker-v3`.
+    #[cfg(feature = "hf-hub")]
+    pub fn from_hf(
+        repo_id: &str,
+        device: &Device,
+        dtype: DType,
+        max_length: usize,
+    ) -> Result<Self> {
+        let repo = hf_repo(repo_id)?;
+        let cfg_path: PathBuf = repo.get("config.json").map_err(map_err)?;
+        let cfg_bytes = std::fs::read(&cfg_path).map_err(map_err)?;
+        let (cfg, _) = parse_config_and_weight_prefix(&cfg_bytes)?;
+        let weight_files = crate::common::safetensors_weight_files(&repo)
+            .map_err(|e| candle_core::Error::Msg(crate::common::error_with_cause(e)))?;
+        let vb = unsafe { VarBuilder::from_mmaped_safetensors(&weight_files, dtype, device)? };
+        let tok_path: PathBuf = repo.get("tokenizer.json").map_err(map_err)?;
+        let tokenizer = tokenizers::from_file(&tok_path)
+            .map_err(|e| candle_core::Error::Msg(format!("{}: {e}", tok_path.display())))?;
+        let projector = vb.pp("projector");
+        let first = projector.get_unchecked("0.weight")?;
+        let second = projector.get_unchecked("2.weight")?;
+        let model = Qwen3Model::new(cfg, vb.pp("model"))?;
+        Self::new(model, tokenizer, (first, second), max_length)
+    }
+
+    /// The relevance of each document to `query`, in the order of `documents`, from -1 to 1.
+    pub fn score<S: AsRef<str>>(&self, query: &str, documents: &[S]) -> Result<Vec<f32>> {
+        if documents.is_empty() {
+            return Ok(Vec::new());
+        }
+        let (query, query_len) = self.truncate(query, JINA_V3_MAX_QUERY_TOKENS)?;
+        let mut docs = Vec::with_capacity(documents.len());
+        for doc in documents {
+            docs.push(self.truncate(doc.as_ref(), JINA_V3_MAX_DOC_TOKENS)?);
+        }
+
+        // Passes as the model's `rerank` makes them, so that scores don't depend on where the
+        // passes split when they fit in one.
+        let full = self.max_length as isize - 2 * query_len as isize;
+        let mut passes = vec![];
+        let mut start = 0;
+        let mut room = full;
+        for (i, (_, len)) in docs.iter().enumerate() {
+            room -= *len as isize;
+            if i + 1 - start >= JINA_V3_DOCS_PER_PASS || room <= JINA_V3_MAX_DOC_TOKENS as isize {
+                passes.push(start..i + 1);
+                start = i + 1;
+                room = full;
+            }
+        }
+        if start < docs.len() {
+            passes.push(start..docs.len());
+        }
+
+        let mut doc_embeds = Vec::with_capacity(docs.len());
+        let mut query_sum: Option<Vec<f32>> = None;
+        let mut weights = 0f32;
+        for pass in passes {
+            let texts: Vec<&str> = docs[pass].iter().map(|(d, _)| d.as_str()).collect();
+            let (query_embed, embeds) = self.embed_pass(&query, &texts)?;
+            let weight = embeds
+                .iter()
+                .map(|d| (1.0 + cosine(&query_embed, d)) / 2.0)
+                .fold(f32::MIN, f32::max);
+            let sum = query_sum.get_or_insert_with(|| vec![0f32; query_embed.len()]);
+            for (s, q) in sum.iter_mut().zip(&query_embed) {
+                *s += weight * q;
+            }
+            weights += weight;
+            doc_embeds.extend(embeds);
+        }
+        let query_embed: Vec<f32> = query_sum
+            .unwrap_or_default()
+            .iter()
+            .map(|s| s / weights)
+            .collect();
+        Ok(doc_embeds.iter().map(|d| cosine(&query_embed, d)).collect())
+    }
+
+    /// `text` cut to `max` tokens, and its length in tokens up to `max`.
+    fn truncate(&self, text: &str, max: usize) -> Result<(String, usize)> {
+        let options =
+            crate::common::encode_options(tokenizers::Override::Off, tokenizers::Override::Off);
+        let encode = |text: &str| -> Result<tokenizers::Encoding> {
+            Ok(self
+                .tokenizer
+                .encode(text, &options)
+                .wait()
+                .map_err(map_err)?
+                .swap_remove(0))
+        };
+        // A long text is encoded only up to a prefix that holds its first `max` tokens, as in
+        // `encode_texts`. When that prefix comes up short (no space to cut at, or long runs of
+        // punctuation), the text is cut at a character boundary far past where `max` tokens end,
+        // so that no input is encoded whole.
+        let limit = max.saturating_mul(PREFIX_BYTES_PER_TOKEN);
+        let prefix = token_prefix(text, limit);
+        let mut encoding = None;
+        // `token_prefix` gives the whole text back when it finds no space to cut at.
+        if prefix.len() <= limit {
+            let prefix_encoding = encode(prefix)?;
+            if prefix_encoding.ids().len() >= max || prefix.len() == text.len() {
+                encoding = Some(prefix_encoding);
+            }
+        }
+        let encoding = match encoding {
+            Some(encoding) => encoding,
+            None => {
+                let mut end = text
+                    .len()
+                    .min(max.saturating_mul(JINA_V3_MAX_BYTES_PER_TOKEN));
+                while !text.is_char_boundary(end) {
+                    end -= 1;
+                }
+                encode(&text[..end])?
+            }
+        };
+        let ids = encoding.ids();
+        if ids.len() < max {
+            return Ok((text.to_string(), ids.len()));
+        }
+        let text = self
+            .tokenizer
+            .decode(&ids[..max], &tokenizers::DecodeOptions::keep_specials())
+            .map_err(map_err)?;
+        Ok((text, max))
+    }
+
+    /// The projected query state and each document's, for one pass.
+    fn embed_pass(&self, query: &str, docs: &[&str]) -> Result<(Vec<f32>, Vec<Vec<f32>>)> {
+        let clean = |text: &str| {
+            text.replace(JINA_V3_QUERY_TOKEN, "")
+                .replace(JINA_V3_DOC_TOKEN, "")
+        };
+        let query = clean(query);
+        let mut prompt = format!(
+            "{JINA_V3_SYSTEM}I will provide you with {} passages, each indicated by a numerical identifier. Rank the passages based on their relevance to query: {query}\n",
+            docs.len()
+        );
+        for (i, doc) in docs.iter().enumerate() {
+            prompt.push_str(&format!(
+                "<passage id=\"{i}\">\n{}{JINA_V3_DOC_TOKEN}\n</passage>\n",
+                clean(doc)
+            ));
+        }
+        prompt.push_str(&format!(
+            "<query>\n{query}{JINA_V3_QUERY_TOKEN}\n</query><|im_end|>\n<|im_start|>assistant\n<think>\n\n</think>\n\n"
+        ));
+
+        let options =
+            crate::common::encode_options(tokenizers::Override::Off, tokenizers::Override::Off);
+        let encoding = self
+            .tokenizer
+            .encode(prompt, &options)
+            .wait()
+            .map_err(map_err)?
+            .swap_remove(0);
+        let ids = encoding.ids();
+        let positions = |token: u32| -> Vec<u32> {
+            ids.iter()
+                .enumerate()
+                .filter(|(_, &id)| id == token)
+                .map(|(i, _)| i as u32)
+                .collect()
+        };
+        let doc_positions = positions(self.doc_token);
+        let query_positions = positions(self.query_token);
+        if doc_positions.len() != docs.len() || query_positions.len() != 1 {
+            candle_core::bail!(
+                "the prompt has {} document and {} query markers, expected {} and 1",
+                doc_positions.len(),
+                query_positions.len(),
+                docs.len()
+            )
+        }
+        let device = self.model.device();
+        let input = Tensor::new(ids, self.model.embed_tokens.ids_device(device))?.unsqueeze(0)?;
+        let hidden = self.model.forward_causal(&input, Rows::All)?.squeeze(0)?;
+        let mut at = doc_positions;
+        at.extend(query_positions);
+        let at = Tensor::new(at.as_slice(), device)?;
+        let states = hidden.index_select(&at, 0)?.to_dtype(DType::F32)?;
+        let projected = states
+            .matmul(&self.projector.0)?
+            .relu()?
+            .matmul(&self.projector.1)?
+            .to_vec2::<f32>()?;
+        let (query, docs) = projected.split_last().expect("one query row");
+        Ok((query.clone(), docs.to_vec()))
+    }
+}
+
+const JINA_V3_SYSTEM: &str = "<|im_start|>system\nYou are a search relevance expert who can determine a ranking of the passages based on how relevant they are to the query. If the query is a question, how relevant a passage is depends on how well it answers the question. If not, try to analyze the intent of the query and assess how well each passage satisfies the intent. If an instruction is provided, you should follow the instruction when determining the ranking.<|im_end|>\n<|im_start|>user\n";
+
+fn cosine(a: &[f32], b: &[f32]) -> f32 {
+    let dot: f32 = a.iter().zip(b).map(|(x, y)| x * y).sum();
+    let norm = |v: &[f32]| v.iter().map(|x| x * x).sum::<f32>().sqrt();
+    dot / (norm(a) * norm(b)).max(1e-8)
+}
+
 /// Multimodal embedding wrapper for Qwen3-VL embedding checkpoints.
 ///
 /// This supports text-only and image-only inputs. Image+text mixed inputs can be

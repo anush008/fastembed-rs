@@ -244,7 +244,7 @@ pub use crate::reranking::{
 pub use crate::models::qwen3::Qwen3VLEmbedding;
 #[cfg(feature = "qwen3-text")]
 pub use crate::models::qwen3::{
-    Config as Qwen3Config, Qwen3Model, Qwen3Reranker, Qwen3TextEmbedding,
+    Config as Qwen3Config, JinaRerankerV3, Qwen3Model, Qwen3Reranker, Qwen3TextEmbedding,
     QWEN3_RERANKER_DEFAULT_INSTRUCTION,
 };
 
