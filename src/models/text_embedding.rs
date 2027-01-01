@@ -83,6 +83,8 @@ pub enum EmbeddingModel {
     ClipVitB32,
     /// google/siglip2-base-patch16-224, pairs with `ImageEmbeddingModel::SigLIP2Base`
     SigLIP2Base,
+    /// jinaai/jina-clip-v1, pairs with `ImageEmbeddingModel::JinaClipV1`
+    JinaClipV1,
     /// jinaai/jina-embeddings-v2-base-code
     JinaEmbeddingsV2BaseCode,
     /// jinaai/jina-embeddings-v2-base-en
@@ -508,6 +510,19 @@ pub fn models_list() -> Vec<ModelInfo<EmbeddingModel>> {
             passage_prompt: None,
         },
         ModelInfo {
+            model: EmbeddingModel::JinaClipV1,
+            dim: 768,
+            description: String::from(
+                "Jina CLIP v1 text encoder, English, pairs with ImageEmbeddingModel::JinaClipV1",
+            ),
+            model_code: String::from("jinaai/jina-clip-v1"),
+            model_file: String::from("onnx/text_model.onnx"),
+            additional_files: Vec::new(),
+            output_key: Some(crate::OutputKey::ByName("text_embeds")),
+            query_prompt: None,
+            passage_prompt: None,
+        },
+        ModelInfo {
             model: EmbeddingModel::JinaEmbeddingsV2BaseCode,
             dim: 768,
             description: String::from("Jina embeddings v2 base code"),
@@ -876,6 +891,7 @@ pub(crate) fn all_variants() -> Vec<EmbeddingModel> {
             EmbeddingModel::GTELargeENV15Q => (),
             EmbeddingModel::ClipVitB32 => (),
             EmbeddingModel::SigLIP2Base => (),
+            EmbeddingModel::JinaClipV1 => (),
             EmbeddingModel::JinaEmbeddingsV2BaseCode => (),
             EmbeddingModel::JinaEmbeddingsV2BaseEN => (),
             EmbeddingModel::JinaEmbeddingsV2SmallEN => (),
@@ -936,6 +952,7 @@ pub(crate) fn all_variants() -> Vec<EmbeddingModel> {
         EmbeddingModel::GTELargeENV15Q,
         EmbeddingModel::ClipVitB32,
         EmbeddingModel::SigLIP2Base,
+        EmbeddingModel::JinaClipV1,
         EmbeddingModel::JinaEmbeddingsV2BaseCode,
         EmbeddingModel::JinaEmbeddingsV2BaseEN,
         EmbeddingModel::JinaEmbeddingsV2SmallEN,

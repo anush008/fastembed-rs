@@ -200,3 +200,56 @@ fn siglip2_matches_python() {
         assert!(distance < 1e-5, "distance {distance}");
     }
 }
+
+/// Jina CLIP v1 embeds images and English text into one space. The expected vectors come from
+/// Python fastembed 0.10.1.
+#[test]
+fn jina_clip_v1_matches_python() {
+    #[derive(serde::Deserialize)]
+    struct Expected {
+        texts: Vec<Vec<f32>>,
+        images: Vec<Vec<f32>>,
+    }
+    let expected: Expected =
+        serde_json::from_str(include_str!("assets/jina_clip_v1_python.json")).unwrap();
+    let distance = |a: &[f32], b: &[f32]| {
+        assert_eq!(a.len(), b.len());
+        a.iter()
+            .zip(b)
+            .map(|(x, y)| (x - y).powi(2))
+            .sum::<f32>()
+            .sqrt()
+    };
+
+    let images = ImageEmbedding::try_new(
+        ImageInitOptions::new(ImageEmbeddingModel::JinaClipV1).with_environment(environment()),
+    )
+    .unwrap()
+    .embed(
+        ["tests/assets/image_0.png", "tests/assets/image_1.png"],
+        None,
+    )
+    .unwrap();
+    assert_eq!(images.len(), expected.images.len());
+    // `image_1.png` has the size of the model input. `image_0.png` is resized first, which PIL
+    // rounds differently from the image crate.
+    for ((image, expected), tolerance) in images.iter().zip(&expected.images).zip([3e-2, 1e-4]) {
+        let distance = distance(image, expected);
+        assert!(distance < tolerance, "distance {distance}");
+    }
+
+    let texts = TextEmbedding::try_new(
+        TextInitOptions::new(fastembed::EmbeddingModel::JinaClipV1).with_environment(environment()),
+    )
+    .unwrap()
+    .embed(
+        ["a photo of a cat", "a red car on the road", "Hello, World!"],
+        None,
+    )
+    .unwrap();
+    assert_eq!(texts.len(), expected.texts.len());
+    for (text, expected) in texts.iter().zip(&expected.texts) {
+        let distance = distance(text, expected);
+        assert!(distance < 1e-4, "distance {distance}");
+    }
+}
