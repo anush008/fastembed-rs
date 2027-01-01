@@ -16,6 +16,8 @@ pub enum SparseModel {
     OpenSearchNeuralSparseDocV3Gte,
     /// Qdrant/minicoil-v1
     MiniCOILV1,
+    /// Qdrant/all_miniLM_L6_v2_with_attentions
+    Bm42,
 }
 
 pub fn models_list() -> Vec<ModelInfo<SparseModel>> {
@@ -79,6 +81,20 @@ pub fn models_list() -> Vec<ModelInfo<SparseModel>> {
             query_prompt: None,
             passage_prompt: None,
         },
+        ModelInfo {
+            model: SparseModel::Bm42,
+            dim: 0,
+            description: String::from(
+                "BM25 with words weighted by attention instead of counts, for short texts. \
+                 English, use it with Qdrant's IDF modifier",
+            ),
+            model_code: String::from("Qdrant/all_miniLM_L6_v2_with_attentions"),
+            model_file: String::from("model_attention_mask.onnx"),
+            additional_files: vec!["stopwords.txt".to_string()],
+            output_key: None,
+            query_prompt: None,
+            passage_prompt: None,
+        },
     ]
 }
 
@@ -124,6 +140,7 @@ pub(crate) fn all_variants() -> Vec<SparseModel> {
             SparseModel::BGEM3 => (),
             SparseModel::OpenSearchNeuralSparseDocV3Gte => (),
             SparseModel::MiniCOILV1 => (),
+            SparseModel::Bm42 => (),
         }
     }
     vec![
@@ -131,6 +148,7 @@ pub(crate) fn all_variants() -> Vec<SparseModel> {
         SparseModel::BGEM3,
         SparseModel::OpenSearchNeuralSparseDocV3Gte,
         SparseModel::MiniCOILV1,
+        SparseModel::Bm42,
     ]
 }
 

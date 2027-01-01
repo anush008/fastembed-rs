@@ -61,4 +61,6 @@ pub struct SparseTextEmbedding {
     pub(crate) token_id_to_idf: Option<HashMap<usize, f32>>,
     /// The vocabulary and weights of [`SparseModel::MiniCOILV1`].
     pub(crate) minicoil: Option<super::minicoil::MiniCoil>,
+    /// The stopwords and stemmer of [`SparseModel::Bm42`].
+    pub(crate) bm42: Option<super::bm42::Bm42>,
 }
